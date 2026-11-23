@@ -61,7 +61,10 @@ class AmbientLocationPurposeOwnerTest {
 
 	private fun subject(mode: LocationBackgroundMode = LocationBackgroundMode.ADAPTIVE,
 		context: Context = mockk(relaxed = true), motion: CollectionMotionController = mockk(),
-		battery: BatteryAwarePolicy = mockk(), locationDevice: LocationDeviceStateProvider = mockk(),
+		battery: BatteryAwarePolicy = mockk(),
+		locationDevice: LocationDeviceStateProvider = mockk {
+			every { isFusedProviderAvailable() } returns true
+		},
 	): AmbientLocationPurposeOwner {
 		every { settings.data } returns MutableStateFlow(TrackingParamsState(sourcePolicyRevision = 2,
 			ambientLocationEnabled = true, locationEnabled = false, locationProfileVersion = 1,
@@ -112,15 +115,7 @@ class AmbientLocationPurposeOwnerTest {
 		var fusedAvailable = true
 		every { device.isFusedProviderAvailable() } answers { fusedAvailable }
 		val owner = subject(context = context, motion = motion, battery = battery, locationDevice = device)
-		val hosted = BackgroundLocationHostResult.Active(identity, mockk())
-		every { host.active } returns MutableStateFlow(hosted)
-		coEvery { host.acquire(identity) } returns hosted
-		coEvery { broker.authorizationDemands(SourceKind.LOCATION) } returns listOf(adaptiveDemand())
-		val plans = mutableListOf<LocationPlan>()
-		coEvery { runtime.reconcileAmbientJoin(any(), 2L) } coAnswers {
-			plans += requireNotNull(firstArg<LocationPlan?>())
-			AmbientLocationRuntimeJoinResult.Active(null, null)
-		}
+		val plans = captureHostedPlans()
 		assertEquals(AmbientSourceOperationalState.READY, owner.reconcile(lease).state)
 		assertEquals(LocationMode.HIGH_ACCURACY, plans.single().mode)
 		assertEquals(30_000L, plans.single().requestedIntervalMs)
@@ -134,6 +129,14 @@ class AmbientLocationPurposeOwnerTest {
 		owner.refreshActivePlan()
 		assertEquals(LocationMode.HIGH_ACCURACY, plans.last().mode)
 		fusedAvailable = true
+		owner.refreshActivePlan()
+		assertEquals(LocationMode.HIGH_ACCURACY, plans.last().mode)
+		ShadowSystemClock.advanceBy(Duration.ofSeconds(179))
+		owner.refreshActivePlan()
+		assertEquals(LocationMode.HIGH_ACCURACY, plans.last().mode)
+		ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+		owner.refreshActivePlan()
+		assertEquals(LocationMode.BALANCED, plans.last().mode)
 
 		ShadowSystemClock.advanceBy(Duration.ofMinutes(4))
 		owner.refreshActivePlan()
@@ -149,6 +152,32 @@ class AmbientLocationPurposeOwnerTest {
 		assertEquals(LocationMode.HIGH_ACCURACY, plans.last().mode)
 		assertEquals(10_000L, plans.last().requestedIntervalMs)
 		coVerify(exactly = 1) { host.acquire(identity) }
+	}
+
+	@Test
+	fun `time with approximate permission cannot shorten the first precise Fused window`() = runTest {
+		val context = RuntimeEnvironment.getApplication()
+		Shadows.shadowOf(context).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION,
+			Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+		val motion = CollectionMotionController().also { it.configureScope("background", "boot", 0L) }
+		val battery = mockk<BatteryAwarePolicy> { every { currentPressure() } returns BatteryPressure.NONE }
+		val device = mockk<LocationDeviceStateProvider> { every { isFusedProviderAvailable() } returns true }
+		val owner = subject(context = context, motion = motion, battery = battery, locationDevice = device)
+		val plans = captureHostedPlans()
+
+		owner.reconcile(lease)
+		assertEquals(LocationMode.BALANCED, plans.last().mode)
+		assertEquals(false, plans.last().preciseLocationAvailable)
+		ShadowSystemClock.advanceBy(Duration.ofMinutes(3))
+		owner.refreshActivePlan()
+		Shadows.shadowOf(context).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+		owner.refreshActivePlan()
+		assertEquals(LocationMode.HIGH_ACCURACY, plans.last().mode)
+		assertEquals(true, plans.last().preciseLocationAvailable)
+		ShadowSystemClock.advanceBy(Duration.ofMinutes(3))
+		owner.refreshActivePlan()
+		assertEquals(LocationMode.BALANCED, plans.last().mode)
+		assertEquals(30_000L, plans.last().requestedIntervalMs)
 	}
 
 	@Test
@@ -207,6 +236,19 @@ class AmbientLocationPurposeOwnerTest {
 			host.release(identity)
 		}
 		coVerify(exactly = 1) { retries.schedule(any()) }
+	}
+
+	private fun captureHostedPlans(): List<LocationPlan> {
+		val hosted = BackgroundLocationHostResult.Active(identity, mockk())
+		every { host.active } returns MutableStateFlow(hosted)
+		coEvery { host.acquire(identity) } returns hosted
+		coEvery { broker.authorizationDemands(SourceKind.LOCATION) } returns listOf(adaptiveDemand())
+		val plans = mutableListOf<LocationPlan>()
+		coEvery { runtime.reconcileAmbientJoin(any(), 2L) } coAnswers {
+			plans += requireNotNull(firstArg<LocationPlan?>())
+			AmbientLocationRuntimeJoinResult.Active(null, null)
+		}
+		return plans
 	}
 
 	private fun adaptiveDemand(): SourceDemandEntity {

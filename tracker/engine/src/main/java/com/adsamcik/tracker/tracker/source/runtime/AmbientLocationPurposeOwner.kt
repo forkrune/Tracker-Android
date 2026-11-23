@@ -303,10 +303,10 @@ internal class AmbientLocationPurposeOwner @Inject constructor(
 		val power = context.getSystemService(PowerManager::class.java)
 		val contract = demand.toSourceDemandContract()
 		val motionPolicy = motion.policy.value
-		val shouldLimitUnknownAccuracy = limitUnknownMotionAccuracy(motionPolicy.motionState)
-		val limitUnknownAccuracy = shouldLimitUnknownAccuracy && level == BALANCED_LOCATION_LEVEL &&
-			desired.mode == LocationMode.HIGH_ACCURACY && desired.backend == LocationBackend.FUSED &&
-			locationDevice.isFusedProviderAvailable()
+		val unknownWindowEligible = motionPolicy.motionState == CollectionMotionState.UNKNOWN &&
+			level == BALANCED_LOCATION_LEVEL && desired.mode == LocationMode.HIGH_ACCURACY &&
+			desired.backend == LocationBackend.FUSED && locationDevice.isFusedProviderAvailable()
+		val limitUnknownAccuracy = limitUnknownMotionAccuracy(unknownWindowEligible)
 		val plan = resolver.resolve(
 			AcquisitionPlanRevision(revision, "ambient-location:$revision", Time.nowMillis,
 				mapOf(SourceKind.LOCATION to desired), params.sourcePolicyRevision),
@@ -324,8 +324,9 @@ internal class AmbientLocationPurposeOwner @Inject constructor(
 		return plan
 	}
 
-	private fun limitUnknownMotionAccuracy(state: CollectionMotionState): Boolean {
-		if (state != CollectionMotionState.UNKNOWN) {
+	private fun limitUnknownMotionAccuracy(eligible: Boolean): Boolean {
+		if (!eligible) {
+			// Recovery starts with a full high-accuracy window on a usable precise Fused request.
 			unknownMotionWindow = null
 			return false
 		}
