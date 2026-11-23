@@ -24,6 +24,8 @@ import com.adsamcik.tracker.shared.base.database.data.SourceEventWalEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceServiceRunEntity
 import com.adsamcik.tracker.shared.base.database.data.StepFactRevisionEntity
 import com.adsamcik.tracker.shared.base.database.data.StepFactRevisionIntegrity
+import com.adsamcik.tracker.tracker.TrackingPerformanceTrace
+import com.adsamcik.tracker.tracker.TrackingPerformanceTrace.Phase
 import com.adsamcik.tracker.tracker.source.activity.ActivityCapturedFactDrainResult
 import com.adsamcik.tracker.tracker.source.activity.ActivityCapturedFactProjectionLane
 import com.adsamcik.tracker.tracker.source.cell.CellSessionFactDrainResult
@@ -306,12 +308,15 @@ internal class ProtectedLocationCanonicalSourceDrain(
 	): SourceProductDrainResult {
 		require(request.source == SourceKind.LOCATION)
 		require(request.target == SourceProductDrainTarget.ProtectedLocationWriter)
-		return when (val result = handoff.drainThrough(
-			logicalTrackingId = request.logicalTrackingId,
-			serviceRunId = request.serviceRunId,
-			throughAdmissionOrdinal = request.sourceHighWaterAdmissionOrdinal,
-			settlementRequest = request,
-		)) {
+		val result = TrackingPerformanceTrace.measure(Phase.LOCATION_SETTLEMENT) {
+			handoff.drainThrough(
+				logicalTrackingId = request.logicalTrackingId,
+				serviceRunId = request.serviceRunId,
+				throughAdmissionOrdinal = request.sourceHighWaterAdmissionOrdinal,
+				settlementRequest = request,
+			)
+		}
+		return when (result) {
 			is ProtectedLocationCanonicalDrainResult.Complete -> completeResult(
 				request = request,
 				lastCompletedOrdinal = result.lastCommittedOrdinal,

@@ -51,6 +51,8 @@ import com.adsamcik.tracker.shared.preferences.lifecycle.CollectedDataLifecycleS
 import com.adsamcik.tracker.shared.base.startup.TrackingCollectionResumeBoundary
 import com.adsamcik.tracker.shared.base.startup.TrackingStartupGate
 import com.adsamcik.tracker.shared.base.startup.TrackingAdmissionStartupResult
+import com.adsamcik.tracker.tracker.TrackingPerformanceTrace
+import com.adsamcik.tracker.tracker.TrackingPerformanceTrace.Phase
 import com.adsamcik.tracker.tracker.source.coordinator.ExecutableSourceLaneCatalog
 import com.adsamcik.tracker.tracker.source.coordinator.decodeCurrentModelOrNull
 import com.adsamcik.tracker.tracker.source.coordinator.isCanonicalCaptureAuthorizedBy
@@ -680,22 +682,31 @@ class RoomDurableSourceIngress @Inject constructor(
 		}
 		val generation = gate.currentGeneration
 		return withContext(NonCancellable) {
-			val result = database.withTransaction {
-				if (!gate.isAdmissionReadyGeneration(generation)) {
-					throw AtomicSourceDeliveryAdmissionException(AdmissionFailureCode.STARTUP_RECOVERY_NOT_READY)
-				}
-				// Reconciliation can need Room. Do it before this transaction, then verify the
-				// captured generation instead of waiting for cold recovery while holding Room.
-				val transactionalIngress = object : DurableSourceDeliveryIngress {
-					override suspend fun admit(delivery: SourceDeliveryCandidate): DeliveryAdmissionResult {
-						val admission = admitDeliveryInternal(delivery, null, generation)
-						if (admission is DeliveryAdmissionResult.RetryableFailure) {
-							throw AtomicSourceDeliveryAdmissionException(admission.code)
-						}
-						return admission
+			val writerEntry = TrackingPerformanceTrace.begin(Phase.PASSIVE_WRITER_ENTRY)
+			var admissionTrace: TrackingPerformanceTrace.Span? = null
+			val result = try {
+				database.withTransaction {
+					writerEntry?.end()
+					admissionTrace = TrackingPerformanceTrace.begin(Phase.PASSIVE_WAL_ADMISSION)
+					if (!gate.isAdmissionReadyGeneration(generation)) {
+						throw AtomicSourceDeliveryAdmissionException(AdmissionFailureCode.STARTUP_RECOVERY_NOT_READY)
 					}
+					// Reconciliation can need Room. Do it before this transaction, then verify the
+					// captured generation instead of waiting for cold recovery while holding Room.
+					val transactionalIngress = object : DurableSourceDeliveryIngress {
+						override suspend fun admit(delivery: SourceDeliveryCandidate): DeliveryAdmissionResult {
+							val admission = admitDeliveryInternal(delivery, null, generation)
+							if (admission is DeliveryAdmissionResult.RetryableFailure) {
+								throw AtomicSourceDeliveryAdmissionException(admission.code)
+							}
+							return admission
+						}
+					}
+					operation(transactionalIngress)
 				}
-				operation(transactionalIngress)
+			} finally {
+				writerEntry?.end()
+				admissionTrace?.end()
 			}
 			afterCommit()
 			result

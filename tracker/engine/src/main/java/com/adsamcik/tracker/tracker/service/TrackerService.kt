@@ -40,6 +40,8 @@ import com.adsamcik.tracker.shared.preferences.tracking.TrackingPreset
 import com.adsamcik.tracker.stats.api.PolicyTier
 import com.adsamcik.tracker.stats.api.processor.SignalProcessor
 import com.adsamcik.tracker.stats.api.repository.DomainEventRepository
+import com.adsamcik.tracker.tracker.TrackingPerformanceTrace
+import com.adsamcik.tracker.tracker.TrackingPerformanceTrace.Phase
 import com.adsamcik.tracker.tracker.failure.isTrackingOperationalFailure
 import com.adsamcik.tracker.tracker.R
 import com.adsamcik.tracker.tracker.api.TrackerServiceApi
@@ -1404,7 +1406,7 @@ internal class TrackerService : CoreService() {
 			}
 			while (isActive) {
 				delay(MOTION_POLICY_TICK_MILLIS)
-				reconcileCollectionMotionTick()
+				TrackingPerformanceTrace.measure(Phase.COLLECTION_WATCHDOG) { reconcileCollectionMotionTick() }
 			}
 		}
 	}
@@ -2162,14 +2164,16 @@ internal class TrackerService : CoreService() {
 			activeSessionDescriptor = stopCandidate
 			publishSessionStopping(cutoffAtMs)
 			liveTeardownJob = launch {
-				initializationJob?.join()
-				// Keep the stop candidate durable until teardown completes. An unexpected kill in this
-				// interval must not be interpreted as a user-session crash eligible for restart.
-				if (!completeDurableLiveStop(stopGeneration, stopCandidate)) {
-					return@launch
+				TrackingPerformanceTrace.measure(Phase.STOP_HANDLING) {
+					initializationJob?.join()
+					// Keep the stop candidate durable until teardown completes. An unexpected kill in this
+					// interval must not be interpreted as a user-session crash eligible for restart.
+					if (!completeDurableLiveStop(stopGeneration, stopCandidate)) {
+						return@measure
+					}
+					durableStopReadyGeneration = stopGeneration
+					releaseStoppedService(startId)
 				}
-				durableStopReadyGeneration = stopGeneration
-				releaseStoppedService(startId)
 			}
 		}
 	}

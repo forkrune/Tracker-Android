@@ -41,6 +41,8 @@ import com.adsamcik.tracker.shared.base.time.BootClockDomainProvider
 import com.adsamcik.tracker.shared.base.time.Clock
 import com.adsamcik.tracker.shared.model.tracking.TrackingPurpose
 import com.adsamcik.tracker.shared.preferences.tracking.SourceBalanceSettings
+import com.adsamcik.tracker.tracker.TrackingPerformanceTrace
+import com.adsamcik.tracker.tracker.TrackingPerformanceTrace.Phase
 import com.adsamcik.tracker.tracker.api.PreparedTrackingStartToken
 import com.adsamcik.tracker.tracker.api.SourceCallerAcceptanceReceipt
 import com.adsamcik.tracker.tracker.api.SourceCallerGuardResult
@@ -4914,9 +4916,11 @@ class AuthoritativeSessionCoordinator @Inject internal constructor(
 				}
 				val retirementTargets = retirement.targets
 				persistRunRetirementIntents(retirementTargets, cutoff, request.wallTimeMs)
-				val sourceRetirements = retireRunSources(
-					retirementTargets, cutoff, minOf(request.gracePeriodMs, request.perSourceTimeoutMs),
-				)
+				val sourceRetirements = TrackingPerformanceTrace.measure(Phase.STOP_SOURCE_RETIREMENT) {
+					retireRunSources(
+						retirementTargets, cutoff, minOf(request.gracePeriodMs, request.perSourceTimeoutMs),
+					)
+				}
 				val acks = sourceRetirements.flatMap(RunSourceRetirementOutcome::acknowledgements)
 				val drainAuthority = retirement.drainAuthority.copy(
 					retirementClaims = sourceRetirements.flatMap(

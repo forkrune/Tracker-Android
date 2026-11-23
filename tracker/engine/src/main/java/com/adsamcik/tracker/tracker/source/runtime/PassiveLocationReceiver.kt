@@ -11,6 +11,8 @@ import com.adsamcik.tracker.shared.base.concurrency.DispatchersProvider
 import com.adsamcik.tracker.shared.base.di.ApplicationScope
 import com.adsamcik.tracker.shared.base.startup.TrackingAdmissionStartupResult
 import com.adsamcik.tracker.shared.base.startup.TrackingStartupGate
+import com.adsamcik.tracker.tracker.TrackingPerformanceTrace
+import com.adsamcik.tracker.tracker.TrackingPerformanceTrace.Phase
 import com.adsamcik.tracker.tracker.source.ingress.DurableSourceEventSinkFactory
 import com.adsamcik.tracker.tracker.source.model.LocationBackend
 import com.google.android.gms.location.LocationResult
@@ -46,37 +48,42 @@ internal class PassiveLocationReceiver : BroadcastReceiver() {
 		val receivedElapsedNanos = SystemClock.elapsedRealtimeNanos()
 		val receivedWallTimeMs = System.currentTimeMillis()
 		val result = goAsync()
-		val entry = try {
-			EntryPointAccessors.fromApplication(context.applicationContext,
-				PassiveLocationReceiverEntryPoint::class.java)
-		} catch (_: Exception) {
-			result.finish()
-			return
-		}
-		val job = try { entry.applicationScope().launch(entry.dispatchers().io) {
+		val deliveryTrace = TrackingPerformanceTrace.begin(Phase.PASSIVE_RECEIVE)
+		fun finishDelivery() {
 			try {
-				val remainingMs = ((receivedElapsedNanos + WORK_BUDGET_NANOS -
-					SystemClock.elapsedRealtimeNanos()) / 1_000_000L).coerceAtLeast(1L)
-				withTimeoutOrNull(remainingMs) {
-					val gate = entry.trackingStartupGate()
-					if (gate.reconcileAdmission() !is TrackingAdmissionStartupResult.Ready ||
-						!gate.permitsEvidenceAdmission) {
-						return@withTimeoutOrNull
-					}
-					val decoded = intent.passiveLocations(identity.backend)
-					entry.admission().admit(identity, decoded,
-						receivedElapsedNanos, receivedWallTimeMs)
-				}
-			} catch (cancelled: CancellationException) {
-				throw cancelled
-			} catch (_: Exception) {
-				// A provider result, startup or storage failure is an unknown coverage span.
+				result.finish()
+			} finally {
+				deliveryTrace?.end()
 			}
-		} } catch (_: Exception) {
-			result.finish()
+		}
+		val job = try {
+			val entry = EntryPointAccessors.fromApplication(context.applicationContext,
+				PassiveLocationReceiverEntryPoint::class.java)
+			entry.applicationScope().launch(entry.dispatchers().io) {
+				try {
+					val remainingMs = ((receivedElapsedNanos + WORK_BUDGET_NANOS -
+						SystemClock.elapsedRealtimeNanos()) / 1_000_000L).coerceAtLeast(1L)
+					withTimeoutOrNull(remainingMs) {
+						val gate = entry.trackingStartupGate()
+						if (gate.reconcileAdmission() !is TrackingAdmissionStartupResult.Ready ||
+							!gate.permitsEvidenceAdmission) {
+							return@withTimeoutOrNull
+						}
+						val decoded = intent.passiveLocations(identity.backend)
+						entry.admission().admit(identity, decoded,
+							receivedElapsedNanos, receivedWallTimeMs)
+					}
+				} catch (cancelled: CancellationException) {
+					throw cancelled
+				} catch (_: Exception) {
+					// A provider result, startup or storage failure is an unknown coverage span.
+				}
+			}
+		} catch (_: Exception) {
+			finishDelivery()
 			return
 		}
-		job.invokeOnCompletion { result.finish() }
+		job.invokeOnCompletion { finishDelivery() }
 	}
 
 	private companion object {
