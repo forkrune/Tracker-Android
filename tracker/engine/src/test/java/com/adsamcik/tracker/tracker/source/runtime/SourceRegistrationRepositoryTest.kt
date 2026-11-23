@@ -31,6 +31,7 @@ import com.adsamcik.tracker.shared.base.database.data.AmbientLocationRetentionAu
 import com.adsamcik.tracker.shared.base.database.data.AmbientLocationRetentionAuthorityIntegrity
 import com.adsamcik.tracker.shared.base.database.data.AmbientStepsRetentionAuthorityEntity
 import com.adsamcik.tracker.shared.base.database.data.AmbientStepsRetentionAuthorityIntegrity
+import com.adsamcik.tracker.shared.base.database.data.SourceBrokerAuthorization
 import com.adsamcik.tracker.shared.base.database.data.SourceBrokerPurpose
 import com.adsamcik.tracker.shared.base.database.data.SourceConsentEpochEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceDemandEntity
@@ -2248,6 +2249,70 @@ class SourceRegistrationRepositoryTest {
 		val rejected = assertIs<DeliveryAdmissionResult.PermanentFailure>(ingress.admit(pending))
 		rejected.code shouldBe AdmissionFailureCode.STALE_SOURCE_POLICY
 		database.sourceEventWalDao().countAll() shouldBe 0L
+	}
+
+	@Test
+	fun `passive delivery rechecks the observed boundary and live retention with a memoized plan`(): Unit = runTest {
+		val plan = installPassiveLocationRegistrationForTest()
+		val reserved = subject.beginSystemRearmableLocation(plan, 110L, 110L)
+		subject.recordLocationPlan(reserved, plan)
+		subject.markAccepted(reserved, 120L, 120L)
+		val row = requireNotNull(database.sourceBrokerDao().registration(
+			SourceKind.LOCATION.stableCode, reserved.state.registrationGeneration))
+		val identity = requireNotNull(subject.passiveLocationIdentity(row))
+
+		database.withTransaction {
+			val memo = PassiveLocationAdmissionMemo()
+			val first = requireNotNull(subject.passiveLocationAdmissionAt(identity, 130L, memo))
+			subject.passiveLocationAdmissionAt(identity, 131L, memo) shouldBe first
+			subject.passiveLocationAdmissionAt(identity, 119L, memo) shouldBe null
+
+			database.locationPurposeDao().insertRetentionAuthority(
+				AmbientLocationRetentionAuthorityIntegrity.create(
+					AmbientLocationRetentionAuthorityEntity.SCOPE_LIVE_AMBIENT, 2L,
+					AmbientLocationRetentionAuthorityEntity.STATE_REVOKED,
+					"privacy:location:ambient:v1", 6L, 8L, 3L, "boot-7", 140L, 140L))
+			// The original observed registration and plan did not change. Live revocation still wins.
+			subject.passiveLocationAdmissionAt(identity, 130L, memo) shouldBe null
+		}
+	}
+
+	@Test
+	fun `passive delivery resolves each authorization revision on the same registration`(): Unit = runTest {
+		val plan = installPassiveLocationRegistrationForTest()
+		val registration = subject.beginSystemRearmableLocation(plan, 110L, 110L)
+		subject.recordLocationPlan(registration, plan)
+		subject.markAccepted(registration, 120L, 120L)
+		val broker = database.sourceBrokerDao()
+		val row = requireNotNull(broker.registration(SourceKind.LOCATION.stableCode,
+			registration.state.registrationGeneration))
+		val identity = requireNotNull(subject.passiveLocationIdentity(row))
+		val originalRevision = registration.authorization.authorizationRevision
+		val nextRevision = originalRevision + 1L
+		val demands = broker.demandsByIds(listOf("passive-location"))
+		broker.insertAuthorizations(SourceBrokerAuthorization.rows(
+			row.sourceKind, row.registrationGeneration, nextRevision, demands, identity.bootId, 150L, 150L,
+		))
+
+		database.withTransaction {
+			val memo = PassiveLocationAdmissionMemo()
+			subject.passiveLocationAdmissionAt(identity, 130L, memo)?.attribution?.authorizationRevision shouldBe
+				originalRevision
+			// A later valid authorization needs its own plan even though the physical request is identical.
+			subject.passiveLocationAdmissionAt(identity, 160L, memo) shouldBe null
+			val plans = database.locationPurposeDao()
+			val original = requireNotNull(plans.registrationPlan(row.registrationGeneration, plan.revision,
+				originalRevision))
+			plans.insertRegistrationPlanIfAbsent(LocationRegistrationPlanIntegrity.create(
+				row.registrationGeneration, original.sourceInstanceId, original.configurationRevision,
+				nextRevision, original.physicalConfigurationFingerprint, original.payloadVersion,
+				original.payloadChecksum, original.payload,
+			))
+			subject.passiveLocationAdmissionAt(identity, 160L, memo)?.attribution?.authorizationRevision shouldBe
+				nextRevision
+			subject.passiveLocationAdmissionAt(identity, 130L, memo)?.attribution?.authorizationRevision shouldBe
+				originalRevision
+		}
 	}
 
 	@Test

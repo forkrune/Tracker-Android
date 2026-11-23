@@ -95,6 +95,33 @@ internal data class PassiveLocationAdmission(
 	val approximate: Boolean,
 )
 
+/** Retains one exact verified plan and demand snapshot inside a single passive WAL transaction. */
+internal class PassiveLocationAdmissionMemo {
+	private var verified: Verified? = null
+
+	suspend fun resolve(
+		identity: PassiveLocationIdentity,
+		registration: ProviderRegistrationGenerationEntity,
+		members: List<SourceAuthorizationEntity>,
+		verify: suspend () -> PassiveLocationAdmission?,
+	): PassiveLocationAdmission? {
+		val previous = verified
+		if (previous != null && previous.identity == identity && previous.registration == registration &&
+			previous.members == members
+		) {
+			return previous.admission
+		}
+		return verify()?.also { verified = Verified(identity, registration, members, it) }
+	}
+
+	private data class Verified(
+		val identity: PassiveLocationIdentity,
+		val registration: ProviderRegistrationGenerationEntity,
+		val members: List<SourceAuthorizationEntity>,
+		val admission: PassiveLocationAdmission,
+	)
+}
+
 internal enum class CellCaptureCallbackBarrierBlockedReason {
 	STALE_LIFECYCLE,
 	STALE_REGISTRATION,
@@ -369,18 +396,19 @@ class SourceRegistrationRepository @Inject constructor(
 	internal suspend fun passiveLocationAdmissionAt(
 		identity: PassiveLocationIdentity,
 		observedElapsedRealtimeNanos: Long,
+		memo: PassiveLocationAdmissionMemo = PassiveLocationAdmissionMemo(),
 	): PassiveLocationAdmission? {
 		if (observedElapsedRealtimeNanos <= 0L || identity.bootId != clockDomainProvider.current() ||
 			identity.collectedDataEpoch != lifecycleStore.snapshot().epoch) {
 			return null
 		}
-		return database.withTransaction { admitPassiveLocationInTransaction(identity, observedElapsedRealtimeNanos) }
+		return database.withTransaction { admitPassiveLocationInTransaction(identity, observedElapsedRealtimeNanos, memo) }
 	}
 
 	// Ordered bounded provider, snapshot, member and demand failures preserve their original read order.
 	@Suppress("ReturnCount")
 	private suspend fun admitPassiveLocationInTransaction(
-		identity: PassiveLocationIdentity, observedElapsedRealtimeNanos: Long,
+		identity: PassiveLocationIdentity, observedElapsedRealtimeNanos: Long, memo: PassiveLocationAdmissionMemo,
 	): PassiveLocationAdmission? {
 		val dao = database.sourceBrokerDao()
 		val row = dao.registrationAtObservedTime(SourceKind.LOCATION.stableCode,
@@ -391,8 +419,13 @@ class SourceRegistrationRepository @Inject constructor(
 			identity.bootId, observedElapsedRealtimeNanos, MAX_PASSIVE_LOCATION_AUTHORIZATION_MEMBERS + 1)
 		val authorization = boundedPassiveAuthorization(rows) ?: return null
 		val ambientMember = authenticatedPassiveMember(identity, observedElapsedRealtimeNanos, authorization) ?: return null
-		if (!hasExactPassiveDemandAuthority(row, rows, authorization)) return null
-		return loadPassiveAdmissionPlan(identity, ambientMember, authorization)
+		// Observation-time and live policy/retention checks above still run for every fix.
+		return memo.resolve(identity, row, rows) {
+			if (!hasExactPassiveDemandAuthority(row, rows, authorization)) {
+				return@resolve null
+			}
+			loadPassiveAdmissionPlan(identity, ambientMember, authorization)
+		}
 	}
 
 	private fun boundedPassiveAuthorization(rows: List<SourceAuthorizationEntity>): SourceAuthorizationSnapshot? {

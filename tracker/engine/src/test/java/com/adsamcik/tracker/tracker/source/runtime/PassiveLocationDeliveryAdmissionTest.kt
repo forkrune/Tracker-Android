@@ -86,8 +86,8 @@ class PassiveLocationDeliveryAdmissionTest {
 		val allowed = PassiveLocationAdmission(LocationDeliveryAttribution(
 			SourceInstanceId("instance"), 3, "a".repeat(64), 5,
 			8L, "b".repeat(64), 9, "boot", 7), approximate = false)
-		coEvery { repository.passiveLocationAdmissionAt(identity, 100L) } returns allowed
-		coEvery { repository.passiveLocationAdmissionAt(identity, 200L) } returns null
+		coEvery { repository.passiveLocationAdmissionAt(identity, 100L, any()) } returns allowed
+		coEvery { repository.passiveLocationAdmissionAt(identity, 200L, any()) } returns null
 		val sink = mockk<SourceEventSink>()
 		coEvery { sink.admit(any<SourceDeliveryCandidate>()) } returns
 			SourceDeliveryAdmissionHandoff.Durable(listOf(1L), 1L)
@@ -111,7 +111,7 @@ class PassiveLocationDeliveryAdmissionTest {
 		val outcome = fixture.subject.admit(identity, listOf(fix(100)), 300, 1_000)
 
 		assertEquals(PassiveLocationDeliveryOutcome(0, 1), outcome)
-		coVerify(exactly = 0) { fixture.registrations.passiveLocationAdmissionAt(any(), any()) }
+		coVerify(exactly = 0) { fixture.registrations.passiveLocationAdmissionAt(any(), any(), any()) }
 		assertTrue(fixture.ingress.attempts.isEmpty())
 		fixture.verifyNoHints()
 	}
@@ -140,7 +140,7 @@ class PassiveLocationDeliveryAdmissionTest {
 		every { startup.collectionResumeBoundary } returns null
 		val device = locationDevice { state() }
 		val repository = mockk<SourceRegistrationRepository>()
-		coEvery { repository.passiveLocationAdmissionAt(identity, any()) } returns null
+		coEvery { repository.passiveLocationAdmissionAt(identity, any(), any()) } returns null
 		val sink = mockk<SourceEventSink>()
 		val factory = mockk<DurableSourceEventSinkFactory>()
 		coEvery { factory.withAtomicLocationAdmission<PassiveLocationDeliveryOutcome>(any()) } coAnswers {
@@ -152,7 +152,7 @@ class PassiveLocationDeliveryAdmissionTest {
 
 		assertEquals(0, outcome.admittedOrDuplicate)
 		assertEquals(65, outcome.unverified)
-		coVerify(exactly = 1) { repository.passiveLocationAdmissionAt(identity, 65L) }
+		coVerify(exactly = 1) { repository.passiveLocationAdmissionAt(identity, 65L, any()) }
 		coVerify(exactly = 0) { sink.admit(any<SourceDeliveryCandidate>()) }
 	}
 
@@ -202,14 +202,14 @@ class PassiveLocationDeliveryAdmissionTest {
 			it.units.single().evidence.observedElapsedRealtimeNanos
 		})
 		assertEquals(128, fixture.ingress.events.size)
-		coVerify(exactly = 0) { fixture.registrations.passiveLocationAdmissionAt(identity, 65L) }
-		coVerify(exactly = 1) { fixture.registrations.passiveLocationAdmissionAt(identity, 129L) }
+		coVerify(exactly = 0) { fixture.registrations.passiveLocationAdmissionAt(identity, 65L, any()) }
+		coVerify(exactly = 1) { fixture.registrations.passiveLocationAdmissionAt(identity, 129L, any()) }
 	}
 
 	@Test
 	fun `permission revoked during authority lookup fences the current fix`() = runTest {
 		val fixture = AdmissionFixture()
-		coEvery { fixture.registrations.passiveLocationAdmissionAt(identity, any()) } coAnswers {
+		coEvery { fixture.registrations.passiveLocationAdmissionAt(identity, any(), any()) } coAnswers {
 			fixture.backgroundPermission = false
 			fixture.allowed
 		}
@@ -236,7 +236,7 @@ class PassiveLocationDeliveryAdmissionTest {
 		assertEquals((1L..64L).toList(), fixture.ingress.attempts.map {
 			it.units.single().evidence.observedElapsedRealtimeNanos
 		})
-		coVerify(exactly = 0) { fixture.registrations.passiveLocationAdmissionAt(identity, 65L) }
+		coVerify(exactly = 0) { fixture.registrations.passiveLocationAdmissionAt(identity, 65L, any()) }
 	}
 
 	@Test
@@ -252,8 +252,8 @@ class PassiveLocationDeliveryAdmissionTest {
 
 		assertEquals(PassiveLocationDeliveryOutcome(64, 65), outcome)
 		assertEquals(64, fixture.ingress.events.size)
-		coVerify(exactly = 0) { fixture.registrations.passiveLocationAdmissionAt(identity, 65L) }
-		coVerify(exactly = 0) { fixture.registrations.passiveLocationAdmissionAt(identity, 129L) }
+		coVerify(exactly = 0) { fixture.registrations.passiveLocationAdmissionAt(identity, 65L, any()) }
+		coVerify(exactly = 0) { fixture.registrations.passiveLocationAdmissionAt(identity, 129L, any()) }
 	}
 
 	@Test
@@ -276,8 +276,8 @@ class PassiveLocationDeliveryAdmissionTest {
 		assertEquals(0, fixture.ingress.events.size)
 		assertEquals(65, fixture.ingress.attempts.size)
 		fixture.verifyNoHints()
-		coVerify(exactly = 1) { fixture.registrations.passiveLocationAdmissionAt(identity, 65L) }
-		coVerify(exactly = 0) { fixture.registrations.passiveLocationAdmissionAt(identity, 66L) }
+		coVerify(exactly = 1) { fixture.registrations.passiveLocationAdmissionAt(identity, 65L, any()) }
+		coVerify(exactly = 0) { fixture.registrations.passiveLocationAdmissionAt(identity, 66L, any()) }
 		fixture.ingress.beforeAdmission = { _, _ -> }
 		val repeated = fixture.recreatedSubject().admit(identity, (1L..129L).map(::fix), 2_000L, 2_000L)
 		assertEquals(PassiveLocationDeliveryOutcome(129, 0), repeated)
@@ -302,8 +302,8 @@ class PassiveLocationDeliveryAdmissionTest {
 		assertTrue(job.isCancelled)
 		assertEquals(129, fixture.ingress.attempts.size)
 		assertEquals(129, fixture.ingress.events.size)
-		coVerify(exactly = 1) { fixture.registrations.passiveLocationAdmissionAt(identity, 65L) }
-		coVerify(exactly = 1) { fixture.registrations.passiveLocationAdmissionAt(identity, 129L) }
+		coVerify(exactly = 1) { fixture.registrations.passiveLocationAdmissionAt(identity, 65L, any()) }
+		coVerify(exactly = 1) { fixture.registrations.passiveLocationAdmissionAt(identity, 129L, any()) }
 		val originalIdentities = fixture.ingress.events.toMap()
 		fixture.ingress.afterAdmission = { _, _ -> }
 		val repeated = fixture.recreatedSubject().admit(identity, (1L..129L).map(::fix), 2_000L, 2_000L)
@@ -412,7 +412,7 @@ class PassiveLocationDeliveryAdmissionTest {
 			coEvery { startup.reconcileAdmission(any()) } returns TrackingAdmissionStartupResult.Ready
 			every { startup.permitsEvidenceAdmission } answers { collectionAllowed }
 			every { startup.collectionResumeBoundary } returns null
-			coEvery { registrations.passiveLocationAdmissionAt(identity, any()) } returns allowed
+			coEvery { registrations.passiveLocationAdmissionAt(identity, any(), any()) } returns allowed
 		}
 
 		val subject = recreatedSubject()

@@ -134,6 +134,7 @@ internal class PassiveLocationDeliveryAdmission @Inject constructor(
 		// exact duplicate removal, or the existing one-fix delivery identities.
 		val normalized = normalizeLocationBatch(locations.map(::Location))
 		return sinkFactory.withAtomicLocationAdmission { sink ->
+			val memo = PassiveLocationAdmissionMemo()
 			var admitted = 0
 			var unverified = 0
 			for (chunk in normalized.asSequence().chunked(WORK_CHUNK_SIZE)) {
@@ -141,7 +142,7 @@ internal class PassiveLocationDeliveryAdmission @Inject constructor(
 				// cancellation cannot leave an acknowledged prefix and an unsaved tail.
 				yield()
 				for (location in chunk) {
-					if (admitLocation(identity, location, receivedElapsedNanos, receivedWallTimeMs, sink)) {
+					if (admitLocation(identity, location, receivedElapsedNanos, receivedWallTimeMs, sink, memo)) {
 						admitted++
 					} else {
 						unverified++
@@ -154,7 +155,7 @@ internal class PassiveLocationDeliveryAdmission @Inject constructor(
 
 	private suspend fun admitLocation(
 		identity: PassiveLocationIdentity, location: Location, receivedElapsedNanos: Long,
-		receivedWallTimeMs: Long, sink: SourceEventSink,
+		receivedWallTimeMs: Long, sink: SourceEventSink, memo: PassiveLocationAdmissionMemo,
 	): Boolean {
 		currentCoroutineContext().ensureActive()
 		if (!startup.permitsEvidenceAdmission || !device.allowsPassiveAdmission()) {
@@ -164,7 +165,7 @@ internal class PassiveLocationDeliveryAdmission @Inject constructor(
 		if (observed == null || !location.isValidLocationEvidence()) {
 			return false
 		}
-		val admission = qualifiedAdmission(identity, location, observed, receivedWallTimeMs) ?: return false
+		val admission = qualifiedAdmission(identity, location, observed, receivedWallTimeMs, memo) ?: return false
 		val candidate = locationDeliveryCandidate(listOf(location), listOf(observed),
 			receivedElapsedNanos, receivedWallTimeMs, admission.attribution, admission.approximate)
 		return when (sink.admit(candidate)) {
@@ -176,8 +177,9 @@ internal class PassiveLocationDeliveryAdmission @Inject constructor(
 
 	private suspend fun qualifiedAdmission(
 		identity: PassiveLocationIdentity, location: Location, observed: Long, receivedWallTimeMs: Long,
+		memo: PassiveLocationAdmissionMemo,
 	): PassiveLocationAdmission? {
-		val admission = registrations.passiveLocationAdmissionAt(identity, observed) ?: return null
+		val admission = registrations.passiveLocationAdmissionAt(identity, observed, memo) ?: return null
 		// Suspendable authority reads can race with a platform permission change.
 		if (!device.allowsPassiveAdmission(approximate = admission.approximate)) {
 			return null
