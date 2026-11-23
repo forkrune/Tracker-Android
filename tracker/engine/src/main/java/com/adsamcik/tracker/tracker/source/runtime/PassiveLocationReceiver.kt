@@ -126,7 +126,7 @@ internal class PassiveLocationDeliveryAdmission @Inject constructor(
 			return PassiveLocationDeliveryOutcome(0, 0)
 		}
 		if (startup.reconcileAdmission() !is TrackingAdmissionStartupResult.Ready ||
-			!startup.permitsEvidenceAdmission || !permissionsAllowAdmission(device.snapshot())
+			!startup.permitsEvidenceAdmission || !device.allowsPassiveAdmission()
 		) {
 			return PassiveLocationDeliveryOutcome(0, locations.size)
 		}
@@ -157,7 +157,7 @@ internal class PassiveLocationDeliveryAdmission @Inject constructor(
 		receivedWallTimeMs: Long, sink: SourceEventSink,
 	): Boolean {
 		currentCoroutineContext().ensureActive()
-		if (!startup.permitsEvidenceAdmission || !permissionsAllowAdmission(device.snapshot())) {
+		if (!startup.permitsEvidenceAdmission || !device.allowsPassiveAdmission()) {
 			return false
 		}
 		val observed = location.qualifiedObservedElapsedRealtimeNanos(receivedElapsedNanos)
@@ -178,8 +178,8 @@ internal class PassiveLocationDeliveryAdmission @Inject constructor(
 		identity: PassiveLocationIdentity, location: Location, observed: Long, receivedWallTimeMs: Long,
 	): PassiveLocationAdmission? {
 		val admission = registrations.passiveLocationAdmissionAt(identity, observed) ?: return null
-		if ((admission.approximate && !device.snapshot().coarsePermission) ||
-			(!admission.approximate && !device.snapshot().finePermission)) {
+		// Suspendable authority reads can race with a platform permission change.
+		if (!device.allowsPassiveAdmission(approximate = admission.approximate)) {
 			return null
 		}
 		if (startup.collectionResumeBoundary?.permitsObservation(identity.bootId, observed,
@@ -188,10 +188,6 @@ internal class PassiveLocationDeliveryAdmission @Inject constructor(
 		}
 		return admission
 	}
-
-	private fun permissionsAllowAdmission(state: LocationDeviceState): Boolean =
-		state.hasLocationPermission() &&
-			(state.apiLevel < Build.VERSION_CODES.Q || state.backgroundLocationPermission)
 
 	private companion object { const val WORK_CHUNK_SIZE = 64 }
 }

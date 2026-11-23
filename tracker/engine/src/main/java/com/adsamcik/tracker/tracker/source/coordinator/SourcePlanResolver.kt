@@ -25,7 +25,7 @@ import com.adsamcik.tracker.tracker.source.model.satisfies
 import javax.inject.Inject
 import com.adsamcik.tracker.tracker.policy.BatteryPressure
 
-private const val BALANCED_LOCATION_LEVEL = 3
+internal const val BALANCED_LOCATION_LEVEL = 3
 
 data class SourceConstraint(
 	val hardwareAvailable: Boolean = true,
@@ -46,6 +46,7 @@ data class PlanResolutionContext(
 	val batteryPressure: BatteryPressure = BatteryPressure.NONE,
 	/** Only the independent all-day Location owner opts into background cadence reductions. */
 	val allDayLocation: Boolean = false,
+	val allDayUnknownMotionAccuracyLimited: Boolean = false,
 ) {
 	internal fun withSessionPowerPolicy(isAutomaticSession: Boolean): PlanResolutionContext =
 		if (powerSaver && isAutomaticSession) {
@@ -176,7 +177,8 @@ class SourcePlanResolver @Inject constructor() {
 				if (plan is LocationPlan && plan.adaptiveProfileVersion == 1) {
 					// Assistance is optional: stationary reduction always retains an active request.
 					if (context.allDayLocation && !context.locationLiveFocus) {
-						plan.adaptiveAllDay(context.motionProfile, context.locationProfileLevel)
+						plan.adaptiveAllDay(context.motionProfile, context.locationProfileLevel,
+						context.allDayUnknownMotionAccuracyLimited)
 					} else if (context.motionProfile.stationary) plan.adaptiveStationary() else plan
                 } else if (desired.balanceProfileVersion != null) {
                     when {
@@ -328,14 +330,22 @@ class SourcePlanResolver @Inject constructor() {
 		probeDurationMs = null,
 	)
 
-	private fun LocationPlan.adaptiveAllDay(profile: CollectionAcquisitionProfile, level: Int?): LocationPlan {
+	private fun LocationPlan.adaptiveAllDay(
+		profile: CollectionAcquisitionProfile, level: Int?, limitUnknownMotionAccuracy: Boolean,
+	): LocationPlan {
 		if (!enabled || level == null) return this
 		if (profile.stationary) {
 			return adaptiveAllDayStationary(level)
 		}
-		// Unknown motion keeps useful high-accuracy fixes; absence of a fix never implies stillness.
+		// Keep an active request. After prolonged unknown motion, change accuracy only.
 		return if (!profile.moving && level == BALANCED_LOCATION_LEVEL) {
-			copy(requestedIntervalMs = maxOf(requestedIntervalMs, 30_000L),
+			val reducedMode = if (limitUnknownMotionAccuracy && mode == LocationMode.HIGH_ACCURACY
+			) {
+				LocationMode.BALANCED
+			} else {
+				mode
+			}
+			copy(mode = reducedMode, requestedIntervalMs = maxOf(requestedIntervalMs, 30_000L),
 				minimumUpdateIntervalMs = maxOf(minimumUpdateIntervalMs, 15_000L),
 				maximumBatchDelayMs = maxOf(maximumBatchDelayMs, 60_000L))
 		} else this

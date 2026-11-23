@@ -341,7 +341,7 @@ class LocationSourceRuntimeTest {
 			val reporter = mockk<TrackingPurposeAvailabilityReporter>(relaxed = true)
 			val host = BackgroundLocationHost(context, database, mockk(), mockk(), commands, mockk(), reporter)
 			val locationOwner = AmbientLocationPurposeOwner(context, broker, mockk(), host, shared,
-				mockk(), mockk(), mockk(), clock, reporter, mockk(), mockk())
+				mockk(), mockk(), mockk(), clock, reporter, mockk(), mockk(), mockk())
 			val issuer = mockk<SerializedTrackingPurposeLeaseIssuer>(relaxed = true)
 			coEvery { issuer.currentAutomaticControlLease() } returns null
 			coEvery { issuer.currentAmbientLease(AmbientTrackingSource.LOCATION) } returns AmbientReconciliationLease(identity)

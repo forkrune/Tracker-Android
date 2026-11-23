@@ -25,9 +25,11 @@ import com.adsamcik.tracker.tracker.api.TrackingPurposeSettingsReconciliationFai
 import com.adsamcik.tracker.tracker.service.BackgroundLocationHost
 import com.adsamcik.tracker.tracker.service.BackgroundLocationHostResult
 import com.adsamcik.tracker.tracker.source.control.CollectionMotionController
+import com.adsamcik.tracker.tracker.source.control.CollectionMotionState
 import com.adsamcik.tracker.tracker.source.control.acquisitionProfile
 import com.adsamcik.tracker.tracker.source.coordinator.PlanResolutionContext
 import com.adsamcik.tracker.tracker.source.coordinator.SourceConstraint
+import com.adsamcik.tracker.tracker.source.coordinator.BALANCED_LOCATION_LEVEL
 import com.adsamcik.tracker.tracker.source.coordinator.SourcePlanResolver
 import com.adsamcik.tracker.tracker.source.coordinator.adaptiveLocationPlan
 import com.adsamcik.tracker.tracker.source.model.AcquisitionPlanRevision
@@ -65,9 +67,11 @@ internal class AmbientLocationPurposeOwner @Inject constructor(
 	private val reporter: TrackingPurposeAvailabilityReporter,
 	private val retries: TrackingPurposeReconciliationRetryScheduler,
 	private val battery: BatteryAwarePolicy,
+	private val locationDevice: LocationDeviceStateProvider,
 ) {
 	private val mutex = Mutex()
 	private var current: AmbientReconciliationLease? = null
+	private var unknownMotionWindow: UnknownMotionWindow? = null
 	private var lastOperationalState: AmbientSourceOperationalState? = null
 
 	suspend fun reconcile(lease: AmbientReconciliationLease): AmbientSourceOperationalAvailability =
@@ -112,8 +116,14 @@ internal class AmbientLocationPurposeOwner @Inject constructor(
 				return unavailable(lease, AmbientSourceUnavailableReason.PROVIDER_UNAVAILABLE)
 			}
 			acceptedDemand = true
-			current = lease
+			val previous = current?.identity
 			val passive = mode == LocationBackgroundMode.PASSIVE_ONLY
+			if (passive || previous == null || previous.consentEpoch != lease.identity.consentEpoch ||
+				previous.collectedDataEpoch != lease.identity.collectedDataEpoch
+			) {
+				unknownMotionWindow = null
+			}
+			current = lease
 			activateRuntimeLocked(lease, passive)
 		} catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
 			// Retire this accepted Location demand before propagating the same failure, including cancellation.
@@ -182,16 +192,7 @@ internal class AmbientLocationPurposeOwner @Inject constructor(
 	suspend fun refreshActivePlan() = mutex.withLock {
 		val lease = current ?: return@withLock
 		try {
-			val params = settings.data.first()
-			if (params.locationBackgroundMode == LocationBackgroundMode.ADAPTIVE &&
-				host.active.value?.identity != lease.identity) {
-				retireLocked(lease)
-				requestReconciliation()
-				return@withLock
-			}
-			val outcome = applyPlanLocked(lease)
-			reconcileRefreshedOutcome(outcome)
-			Unit
+			reconcileRefreshedOutcome(applyPlanLocked(lease))
 		} catch (cancelled: CancellationException) {
 			throw cancelled
 		} catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
@@ -252,6 +253,7 @@ internal class AmbientLocationPurposeOwner @Inject constructor(
 		if (current == lease) {
 			current = null
 			lastOperationalState = null
+			unknownMotionWindow = null
 		}
 		return true
 	}
@@ -300,6 +302,11 @@ internal class AmbientLocationPurposeOwner @Inject constructor(
                 Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
 		val power = context.getSystemService(PowerManager::class.java)
 		val contract = demand.toSourceDemandContract()
+		val motionPolicy = motion.policy.value
+		val shouldLimitUnknownAccuracy = limitUnknownMotionAccuracy(motionPolicy.motionState)
+		val limitUnknownAccuracy = shouldLimitUnknownAccuracy && level == BALANCED_LOCATION_LEVEL &&
+			desired.mode == LocationMode.HIGH_ACCURACY && desired.backend == LocationBackend.FUSED &&
+			locationDevice.isFusedProviderAvailable()
 		val plan = resolver.resolve(
 			AcquisitionPlanRevision(revision, "ambient-location:$revision", Time.nowMillis,
 				mapOf(SourceKind.LOCATION to desired), params.sourcePolicyRevision),
@@ -310,10 +317,29 @@ internal class AmbientLocationPurposeOwner @Inject constructor(
 				powerSaver = power?.isPowerSaveMode == true, doze = power?.isDeviceIdleMode == true,
 				severeThermalPressure = Build.VERSION.SDK_INT >= 29 &&
 					(power?.currentThermalStatus ?: 0) >= PowerManager.THERMAL_STATUS_SEVERE,
-				motionProfile = motion.policy.value.acquisitionProfile, locationProfileLevel = level,
-				batteryPressure = battery.currentPressure(), allDayLocation = true),
+				motionProfile = motionPolicy.acquisitionProfile, locationProfileLevel = level,
+				batteryPressure = battery.currentPressure(), allDayLocation = true,
+				allDayUnknownMotionAccuracyLimited = limitUnknownAccuracy),
 		).applicablePlans[SourceKind.LOCATION] as? LocationPlan
 		return plan
+	}
+
+	private fun limitUnknownMotionAccuracy(state: CollectionMotionState): Boolean {
+		if (state != CollectionMotionState.UNKNOWN) {
+			unknownMotionWindow = null
+			return false
+		}
+		val now = Time.elapsedRealtimeNanos
+		val current = unknownMotionWindow
+		val next = when {
+			current == null -> UnknownMotionWindow(false, now + INITIAL_UNKNOWN_WINDOW_NANOS)
+			now < current.untilElapsedNanos -> current
+			current.accuracyLimited -> UnknownMotionWindow(false, now + UNKNOWN_RETRY_WINDOW_NANOS)
+			else -> UnknownMotionWindow(true, now + LIMITED_UNKNOWN_WINDOW_NANOS)
+		}
+		// Start each retry when a refresh can actually apply it, including after system suspend.
+		unknownMotionWindow = next
+		return next.accuracyLimited
 	}
 
 	private fun unavailable(lease: AmbientReconciliationLease, reason: AmbientSourceUnavailableReason) =
@@ -329,3 +355,9 @@ internal class AmbientLocationPurposeOwner @Inject constructor(
 				TrackingPurposeSettingsReconciliationFailureReason.OWNER_RECONCILIATION_FAILED))))
 	}
 }
+
+private data class UnknownMotionWindow(val accuracyLimited: Boolean, val untilElapsedNanos: Long)
+
+private const val INITIAL_UNKNOWN_WINDOW_NANOS = 180_000_000_000L
+private const val LIMITED_UNKNOWN_WINDOW_NANOS = 240_000_000_000L
+private const val UNKNOWN_RETRY_WINDOW_NANOS = 90_000_000_000L

@@ -1,5 +1,6 @@
 package com.adsamcik.tracker.tracker.source.runtime
 
+import android.Manifest
 import android.location.Location
 import com.adsamcik.tracker.shared.base.startup.TrackingAdmissionStartupResult
 import com.adsamcik.tracker.shared.base.startup.TrackingStartupGate
@@ -42,6 +43,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -51,6 +54,26 @@ class PassiveLocationDeliveryAdmissionTest {
 		"boot", "a".repeat(64), 7)
 
 	@Test
+	fun `Android passive admission requires current precision and background grants`() = runTest {
+		val context = RuntimeEnvironment.getApplication()
+		val permissions = Shadows.shadowOf(context)
+		val device = AndroidLocationDeviceStateProvider(context)
+		permissions.denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+		permissions.grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION,
+			Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+
+		assertTrue(device.allowsPassiveAdmission())
+		assertTrue(device.allowsPassiveAdmission(approximate = true))
+		assertFalse(device.allowsPassiveAdmission(approximate = false))
+
+		permissions.grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+		assertTrue(device.allowsPassiveAdmission(approximate = false))
+		permissions.denyPermissions(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+		assertFalse(device.allowsPassiveAdmission())
+		assertFalse(device.allowsPassiveAdmission(approximate = false))
+	}
+
+	@Test
 	fun `pending End admits only independently authenticated all-day fixes with collection paused`() = runTest {
 		val startup = mockk<TrackingStartupGate>()
 		every { startup.isReady } returns false
@@ -58,8 +81,7 @@ class PassiveLocationDeliveryAdmissionTest {
 		coEvery { startup.reconcileAdmission(any()) } returns TrackingAdmissionStartupResult.Ready
 		every { startup.permitsEvidenceAdmission } returns true
 		every { startup.collectionResumeBoundary } returns null
-		val device = mockk<LocationDeviceStateProvider>()
-		every { device.snapshot() } returns state()
+		val device = locationDevice { state() }
 		val repository = mockk<SourceRegistrationRepository>()
 		val allowed = PassiveLocationAdmission(LocationDeliveryAttribution(
 			SourceInstanceId("instance"), 3, "a".repeat(64), 5,
@@ -99,8 +121,7 @@ class PassiveLocationDeliveryAdmissionTest {
 		val startup = mockk<TrackingStartupGate>()
 		coEvery { startup.reconcileAdmission(any()) } returns TrackingAdmissionStartupResult.Ready
 		every { startup.permitsEvidenceAdmission } returns true
-		val device = mockk<LocationDeviceStateProvider>()
-		every { device.snapshot() } returns state().copy(backgroundLocationPermission = false)
+		val device = locationDevice { state().copy(backgroundLocationPermission = false) }
 		val repository = mockk<SourceRegistrationRepository>()
 		val factory = mockk<DurableSourceEventSinkFactory>()
 
@@ -117,8 +138,7 @@ class PassiveLocationDeliveryAdmissionTest {
 		coEvery { startup.reconcileAdmission(any()) } returns TrackingAdmissionStartupResult.Ready
 		every { startup.permitsEvidenceAdmission } returns true
 		every { startup.collectionResumeBoundary } returns null
-		val device = mockk<LocationDeviceStateProvider>()
-		every { device.snapshot() } returns state()
+		val device = locationDevice { state() }
 		val repository = mockk<SourceRegistrationRepository>()
 		coEvery { repository.passiveLocationAdmissionAt(identity, any()) } returns null
 		val sink = mockk<SourceEventSink>()
@@ -184,6 +204,20 @@ class PassiveLocationDeliveryAdmissionTest {
 		assertEquals(128, fixture.ingress.events.size)
 		coVerify(exactly = 0) { fixture.registrations.passiveLocationAdmissionAt(identity, 65L) }
 		coVerify(exactly = 1) { fixture.registrations.passiveLocationAdmissionAt(identity, 129L) }
+	}
+
+	@Test
+	fun `permission revoked during authority lookup fences the current fix`() = runTest {
+		val fixture = AdmissionFixture()
+		coEvery { fixture.registrations.passiveLocationAdmissionAt(identity, any()) } coAnswers {
+			fixture.backgroundPermission = false
+			fixture.allowed
+		}
+
+		assertEquals(PassiveLocationDeliveryOutcome(0, 1),
+			fixture.subject.admit(identity, listOf(fix(1L)), 1_000L, 1_000L))
+		assertEquals(emptyList(), fixture.ingress.attempts)
+		fixture.verifyNoHints()
 	}
 
 	@Test
@@ -357,11 +391,15 @@ class PassiveLocationDeliveryAdmissionTest {
 		verify(exactly = 128) { fixture.motion.onDurableEvidence(any()) }
 	}
 
+	private fun locationDevice(readState: () -> LocationDeviceState) = object : LocationDeviceStateProvider {
+		override fun snapshot(): LocationDeviceState = readState()
+	}
+
 	private inner class AdmissionFixture {
 		var collectionAllowed = true
 		var backgroundPermission = true
 		val startup = mockk<TrackingStartupGate>()
-		val device = mockk<LocationDeviceStateProvider>()
+		val device = locationDevice { state().copy(backgroundLocationPermission = backgroundPermission) }
 		val registrations = mockk<SourceRegistrationRepository>()
 		val ingress = RecordingDeliveryIngress()
 		val recovery = mockk<SourcePipelineRecovery>(relaxed = true)
@@ -374,7 +412,6 @@ class PassiveLocationDeliveryAdmissionTest {
 			coEvery { startup.reconcileAdmission(any()) } returns TrackingAdmissionStartupResult.Ready
 			every { startup.permitsEvidenceAdmission } answers { collectionAllowed }
 			every { startup.collectionResumeBoundary } returns null
-			every { device.snapshot() } answers { state().copy(backgroundLocationPermission = backgroundPermission) }
 			coEvery { registrations.passiveLocationAdmissionAt(identity, any()) } returns allowed
 		}
 

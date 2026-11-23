@@ -1,8 +1,10 @@
 package com.adsamcik.tracker.tracker.source.runtime
 
+import android.Manifest
 import android.content.Context
 import android.os.Build
 import com.adsamcik.tracker.shared.base.assist.Assist
+import com.adsamcik.tracker.shared.base.extension.hasSelfPermission
 import com.adsamcik.tracker.shared.base.extension.trackingPermissionCapabilities
 import com.adsamcik.tracker.tracker.source.model.LocationBackend
 import com.adsamcik.tracker.tracker.source.model.LocationMode
@@ -113,12 +115,38 @@ class LocationPrerequisiteEvaluator @Inject constructor() {
 
 interface LocationDeviceStateProvider {
 	fun snapshot(): LocationDeviceState
+
+	fun isFusedProviderAvailable(): Boolean = snapshot().fusedProviderAvailable
+
+	/** Null accepts either accuracy while the exact historical registration is being looked up. */
+	fun allowsPassiveAdmission(approximate: Boolean? = null): Boolean {
+		val state = snapshot()
+		val foreground = when (approximate) {
+			true -> state.coarsePermission
+			false -> state.finePermission
+			null -> state.hasLocationPermission()
+		}
+		return foreground && (state.apiLevel < Build.VERSION_CODES.Q || state.backgroundLocationPermission)
+	}
 }
 
 @Singleton
 class AndroidLocationDeviceStateProvider @Inject constructor(
 	@ApplicationContext private val context: Context,
 ) : LocationDeviceStateProvider {
+	override fun isFusedProviderAvailable(): Boolean = Assist.isPlayServicesAvailable(context)
+
+	override fun allowsPassiveAdmission(approximate: Boolean?): Boolean {
+		val foreground = when (approximate) {
+			true -> context.hasSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+			false -> context.hasSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+			null -> context.hasSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
+				context.hasSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+		}
+		return foreground && (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+			context.hasSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+	}
+
 	override fun snapshot(): LocationDeviceState {
 		val capabilities = context.trackingPermissionCapabilities()
 		return LocationDeviceState(
@@ -128,7 +156,7 @@ class AndroidLocationDeviceStateProvider @Inject constructor(
 			coarsePermission = capabilities.coarseLocationGranted,
 			finePermission = capabilities.preciseLocationGranted,
 			backgroundLocationPermission = capabilities.backgroundLocationGranted,
-			fusedProviderAvailable = Assist.isPlayServicesAvailable(context),
+			fusedProviderAvailable = isFusedProviderAvailable(),
 			// TrackerService promotes its location type before applying the source plan. The service
 			// owns manifest/type legality; the runtime still consumes this explicit matrix field.
 			foregroundServiceLocationCapability = true,

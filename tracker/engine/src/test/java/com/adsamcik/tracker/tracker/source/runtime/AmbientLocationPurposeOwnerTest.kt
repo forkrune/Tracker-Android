@@ -2,6 +2,7 @@ package com.adsamcik.tracker.tracker.source.runtime
 
 import android.content.Context
 import android.Manifest
+import android.os.SystemClock
 import com.adsamcik.tracker.shared.base.database.data.SourceDemandEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceBrokerPurpose
 import com.adsamcik.tracker.tracker.source.control.CollectionMotionController
@@ -31,6 +32,7 @@ import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
+import java.time.Duration
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +43,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
+import org.robolectric.shadows.ShadowSystemClock
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -58,7 +61,8 @@ class AmbientLocationPurposeOwnerTest {
 
 	private fun subject(mode: LocationBackgroundMode = LocationBackgroundMode.ADAPTIVE,
 		context: Context = mockk(relaxed = true), motion: CollectionMotionController = mockk(),
-		battery: BatteryAwarePolicy = mockk()): AmbientLocationPurposeOwner {
+		battery: BatteryAwarePolicy = mockk(), locationDevice: LocationDeviceStateProvider = mockk(),
+	): AmbientLocationPurposeOwner {
 		every { settings.data } returns MutableStateFlow(TrackingParamsState(sourcePolicyRevision = 2,
 			ambientLocationEnabled = true, locationEnabled = false, locationProfileVersion = 1,
 			locationBalanceLevel = 3, locationBackgroundMode = mode))
@@ -68,7 +72,7 @@ class AmbientLocationPurposeOwnerTest {
 		return AmbientLocationPurposeOwner(context, broker, caller, host, runtime,
 			settings, motion, SourcePlanResolver(), object : BootClockDomainProvider {
 				override fun current() = "boot"
-			}, reporter, retries, battery)
+			}, reporter, retries, battery, locationDevice)
 	}
 
 	@Test
@@ -98,13 +102,16 @@ class AmbientLocationPurposeOwnerTest {
 	}
 
 	@Test
-	fun `adaptive all day owner keeps a useful unknown request then restores fresh movement cadence`() = runTest {
+	fun `adaptive all day owner retries high accuracy without assistance and restores fresh movement cadence`() = runTest {
 		val context = RuntimeEnvironment.getApplication()
 		Shadows.shadowOf(context).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION,
 			Manifest.permission.ACCESS_BACKGROUND_LOCATION)
 		val motion = CollectionMotionController().also { it.configureScope("background", "boot", 0L) }
 		val battery = mockk<BatteryAwarePolicy> { every { currentPressure() } returns BatteryPressure.NONE }
-		val owner = subject(context = context, motion = motion, battery = battery)
+		val device = mockk<LocationDeviceStateProvider>()
+		var fusedAvailable = true
+		every { device.isFusedProviderAvailable() } answers { fusedAvailable }
+		val owner = subject(context = context, motion = motion, battery = battery, locationDevice = device)
 		val hosted = BackgroundLocationHostResult.Active(identity, mockk())
 		every { host.active } returns MutableStateFlow(hosted)
 		coEvery { host.acquire(identity) } returns hosted
@@ -117,7 +124,27 @@ class AmbientLocationPurposeOwnerTest {
 		assertEquals(AmbientSourceOperationalState.READY, owner.reconcile(lease).state)
 		assertEquals(LocationMode.HIGH_ACCURACY, plans.single().mode)
 		assertEquals(30_000L, plans.single().requestedIntervalMs)
-		motion.onMotionAssistance("background", "boot", 1L, 1L, StableActivityTypeCode.WALKING, 0)
+		ShadowSystemClock.advanceBy(Duration.ofMinutes(3))
+		owner.refreshActivePlan()
+		assertEquals(LocationMode.BALANCED, plans.last().mode)
+		assertEquals(30_000L, plans.last().requestedIntervalMs)
+		assertEquals(60_000L, plans.last().maximumBatchDelayMs)
+
+		fusedAvailable = false
+		owner.refreshActivePlan()
+		assertEquals(LocationMode.HIGH_ACCURACY, plans.last().mode)
+		fusedAvailable = true
+
+		ShadowSystemClock.advanceBy(Duration.ofMinutes(4))
+		owner.refreshActivePlan()
+		assertEquals(LocationMode.HIGH_ACCURACY, plans.last().mode)
+		assertEquals(30_000L, plans.last().requestedIntervalMs)
+
+		ShadowSystemClock.advanceBy(Duration.ofSeconds(90))
+		owner.refreshActivePlan()
+		assertEquals(LocationMode.BALANCED, plans.last().mode)
+		val observed = SystemClock.elapsedRealtimeNanos()
+		motion.onMotionAssistance("background", "boot", observed, observed, StableActivityTypeCode.WALKING, 0)
 		owner.refreshActivePlan()
 		assertEquals(LocationMode.HIGH_ACCURACY, plans.last().mode)
 		assertEquals(10_000L, plans.last().requestedIntervalMs)
