@@ -989,7 +989,7 @@ class ProtectedLocationCanonicalHandoffTest {
 	// Keep both observed registrations and the missing-completeness stopped-drain assertion together.
 	@Suppress("LongMethod")
 	@Test
-	fun `explicit stopped drain defers when observed registration lacks completeness`() = runTest {
+	fun `explicit stopped drain defers when observed registration lacks a durable high water`() = runTest {
 		val first = command()
 		insertWal(first)
 		val secondRegistration = command(
@@ -1005,7 +1005,7 @@ class ProtectedLocationCanonicalHandoffTest {
 		insertWal(secondRegistration)
 		installDrainEndpointAuthority(ADMISSION_ORDINAL + 1L)
 		database.openHelper.writableDatabase.execSQL(
-			"DELETE FROM source_session_completeness WHERE logical_tracking_id = ? " +
+			"UPDATE source_session_completeness SET last_admission_ordinal = NULL WHERE logical_tracking_id = ? " +
 				"AND service_run_id = ? AND source_kind = ?",
 			arrayOf<Any?>(LOGICAL_ID, RUN_ID, SourceKind.LOCATION.stableCode),
 		)
@@ -1031,6 +1031,7 @@ class ProtectedLocationCanonicalHandoffTest {
 			secondRegistration.mutation.identity.sourceEventId.value to secondRegistration,
 		)
 
+		val writer = ReceiptWriter(database, accepted = true)
 		val deferred = assertIs<ProtectedLocationCanonicalDrainResult.Deferred>(
 			ProtectedLocationCanonicalHandoff(
 				database,
@@ -1042,7 +1043,7 @@ class ProtectedLocationCanonicalHandoffTest {
 						TEST_ACQUISITION_METADATA,
 					)
 				},
-				ReceiptWriter(database, accepted = true),
+				writer,
 			).drainThrough(LOGICAL_ID, RUN_ID, ADMISSION_ORDINAL + 1L),
 		)
 
@@ -1050,7 +1051,9 @@ class ProtectedLocationCanonicalHandoffTest {
 			"LOCATION_DRAIN_OBSERVED_REGISTRATION_MISSING_COMPLETENESS",
 			deferred.reason,
 		)
+		assertEquals(ADMISSION_ORDINAL, deferred.deferredOrdinal)
 		assertEquals(ADMISSION_ORDINAL - 1L, deferred.lastCommittedOrdinal)
+		assertEquals(0, writer.writeCount)
 	}
 
 	@Test

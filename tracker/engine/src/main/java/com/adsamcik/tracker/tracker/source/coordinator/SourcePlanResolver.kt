@@ -46,7 +46,17 @@ data class PlanResolutionContext(
 	val batteryPressure: BatteryPressure = BatteryPressure.NONE,
 	/** Only the independent all-day Location owner opts into background cadence reductions. */
 	val allDayLocation: Boolean = false,
-)
+) {
+	internal fun withSessionPowerPolicy(isAutomaticSession: Boolean): PlanResolutionContext =
+		if (powerSaver && isAutomaticSession) {
+			copy(
+				locationLiveFocus = false,
+				locationProfileLevel = locationProfileLevel?.coerceAtMost(2),
+			)
+		} else {
+			this
+		}
+}
 
 data class ResolvedAcquisitionPlan(
 	val desired: AcquisitionPlanRevision,

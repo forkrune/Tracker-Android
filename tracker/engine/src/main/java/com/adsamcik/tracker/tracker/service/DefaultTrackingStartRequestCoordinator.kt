@@ -433,7 +433,10 @@ internal class DefaultTrackingStartRequestCoordinator @Inject internal construct
 		var desiredSourcePlanIdentity: SourcePlanIdentity? = null
 		try {
 			val ownership = TrackingSessionOwnership.resolve(rollout, settings, captureMode)
-			val planInputs = sourcePlanInputs(settings, acceptedSources, resolved.origin, bootId)
+			val planInputs = sourcePlanInputs(
+				settings, acceptedSources, resolved.origin, bootId,
+				isAutomaticSession = !resolved.descriptor.isUserInitiated,
+			)
 			val preparation = sourceSession.prepareAndroidStartUnderReadyGeneration(
 				SourceSessionStartRequest(
 					rollout = rollout,
@@ -1017,6 +1020,7 @@ internal class DefaultTrackingStartRequestCoordinator @Inject internal construct
 				requireNotNull(acceptedSources),
 				claim.startOrigin,
 				bootId,
+				isAutomaticSession = !descriptor.isUserInitiated,
 			),
 			startupGeneration = startupGeneration,
 		)
@@ -1217,6 +1221,7 @@ internal class DefaultTrackingStartRequestCoordinator @Inject internal construct
 		acceptedSources: Set<SourceKind>,
 		startOrigin: SessionStartOrigin,
 		bootId: String,
+		isAutomaticSession: Boolean,
 	): SourceSessionPlanInputs {
 		val packageManager = context.packageManager
 		val locationFeature = packageManager.hasSystemFeature(PackageManager.FEATURE_LOCATION)
@@ -1282,7 +1287,7 @@ internal class DefaultTrackingStartRequestCoordinator @Inject internal construct
 				motionProfile = collectionMotionController.policy.value.acquisitionProfile,
 				locationProfileLevel = settings.locationBalanceLevel,
 				locationLiveFocus = SourceKind.LOCATION in acceptedSources,
-			),
+			).withSessionPowerPolicy(isAutomaticSession),
 			demands = emptyList(),
 			clockDomainId = bootId,
 		)

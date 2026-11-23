@@ -348,8 +348,9 @@ internal class ProtectedLocationCanonicalHandoff(
 		throughOrdinal: Long,
 		deletedSourceEventHighWaterOrdinal: Long,
 		firstTerminalFailureOrdinal: Long?,
+		inspectRow: (SourceEventContinuityRow) -> Unit = {},
 	): ProtectedLocationGlobalContinuityProof = GlobalContinuityScan(
-		afterOrdinal, throughOrdinal, deletedSourceEventHighWaterOrdinal, firstTerminalFailureOrdinal,
+		afterOrdinal, throughOrdinal, deletedSourceEventHighWaterOrdinal, firstTerminalFailureOrdinal, inspectRow,
 	).scan()
 
 	/** One finite scan; only the original traversal cursors and sequence map live for this call. */
@@ -358,6 +359,7 @@ internal class ProtectedLocationCanonicalHandoff(
 		private val throughOrdinal: Long,
 		deletedSourceEventHighWaterOrdinal: Long,
 		private val firstTerminalFailureOrdinal: Long?,
+		private val inspectRow: (SourceEventContinuityRow) -> Unit,
 	) {
 		private var pageAfter = afterOrdinal
 		private var classifiedThroughOrdinal = maxOf(
@@ -375,6 +377,7 @@ internal class ProtectedLocationCanonicalHandoff(
 					break
 				}
 				for (row in page) {
+					inspectRow(row)
 					classify(row)?.let { return it }
 				}
 				pageAfter = page.last().admissionOrdinal
@@ -639,12 +642,12 @@ internal class ProtectedLocationCanonicalHandoff(
 			)
 		}
 		return verifyLocationContinuity(
-			afterOrdinal = lastCommittedOrdinal,
+			lastCommittedOrdinal = lastCommittedOrdinal,
 			throughOrdinal = targetAdmissionOrdinal,
 			logicalTrackingId = logicalTrackingId,
 			serviceRunId = serviceRunId,
-			lastCommittedOrdinal = lastCommittedOrdinal,
 			settlementValidated = settlementValidated,
+			completeness = locationCompleteness,
 		)
 	}
 
@@ -684,67 +687,49 @@ internal class ProtectedLocationCanonicalHandoff(
 	}
 
 	private suspend fun verifyLocationContinuity(
-		afterOrdinal: Long,
+		lastCommittedOrdinal: Long,
 		throughOrdinal: Long,
 		logicalTrackingId: String,
 		serviceRunId: String,
-		lastCommittedOrdinal: Long,
 		settlementValidated: Boolean,
+		completeness: List<SourceSessionCompletenessEntity>,
 	): ProtectedLocationCanonicalDrainResult? {
-		val completeness = database.sourceSessionDao().completenessForServiceRun(logicalTrackingId, serviceRunId)
-			.filter { it.sourceKind == SOURCE_LOCATION }
 		if (!settlementValidated && completeness.any { !it.hasSettledLocationContinuity() }) {
 			return ProtectedLocationCanonicalDrainResult.Deferred(lastCommittedOrdinal, throughOrdinal,
 				"LOCATION_DRAIN_COMPLETENESS_UNSETTLED")
 		}
 		val evidence = database.sourceEvidenceStateDao().get()
-			?: return ProtectedLocationCanonicalDrainResult.AuthorityChanged(lastCommittedOrdinal,
-                "SOURCE_EVIDENCE_STATE_MISSING")
-		val proof = verifyGlobalLocationContinuity(afterOrdinal, throughOrdinal,
-            evidence.deletedSourceEventHighWaterOrdinal,
-			database.sourceProjectionStateDao().firstTerminalFailureAfterThrough(WRITER_ID, WRITER_VERSION,
-				afterOrdinal, throughOrdinal)?.admissionOrdinal)
+			?: return ProtectedLocationCanonicalDrainResult.AuthorityChanged(
+				lastCommittedOrdinal, "SOURCE_EVIDENCE_STATE_MISSING",
+			)
+		val completenessByRegistration = completeness.groupBy { it.sourceInstanceId to it.registrationGeneration }
+		// Inspect run membership in the same ordered scan. Report global continuity failures first.
+		var uncoveredOrdinal: Long? = null
+		val proof = verifyGlobalLocationContinuity(
+			lastCommittedOrdinal, throughOrdinal, evidence.deletedSourceEventHighWaterOrdinal,
+			database.sourceProjectionStateDao().firstTerminalFailureAfterThrough(
+				WRITER_ID, WRITER_VERSION, lastCommittedOrdinal, throughOrdinal,
+			)?.admissionOrdinal,
+		) { row ->
+			if (uncoveredOrdinal == null && row.sourceKind == SOURCE_LOCATION &&
+				row.logicalTrackingId == logicalTrackingId && row.serviceRunId == serviceRunId &&
+				completenessByRegistration[row.sourceInstanceId to row.registrationGeneration]
+					.orEmpty().none { it.coversObservedLocation(row) }
+			) {
+				uncoveredOrdinal = row.admissionOrdinal
+			}
+		}
 		return when {
 			proof.failure != null -> proof.failure
 			proof.classifiedThroughOrdinal < throughOrdinal -> ProtectedLocationCanonicalDrainResult.Deferred(
 				lastCommittedOrdinal, throughOrdinal, "LOCATION_DRAIN_TRAILING_RANGE_UNPROVEN",
 			)
-			else -> verifyObservedLocationCompleteness(
-				afterOrdinal, throughOrdinal, logicalTrackingId, serviceRunId, lastCommittedOrdinal, completeness,
-			)
-		}
-	}
-
-	private suspend fun verifyObservedLocationCompleteness(
-		afterOrdinal: Long,
-		throughOrdinal: Long,
-		logicalTrackingId: String,
-		serviceRunId: String,
-		lastCommittedOrdinal: Long,
-		completeness: List<SourceSessionCompletenessEntity>,
-	): ProtectedLocationCanonicalDrainResult? {
-		// Completeness is session-local; physical continuity includes interleaved ambient and
-		// earlier session rows. Never relabel those rows as members of the closing session.
-		var pageAfter = afterOrdinal
-		while (pageAfter < throughOrdinal) {
-			val page = database.sourceEventWalDao().continuityEventsAfterThrough(pageAfter, throughOrdinal,
-                CONTINUITY_PAGE_SIZE)
-			if (page.isEmpty()) {
-				break
+			else -> uncoveredOrdinal?.let { ordinal ->
+				ProtectedLocationCanonicalDrainResult.Deferred(
+					lastCommittedOrdinal, ordinal, "LOCATION_DRAIN_OBSERVED_REGISTRATION_MISSING_COMPLETENESS",
+				)
 			}
-			for (row in page) {
-				if (row.sourceKind != SOURCE_LOCATION || row.logicalTrackingId != logicalTrackingId ||
-                    row.serviceRunId != serviceRunId) {
-					continue
-				}
-				if (completeness.none { it.coversObservedLocation(row) }) {
-					return ProtectedLocationCanonicalDrainResult.Deferred(lastCommittedOrdinal, row.admissionOrdinal,
-						"LOCATION_DRAIN_OBSERVED_REGISTRATION_MISSING_COMPLETENESS")
-				}
-			}
-			pageAfter = page.last().admissionOrdinal
 		}
-		return null
 	}
 
 	@Suppress("CyclomaticComplexMethod", "LongMethod", "TooGenericExceptionCaught")
@@ -3295,8 +3280,8 @@ private fun SourceSessionCompletenessEntity.acknowledgesLocationEndpoint(
 
 private fun SourceSessionCompletenessEntity.coversObservedLocation(row: SourceEventContinuityRow): Boolean =
 	sourceInstanceId == row.sourceInstanceId && registrationGeneration == row.registrationGeneration &&
-		requireNotNull(lastAdmissionOrdinal) >= row.admissionOrdinal &&
-		requireNotNull(lastSourceSequence) >= row.sourceSequence
+		lastAdmissionOrdinal?.let { it >= row.admissionOrdinal } == true &&
+		lastSourceSequence?.let { it >= row.sourceSequence } == true
 
 private fun SourceSessionCompletenessEntity.hasSettledLocationContinuity(): Boolean =
 	appDrainComplete &&

@@ -2831,7 +2831,8 @@ internal class TrackerService : CoreService() {
 		val packageManager = packageManager
 		val permissionCapabilities = trackingPermissionCapabilities()
 		val foreground = activeForegroundRequirements
-		val liveSources = activeSessionDescriptor?.let { descriptor ->
+		val descriptor = activeSessionDescriptor
+		val liveSources = descriptor?.let {
 			sessionRolloutState?.let { rollout ->
 				resolveActiveSessionOwnership(rollout, settings, descriptor).enabledEventSources
 			}
@@ -2859,7 +2860,7 @@ internal class TrackerService : CoreService() {
 				locationProfileLevel = settings.locationBalanceLevel,
 				locationLiveFocus = SourceKind.LOCATION in liveSources &&
 					constraints[SourceKind.LOCATION]?.acceptsLiveSource() == true,
-			),
+			).withSessionPowerPolicy(isAutomaticSession = descriptor?.isUserInitiated == false),
 			demands = demands,
 			clockDomainId = bootClockDomainProvider.current(),
 		)

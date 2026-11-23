@@ -21,6 +21,7 @@ import com.adsamcik.tracker.tracker.source.model.SourceDemandContractFactory
 import com.adsamcik.tracker.tracker.source.model.SourceKind
 import com.adsamcik.tracker.tracker.source.model.WifiMode
 import com.adsamcik.tracker.tracker.source.model.WifiPlan
+import com.adsamcik.tracker.tracker.source.runtime.joinLocationPlans
 import io.kotest.matchers.shouldBe
 import org.junit.Test
 
@@ -93,6 +94,35 @@ class AllDayLocationPlanResolverTest {
 			.applicablePlans.getValue(SourceKind.LOCATION) as LocationPlan
 		critical.mode shouldBe LocationMode.LOW_POWER
 		critical.requestedIntervalMs shouldBe 60_000L
+	}
+
+	@Test
+	fun `Battery Saver reduces automatic Location and restores live quality when lifted`() {
+		val desired = adaptiveLocationOnly(4)
+		val demand = directDemand(SourceDemandContractFactory.forProfile(
+			SourceKind.LOCATION, 1, 4, DirectSourceDemandPurpose.SESSION_CAPTURE))
+		val running = PlanResolutionContext(emptyMap(), false, false, false,
+			locationProfileLevel = 3, locationLiveFocus = true)
+		val saver = running.copy(powerSaver = true)
+		val resolver = SourcePlanResolver()
+
+		val automatic = resolver.resolve(desired, listOf(demand), saver.withSessionPowerPolicy(isAutomaticSession = true))
+		val location = automatic.applicablePlans.getValue(SourceKind.LOCATION) as LocationPlan
+		location.mode shouldBe LocationMode.BALANCED
+		location.requestedIntervalMs shouldBe 30_000L
+		location.maximumBatchDelayMs shouldBe 60_000L
+
+		val allDay = resolver.resolve(adaptiveLocationOnly(3), listOf(allDayLocationDemand(3)),
+			saver.copy(allDayLocation = true, locationLiveFocus = false))
+			.applicablePlans.getValue(SourceKind.LOCATION) as LocationPlan
+		joinLocationPlans(location, allDay) shouldBe location
+		joinLocationPlans(null, allDay) shouldBe allDay
+
+		resolver.resolve(desired, listOf(demand), running.withSessionPowerPolicy(isAutomaticSession = true))
+			.applicablePlans shouldBe desired.plans
+
+		val manual = saver.withSessionPowerPolicy(isAutomaticSession = false)
+		resolver.resolve(desired, listOf(demand), manual).applicablePlans shouldBe desired.plans
 	}
 
 	@Test
