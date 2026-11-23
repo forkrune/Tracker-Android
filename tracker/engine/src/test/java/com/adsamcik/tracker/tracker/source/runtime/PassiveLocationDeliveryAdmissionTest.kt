@@ -343,6 +343,30 @@ class PassiveLocationDeliveryAdmissionTest {
 	}
 
 	@Test
+	fun `overlapping delivery publishes motion only for the newly committed fix`() = runTest {
+		val fixture = AdmissionFixture()
+		fixture.subject.admit(identity, listOf(fix(1L)), 1_000L, 1_000L)
+		val firstEvidence = fixture.ingress.attempts.single().units.single().evidence
+		val firstEvents = fixture.ingress.events.toMap()
+		fixture.ingress.afterAdmission = { _, _ ->
+			assertEquals(firstEvents, fixture.ingress.events)
+			verify(exactly = 1) { fixture.motion.onDurableEvidence(any()) }
+			verify(exactly = 1) { fixture.recovery.requestProtectedLocationCanonicalDrain() }
+		}
+
+		val outcome = fixture.recreatedSubject().admit(identity, listOf(fix(1L), fix(2L)), 2_000L, 2_000L)
+
+		assertEquals(PassiveLocationDeliveryOutcome(2, 0), outcome)
+		assertEquals(2, fixture.ingress.events.size)
+		assertEquals(firstEvents.entries.single().value, fixture.ingress.events[firstEvents.keys.single()])
+		val newEvidence = fixture.ingress.attempts.last().units.single().evidence
+		verify(exactly = 1) { fixture.motion.onDurableEvidence(firstEvidence) }
+		verify(exactly = 1) { fixture.motion.onDurableEvidence(newEvidence) }
+		verify(exactly = 2) { fixture.motion.onDurableEvidence(any()) }
+		verify(exactly = 2) { fixture.recovery.requestProtectedLocationCanonicalDrain() }
+	}
+
+	@Test
 	fun `retryable storage failure rolls back staged fixes and leaves a complete retry possible`() = runTest {
 		val fixture = AdmissionFixture()
 		fixture.ingress.admissionResult = { attempt ->

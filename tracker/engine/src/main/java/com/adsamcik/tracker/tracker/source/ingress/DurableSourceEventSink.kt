@@ -65,19 +65,13 @@ class DurableSourceEventSinkFactory private constructor(
 	/** A passive callback keeps every original per-fix identity in the existing WAL commit. */
 	internal suspend fun <T> withAtomicLocationAdmission(operation: suspend (SourceEventSink) -> T): T {
 		val activeIngress = requireNotNull(deliveryIngress) { "Location delivery ingress is unavailable" }
-		val committed = mutableListOf<Pair<SourceDeliveryCandidate, DeliveryAdmissionResult>>()
+		val committedMotion = mutableListOf<SourceEvidenceCandidate<*>>()
+		var needsDrain = false
 		return activeIngress.withAtomicAdmission(afterCommit = {
 			try {
-				for ((delivery, result) in committed) {
-					if (result is DeliveryAdmissionResult.Admitted) {
-						val units = delivery.units.associateBy(SourceDeliveryUnit::unitIndex)
-						result.units.forEach { admitted ->
-							units[admitted.unitIndex]?.let { onDurableMotionEvidence(it.evidence, duplicate = false) }
-						}
-					}
-				}
+				committedMotion.forEach { onDurableMotionEvidence(it, duplicate = false) }
 			} finally {
-				if (committed.isNotEmpty()) {
+				if (needsDrain) {
 					requestSourceDrain(SourceKind.LOCATION)
 				}
 			}
@@ -94,7 +88,11 @@ class DurableSourceEventSinkFactory private constructor(
 						throw AtomicSourceDeliveryAdmissionException(result.code)
 					}
 					if (result.isDurable) {
-						committed += delivery to result
+						// Duplicates can still need projection after a previous commit lost its notification.
+						needsDrain = true
+					}
+					if (result is DeliveryAdmissionResult.Admitted) {
+						delivery.forEachAdmittedEvidence(result) { committedMotion += it }
 					}
 					return result.toHandoff()
 				}
@@ -170,16 +168,10 @@ class DurableSourceEventSinkFactory private constructor(
 		)
 		val result = activeDeliveryIngress.admit(delivery)
 		if (result is DeliveryAdmissionResult.Admitted) {
-			val unitsByIndex = delivery.units.associateBy(SourceDeliveryUnit::unitIndex)
-			result.units.forEach { admitted ->
-				unitsByIndex[admitted.unitIndex]?.let { unit ->
-					onDurableMotionEvidence(unit.evidence, duplicate = false)
-				}
-			}
+			delivery.forEachAdmittedEvidence(result) { onDurableMotionEvidence(it, duplicate = false) }
 		}
 		if (result.isDurable) {
-			delivery.units.asSequence().map { it.evidence.source }.distinct()
-				.forEach(::requestSourceDrain)
+			requestSourceDrain(delivery.source)
 		}
 		return result.toHandoff()
 	}
@@ -193,16 +185,10 @@ class DurableSourceEventSinkFactory private constructor(
 		)
 		val result = activeDeliveryIngress.admit(delivery, checkpoint)
 		if (result is DeliveryAdmissionResult.Admitted) {
-			val unitsByIndex = delivery.units.associateBy(SourceDeliveryUnit::unitIndex)
-			result.units.forEach { admitted ->
-				unitsByIndex[admitted.unitIndex]?.let { unit ->
-					onDurableMotionEvidence(unit.evidence, duplicate = false)
-				}
-			}
+			delivery.forEachAdmittedEvidence(result) { onDurableMotionEvidence(it, duplicate = false) }
 		}
 		if (result.isDurable) {
-			delivery.units.asSequence().map { it.evidence.source }.distinct()
-				.forEach(::requestSourceDrain)
+			requestSourceDrain(delivery.source)
 		}
 		return result.toHandoff()
 	}
@@ -219,6 +205,16 @@ class DurableSourceEventSinkFactory private constructor(
 			SourceKind.WIFI -> recovery?.requestWifiSessionFactDrain()
 			SourceKind.LOCATION -> recovery?.requestProtectedLocationCanonicalDrain()
 		}
+	}
+}
+
+private inline fun SourceDeliveryCandidate.forEachAdmittedEvidence(
+	result: DeliveryAdmissionResult.Admitted,
+	action: (SourceEvidenceCandidate<*>) -> Unit,
+) {
+	// A delivery requires contiguous, ordered indexes and a single source.
+	for (admitted in result.units) {
+		units.getOrNull(admitted.unitIndex)?.let { action(it.evidence) }
 	}
 }
 
