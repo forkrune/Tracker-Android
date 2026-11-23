@@ -137,41 +137,37 @@ internal class PassiveLocationDeliveryAdmission @Inject constructor(
 		) {
 			return PassiveLocationDeliveryOutcome(0, locations.size)
 		}
-		// Normalize the entire delivery once: chunk boundaries must not change source ordering,
-		// exact duplicate removal, or the existing one-fix delivery identities.
-		val normalized = normalizeLocationBatch(locations.map(::Location))
+		// Partition the whole batch once. Invalid provider times/coordinates need no writer or
+		// attribution reads. The remaining fixes keep their canonical order and one-fix identities.
+		val partition = partitionLocationBatch(locations, receivedElapsedNanos, cutoffElapsedRealtimeNanos = null)
+		if (partition.eligible.isEmpty()) {
+			return PassiveLocationDeliveryOutcome(0, partition.poisonCount)
+		}
 		return sinkFactory.withAtomicLocationAdmission { sink ->
 			val memo = PassiveLocationAdmissionMemo()
 			var admitted = 0
-			var unverified = 0
-			for (chunk in normalized.asSequence().chunked(WORK_CHUNK_SIZE)) {
-				// Scheduling is cooperative; once the finite delivery is being committed, timeout
-				// cancellation cannot leave an acknowledged prefix and an unsaved tail.
-				yield()
-				for (location in chunk) {
-					if (admitLocation(identity, location, receivedElapsedNanos, receivedWallTimeMs, sink, memo)) {
-						admitted++
-					} else {
-						unverified++
-					}
+			for ((index, fix) in partition.eligible.withIndex()) {
+				if (index % WORK_CHUNK_SIZE == 0) {
+					// Cooperate without splitting the finite atomic admission.
+					yield()
+				}
+				if (admitLocation(identity, fix, receivedElapsedNanos, receivedWallTimeMs, sink, memo)) {
+					admitted++
 				}
 			}
-			PassiveLocationDeliveryOutcome(admitted, unverified)
+			PassiveLocationDeliveryOutcome(admitted, partition.poisonCount + partition.eligible.size - admitted)
 		}
 	}
 
 	private suspend fun admitLocation(
-		identity: PassiveLocationIdentity, location: Location, receivedElapsedNanos: Long,
+		identity: PassiveLocationIdentity, fix: QualifiedLocationFix, receivedElapsedNanos: Long,
 		receivedWallTimeMs: Long, sink: SourceEventSink, memo: PassiveLocationAdmissionMemo,
 	): Boolean {
 		currentCoroutineContext().ensureActive()
 		if (!startup.permitsEvidenceAdmission || !device.allowsPassiveAdmission()) {
 			return false
 		}
-		val observed = location.qualifiedObservedElapsedRealtimeNanos(receivedElapsedNanos)
-		if (observed == null || !location.isValidLocationEvidence()) {
-			return false
-		}
+		val (location, observed) = fix
 		val admission = qualifiedAdmission(identity, location, observed, receivedWallTimeMs, memo) ?: return false
 		val candidate = locationDeliveryCandidate(listOf(location), listOf(observed),
 			receivedElapsedNanos, receivedWallTimeMs, admission.attribution, admission.approximate)

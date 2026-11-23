@@ -1456,11 +1456,16 @@ class LocationSourceRuntime @Inject internal constructor(
 		val partition = partitionLocationContexts(resolvedBatch)
 		if (partition.unattributedCount > 0) recordGapOnce()
 		for ((context, locations) in partition.groups) {
-			admitLocationContextBatch(batch.copy(locations = locations, context = context), ::recordGapOnce)
+			admitLocationContextBatch(batch, context, locations, ::recordGapOnce)
 		}
 	}
 
-	private suspend fun admitLocationContextBatch(batch: RawLocationBatch, recordGapOnce: () -> Unit) {
+	private suspend fun admitLocationContextBatch(
+		batch: RawLocationBatch,
+		context: LocationCallbackContext,
+		normalizedLocations: List<Location>,
+		recordGapOnce: () -> Unit,
+	) {
 		try {
 			var retryIndex = 0
 			while (true) {
@@ -1468,9 +1473,12 @@ class LocationSourceRuntime @Inject internal constructor(
 					recordGapOnce()
 					return
 				}
-				// Quiesce may install a cutoff while this batch is in a bounded retry delay. Rebuild
-				// from the immutable raw batch before every sink call so no later retry can cross it.
-				val partition = batch.partitionAgainst(cutoffElapsedNanos)
+				// The context partition already normalized these owned fixes. Recheck the live
+				// cutoff before every sink call, including after a retry delay.
+				val partition = partitionNormalizedLocationBatch(
+					normalizedLocations, batch.receivedElapsedNanos, cutoffElapsedNanos,
+					context.minimumObservedElapsedRealtimeNanos, context.maximumEvidenceAgeNanos,
+				)
 				if (partition.poisonCount > 0) recordGapOnce()
 				if (partition.eligible.isEmpty()) return
 				val delivery = locationDeliveryCandidate(
@@ -1478,10 +1486,10 @@ class LocationSourceRuntime @Inject internal constructor(
 					observedTimes = partition.eligible.map(QualifiedLocationFix::observedElapsedRealtimeNanos),
 					receivedElapsedNanos = batch.receivedElapsedNanos,
 					receivedWallTimeMs = batch.receivedWallTimeMs,
-					attribution = batch.context.attribution,
-					approximate = batch.context.approximate,
+					attribution = context.attribution,
+					approximate = context.approximate,
 				)
-				val handoff = batch.context.sink.admit(delivery)
+				val handoff = context.sink.admit(delivery)
 				if (completeLocationAdmission(handoff, recordGapOnce)) return
 				val retryDelay = locationAdmissionRetryDelayMs(retryIndex)
 				if (retryDelay == null) {
@@ -1791,16 +1799,6 @@ internal data class LocationBatchPartition(
 	val preBoundaryCount: Int,
 )
 
-private fun RawLocationBatch.partitionAgainst(
-	cutoffElapsedRealtimeNanos: Long?,
-): LocationBatchPartition = partitionLocationBatch(
-	locations = locations,
-	receivedElapsedRealtimeNanos = receivedElapsedNanos,
-	cutoffElapsedRealtimeNanos = cutoffElapsedRealtimeNanos,
-	minimumObservedElapsedRealtimeNanos = context.minimumObservedElapsedRealtimeNanos,
-	maximumEvidenceAgeNanos = context.maximumEvidenceAgeNanos,
-)
-
 /**
  * Separates source poison from policy-excluded post-cutoff evidence without sacrificing valid
  * fixes from the same callback. Eligible units retain canonical provider-observation ordering.
@@ -1811,6 +1809,17 @@ internal fun partitionLocationBatch(
 	cutoffElapsedRealtimeNanos: Long?,
 	minimumObservedElapsedRealtimeNanos: Long = 0L,
 	maximumEvidenceAgeNanos: Long = Long.MAX_VALUE,
+): LocationBatchPartition = partitionNormalizedLocationBatch(
+	normalizeLocationBatch(locations), receivedElapsedRealtimeNanos, cutoffElapsedRealtimeNanos,
+	minimumObservedElapsedRealtimeNanos, maximumEvidenceAgeNanos,
+)
+
+private fun partitionNormalizedLocationBatch(
+	locations: List<Location>,
+	receivedElapsedRealtimeNanos: Long,
+	cutoffElapsedRealtimeNanos: Long?,
+	minimumObservedElapsedRealtimeNanos: Long,
+	maximumEvidenceAgeNanos: Long,
 ): LocationBatchPartition {
 	require(minimumObservedElapsedRealtimeNanos >= 0L)
 	require(maximumEvidenceAgeNanos >= 0L)
@@ -1819,7 +1828,7 @@ internal fun partitionLocationBatch(
 	var postCutoffCount = 0
 	var staleCount = 0
 	var preBoundaryCount = 0
-	normalizeLocationBatch(locations).forEach { location ->
+	locations.forEach { location ->
 		val observed = location.qualifiedObservedElapsedRealtimeNanos(receivedElapsedRealtimeNanos)
 		if (observed == null || !location.isValidLocationEvidence()) {
 			poisonCount++

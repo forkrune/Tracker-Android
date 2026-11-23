@@ -2160,40 +2160,41 @@ class LocationSourceRuntimeTest {
 	}
 
 	@Test
-	fun `flush batch straddling stop keeps inclusive pre cutoff fix and drops later sibling`() = runTest {
+	fun `flush sorts and deduplicates fixes through the inclusive cutoff`() = runTest {
 		val fixture = locationRuntimeFixture(
 			backgroundScope,
 			requiresProviderAcceptance = true,
+			sink = RecordingLocationSink { delivery, _ ->
+				val ordinals = List(delivery.units.size) { index -> index + 1L }
+				SourceDeliveryAdmissionHandoff.Durable(ordinals, lastSourceSequence = ordinals.last())
+			},
 		)
 		assertTrue(fixture.runtime.start(fixture.plan, fixture.sink) is SourceStartResult.Started)
 		val floor = requireNotNull(fixture.providerAcceptanceElapsedNanos())
 		ShadowSystemClock.advanceBy(Duration.ofMillis(1L))
 		val postCutoff = SystemClock.elapsedRealtimeNanos()
-		require(postCutoff > floor)
+		val cutoff = floor + 1L
+		require(postCutoff > cutoff)
 		coEvery { fixture.fusedBackend.flush() } answers {
+			val atCutoff = location(50.1, cutoff)
 			fixture.providerCallback()(
-				listOf(
-					location(51.0, postCutoff),
-					location(50.0, floor),
-				),
+				listOf(location(51.0, postCutoff), atCutoff, location(50.0, floor), atCutoff),
 			)
 			ProviderFlushOutcome.COMPLETE
 		}
 
-		val ack = fixture.runtime.quiesce(sessionCutoff(floor))
+		val ack = fixture.runtime.quiesce(sessionCutoff(cutoff))
 
 		val delivery = fixture.sink.deliveries.single()
-		assertEquals(1, delivery.units.size)
-		assertEquals(
-			50.0,
-			(delivery.units.single().evidence.payload as LocationFixPayload).latitudeDegrees,
-			0.0,
-		)
+		assertEquals(listOf(floor, cutoff), delivery.units.map { it.evidence.observedElapsedRealtimeNanos })
+		val latitudes = delivery.units.map { (it.evidence.payload as LocationFixPayload).latitudeDegrees }
+		assertEquals(listOf(50.0, 50.1), latitudes)
 		assertEquals(ProviderFlushOutcome.COMPLETE, ack.providerFlushOutcome)
 		assertEquals(SourceStopStatus.COMPLETE, ack.status)
 		assertEquals(1L, ack.callbackEntryBarrierSequence)
 		assertEquals(0L, ack.failedAdmissionCount)
-		assertEquals(1L, ack.lastDurablyAdmittedSequence)
+		assertEquals(2L, ack.lastDurablyAdmittedSequence)
+		assertEquals(2L, ack.lastAdmissionOrdinal)
 	}
 
 	@Test

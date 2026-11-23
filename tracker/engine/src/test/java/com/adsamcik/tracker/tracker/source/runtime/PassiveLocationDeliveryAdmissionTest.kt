@@ -190,6 +190,21 @@ class PassiveLocationDeliveryAdmissionTest {
 	}
 
 	@Test
+	fun `delivery of only invalid originals needs no atomic writer admission`() = runTest {
+		val fixture = AdmissionFixture()
+		val factory = mockk<DurableSourceEventSinkFactory>()
+		val subject = PassiveLocationDeliveryAdmission(fixture.startup, fixture.device, fixture.registrations, factory)
+		val invalidCoordinate = fix(2L).apply { latitude = 999.0 }
+		val originals = listOf(fix(11L), invalidCoordinate, fix(0L), Location(invalidCoordinate))
+
+		val outcome = subject.admit(identity, originals, 10L, 1_000L)
+
+		assertEquals(PassiveLocationDeliveryOutcome(0, 3), outcome)
+		coVerify(exactly = 0) { factory.withAtomicLocationAdmission<PassiveLocationDeliveryOutcome>(any()) }
+		coVerify(exactly = 0) { fixture.registrations.passiveLocationAdmissionAt(any(), any(), any()) }
+	}
+
+	@Test
 	fun `invalid original at a work boundary does not discard healthy later fixes`() = runTest {
 		val fixture = AdmissionFixture()
 		val originals = (1L..129L).map(::fix)
