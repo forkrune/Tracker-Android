@@ -1483,7 +1483,7 @@ internal class TrackerService : CoreService() {
 				TrackingDiagnosticFailureReason.PERMISSION_RECONCILIATION_FAILURE,
 			)
 		}
-		reconcileLocationMotionScope()
+		reconcileLocationMotionScope(fromWatchdog = true)
 		refreshBackgroundCollectionPlans()
 		// Re-evaluate current power/thermal inputs as well as pending provider work.
 		// The source-session fingerprint keeps an unchanged tick a no-op.
@@ -1567,7 +1567,7 @@ internal class TrackerService : CoreService() {
 			if (active) Shortcuts.ShortcutAction.STOP_COLLECTION else Shortcuts.ShortcutAction.START_COLLECTION))
 	}
 
-	private suspend fun reconcileLocationMotionScope() {
+	private suspend fun reconcileLocationMotionScope(fromWatchdog: Boolean = false) {
 		val purposes = mutableSetOf<LocationMotionPurpose>()
 		if (backgroundLocationHost.active.value != null && hasLocationPermission) {
 			purposes += LocationMotionPurpose.BACKGROUND
@@ -1575,7 +1575,9 @@ internal class TrackerService : CoreService() {
 		val descriptor = activeSessionDescriptor
 		val rollout = sessionRolloutState
 		addCaptureLocationMotionPurpose(purposes, descriptor, rollout)
-		locationMotionAssistanceOwner.reconcile(purposes.takeIf { it.isNotEmpty() }?.let(::locationMotionScope))
+		locationMotionAssistanceOwner.reconcile(
+			purposes.takeIf { it.isNotEmpty() }?.let(::locationMotionScope), fromWatchdog,
+		)
 		settleFallbackCollectionMotionScope(purposes, descriptor)
 	}
 

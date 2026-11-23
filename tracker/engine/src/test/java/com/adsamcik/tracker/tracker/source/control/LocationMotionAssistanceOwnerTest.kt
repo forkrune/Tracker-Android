@@ -3,8 +3,12 @@ package com.adsamcik.tracker.tracker.source.control
 import com.adsamcik.tracker.activity.api.registration.ActivityMotionAssistance
 import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationArbiter
 import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationOwner
+import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationResult
+import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationSnapshot
+import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationStatus
 import com.adsamcik.tracker.activity.api.registration.LocationMotionPurpose
 import com.adsamcik.tracker.shared.base.database.AppDatabase
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.every
@@ -33,6 +37,32 @@ class LocationMotionAssistanceOwnerTest {
 		owner.reconcile(null)
 		verify { controller.stopScope("shared") }
 		coVerify { arbiter.clearDemand(ActivityRegistrationOwner.LOCATION_MOTION_ASSISTANCE) }
+	}
+
+	@Test
+	fun `watchdog skips only acknowledged helper absence and retries explicit cleanup`() = runTest {
+		val helper = ActivityRegistrationOwner.LOCATION_MOTION_ASSISTANCE
+		val inactive = ActivityRegistrationSnapshot(false, null, emptySet(), null, emptySet())
+		val failed = ActivityRegistrationResult(ActivityRegistrationStatus.DEGRADED, inactive, retryable = true)
+		val settled = ActivityRegistrationResult(ActivityRegistrationStatus.APPLIED, inactive)
+		val arbiter = mockk<ActivityRegistrationArbiter>()
+		coEvery { arbiter.clearDemand(helper) } returnsMany listOf(failed, settled, settled, settled, settled)
+		every { arbiter.snapshot() } returnsMany (List(3) { inactive } + inactive.copy(owners = setOf(helper)))
+		val assistance = mockk<ActivityMotionAssistance> { every { hints } returns emptyFlow() }
+		val owner = LocationMotionAssistanceOwner(mockk(), mockk(), mockk(), arbiter, assistance,
+			mockk(relaxed = true), backgroundScope)
+
+		owner.reconcile(null, fromWatchdog = true)
+		owner.reconcile(null, fromWatchdog = true)
+		repeat(3) { owner.reconcile(null, fromWatchdog = true) }
+		coVerify(exactly = 2) { arbiter.clearDemand(helper) }
+
+		// A sibling retry can remain necessary even if the arbiter still publishes the same snapshot.
+		owner.reconcile(null, fromWatchdog = true)
+		coVerify(exactly = 3) { arbiter.clearDemand(helper) }
+		owner.reconcile(null, fromWatchdog = true)
+		owner.reconcile(null)
+		coVerify(exactly = 5) { arbiter.clearDemand(helper) }
 	}
 
 	@Test

@@ -8,6 +8,7 @@ import com.adsamcik.tracker.activity.api.registration.ActivityMotionAssistanceAu
 import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationArbiter
 import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationDemand
 import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationOwner
+import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationStatus
 import com.adsamcik.tracker.activity.api.registration.LocationMotionPurpose
 import com.adsamcik.tracker.shared.base.database.AppDatabase
 import com.adsamcik.tracker.shared.base.database.data.SourceBrokerPurpose
@@ -55,6 +56,7 @@ class LocationMotionAssistanceOwner @Inject constructor(
 	private val mutex = Mutex()
 	private var currentScope: LocationMotionScope? = null
 	private var currentAuthority: ActivityMotionAssistanceAuthority? = null
+	private var remainingAbsenceSkips = 0
 
 	init {
 		applicationScope.launch {
@@ -89,7 +91,7 @@ class LocationMotionAssistanceOwner @Inject constructor(
 	}
 
 	/** Reconcile on host, policy, permission or deletion changes; null releases only this owner. */
-	suspend fun reconcile(scope: LocationMotionScope?) = mutex.withLock {
+	suspend fun reconcile(scope: LocationMotionScope?, fromWatchdog: Boolean = false): Unit = mutex.withLock {
 		val previous = currentScope
 		currentScope = scope
 		currentAuthority = null
@@ -103,8 +105,9 @@ class LocationMotionAssistanceOwner @Inject constructor(
 		try {
 			val authority = scope?.let { optionalAuthority(it) }
 			if (authority == null) {
-				arbiter.clearDemand(ActivityRegistrationOwner.LOCATION_MOTION_ASSISTANCE)
+				clearAssistance(fromWatchdog)
 			} else {
+				remainingAbsenceSkips = 0
 				arbiter.setDemand(ActivityRegistrationOwner.LOCATION_MOTION_ASSISTANCE,
 					ActivityRegistrationDemand(transitions = MOTION_TRANSITIONS, motionAssistanceAuthority = authority))
 				currentAuthority = authority.takeIf { it == assistance.currentAuthority }
@@ -114,6 +117,21 @@ class LocationMotionAssistanceOwner @Inject constructor(
 		} catch (_: Exception) {
 			// Assistance is optional; never turn a failed hint registration into failed Location.
 			currentAuthority = null
+			remainingAbsenceSkips = 0
+		}
+	}
+
+	private suspend fun clearAssistance(fromWatchdog: Boolean) {
+		val owner = ActivityRegistrationOwner.LOCATION_MOTION_ASSISTANCE
+		// Periodic full reconciliation retries sibling failures that left the same published snapshot.
+		if (fromWatchdog && remainingAbsenceSkips > 0 && owner !in arbiter.snapshot().owners) {
+			remainingAbsenceSkips--
+			return
+		}
+		remainingAbsenceSkips = 0
+		val result = arbiter.clearDemand(owner)
+		if (result.status == ActivityRegistrationStatus.APPLIED && owner !in result.snapshot.owners) {
+			remainingAbsenceSkips = MAX_ABSENCE_WATCHDOG_SKIPS
 		}
 	}
 
@@ -173,6 +191,8 @@ class LocationMotionAssistanceOwner @Inject constructor(
 	}
 
 	private companion object {
+		const val MAX_ABSENCE_WATCHDOG_SKIPS = 3
+
 		val MOTION_TRANSITIONS = setOf(DetectedActivityType.STILL, DetectedActivityType.WALKING,
 			DetectedActivityType.RUNNING, DetectedActivityType.ON_BICYCLE, DetectedActivityType.IN_VEHICLE)
 			.map { ActivityTransitionData(it, ActivityTransitionType.ENTER) }.toSet()
