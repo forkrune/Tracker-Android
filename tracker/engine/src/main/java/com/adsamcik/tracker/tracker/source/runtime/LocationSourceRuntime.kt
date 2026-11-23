@@ -5,6 +5,8 @@ import android.location.Location
 import android.os.SystemClock
 import com.adsamcik.tracker.shared.base.di.ApplicationScope
 import com.adsamcik.tracker.shared.base.database.data.ProviderRegistrationGenerationEntity
+import com.adsamcik.tracker.tracker.TrackingPerformanceTrace
+import com.adsamcik.tracker.tracker.TrackingPerformanceTrace.Phase
 import com.adsamcik.tracker.tracker.source.runCatchingNonCancellation
 import com.adsamcik.tracker.tracker.source.model.LocationBackend
 import com.adsamcik.tracker.tracker.source.model.LocationFixPayload
@@ -435,14 +437,16 @@ class LocationSourceRuntime @Inject internal constructor(
 			val remainingMs = ((cutoff.deadlineElapsedRealtimeNanos - SystemClock.elapsedRealtimeNanos()) /
 				LOCATION_NANOS_PER_MILLISECOND).coerceAtLeast(1L)
 			var drained = false
-			val boundaryPublished = withTimeoutOrNull(remainingMs) {
-				processedCallbackSequence.first { processed ->
-					callbackOfferFailureCoverage.unaccountedRanges(processed, barrier).isEmpty()
+			val boundaryPublished = TrackingPerformanceTrace.measure(Phase.LOCATION_SHARED_PREFIX) {
+				withTimeoutOrNull(remainingMs) {
+					processedCallbackSequence.first { processed ->
+						callbackOfferFailureCoverage.unaccountedRanges(processed, barrier).isEmpty()
+					}
+					drained = true
+					runCatchingNonCancellation {
+						registrations.publishLocationSessionCaptureCallbackBarrier(activeRegistration)
+					}.getOrDefault(false)
 				}
-				drained = true
-				runCatchingNonCancellation {
-					registrations.publishLocationSessionCaptureCallbackBarrier(activeRegistration)
-				}.getOrDefault(false)
 			}
 			val admission = metrics.snapshot()
 			SourceStopAck(
@@ -562,12 +566,9 @@ class LocationSourceRuntime @Inject internal constructor(
 		val activeToken = callbackToken ?: return null
 		val activeContext = callbackContext ?: return null
 		if (!plan.enabled) return null
-		_capabilities.value = currentCapabilities(activeBackend)
-		val application = prerequisiteEvaluator.evaluate(
-			plan,
-			deviceStateProvider.snapshot(),
-			LocationStartContext.SESSION_ALREADY_FOREGROUND,
-		)
+		val device = deviceStateProvider.snapshot()
+		_capabilities.value = currentCapabilities(device, activeBackend)
+		val application = prerequisiteEvaluator.evaluate(plan, device, LocationStartContext.SESSION_ALREADY_FOREGROUND)
 		if (application.status == LocationPlanApplicationStatus.BLOCKED) return null
 		val effectivePlan = activeBackend?.resolvePlan(application.plan) ?: return null
 		val backendFallback = effectivePlan.mode != application.plan.mode
@@ -677,12 +678,9 @@ class LocationSourceRuntime @Inject internal constructor(
 		if (!plan.enabled) return SourceStartResult.Started(
 			appliedState(source, plan.revision, null, SourceApplyStatus.APPLIED, SystemClock.elapsedRealtimeNanos()),
 		)
-		_capabilities.value = currentCapabilities()
-		val application = prerequisiteEvaluator.evaluate(
-			plan,
-			deviceStateProvider.snapshot(),
-			LocationStartContext.SESSION_ALREADY_FOREGROUND,
-		)
+		val device = deviceStateProvider.snapshot()
+		_capabilities.value = currentCapabilities(device)
+		val application = prerequisiteEvaluator.evaluate(plan, device, LocationStartContext.SESSION_ALREADY_FOREGROUND)
 		if (application.status == LocationPlanApplicationStatus.BLOCKED) return SourceStartResult.Blocked(
 			appliedState(source, plan.revision, null, SourceApplyStatus.BLOCKED, SystemClock.elapsedRealtimeNanos())
 				.copy(degradedReasons = application.reasons),
@@ -842,7 +840,7 @@ class LocationSourceRuntime @Inject internal constructor(
 			acceptingCallbacks = true
 		}
 		nextActor.start()
-		_capabilities.value = currentCapabilities(backend)
+		_capabilities.value = currentCapabilities(backend = backend)
 		val approximate = application.status == LocationPlanApplicationStatus.DEGRADED || backendFallback
 		val state = appliedState(
 			source,
@@ -953,8 +951,10 @@ class LocationSourceRuntime @Inject internal constructor(
 		cutoffElapsedNanos = cutoff?.elapsedRealtimeNanos
 		terminalStopCutoff = cutoff
 		val flushOutcome = if (backend == null || !isAcceptingCallbacks()) ProviderFlushOutcome.NOT_REQUESTED else {
-			withTimeoutOrNull(PROVIDER_OPERATION_TIMEOUT_MS) { backend.flush() }
-				?: ProviderFlushOutcome.TIMED_OUT
+			TrackingPerformanceTrace.measure(Phase.LOCATION_PROVIDER_FLUSH) {
+				withTimeoutOrNull(PROVIDER_OPERATION_TIMEOUT_MS) { backend.flush() }
+					?: ProviderFlushOutcome.TIMED_OUT
+			}
 		}
 		val barrier: Long
 		val retiredAtMs: Long
@@ -965,13 +965,15 @@ class LocationSourceRuntime @Inject internal constructor(
 			retiredAtMs = System.currentTimeMillis()
 			retiredElapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
 		}
-		val retirement = retireProviderLocked(
-			activeRegistration,
-			backend,
-			retirementReason,
-			retiredAtMs,
-			retiredElapsedRealtimeNanos,
-		)
+		val retirement = TrackingPerformanceTrace.measure(Phase.LOCATION_PROVIDER_RETIREMENT) {
+			retireProviderLocked(
+				activeRegistration,
+				backend,
+				retirementReason,
+				retiredAtMs,
+				retiredElapsedRealtimeNanos,
+			)
+		}
 		synchronized(callbackLock) { queue?.close() }
 		val activeActor = actor
 		val remainingMs = cutoff?.let {
@@ -980,10 +982,20 @@ class LocationSourceRuntime @Inject internal constructor(
 				.coerceAtLeast(1L)
 		} ?: DEFAULT_DRAIN_TIMEOUT_MS
 		val actorSettledBeforeDeadline = activeActor == null ||
-			withTimeoutOrNull(remainingMs) { activeActor.join(); true } == true
+			TrackingPerformanceTrace.measure(Phase.LOCATION_CALLBACK_DRAIN) {
+				withTimeoutOrNull(remainingMs) {
+					activeActor.join()
+					true
+				}
+			} == true
 		val actorSettledAfterCancellation = if (!actorSettledBeforeDeadline) {
 			requireNotNull(activeActor).cancel()
-			withTimeoutOrNull(PROVIDER_OPERATION_TIMEOUT_MS) { activeActor.join(); true } == true
+			TrackingPerformanceTrace.measure(Phase.LOCATION_CALLBACK_DRAIN) {
+				withTimeoutOrNull(PROVIDER_OPERATION_TIMEOUT_MS) {
+					activeActor.join()
+					true
+				}
+			} == true
 		} else {
 			true
 		}
@@ -1253,10 +1265,12 @@ class LocationSourceRuntime @Inject internal constructor(
 		val removal = if (backendToStop == null) {
 			RegistrationRemovalOutcome.NOT_REGISTERED
 		} else {
-			withTimeoutOrNull(PROVIDER_OPERATION_TIMEOUT_MS) {
-				runCatchingNonCancellation { backendToStop.stop() }
-					.getOrDefault(RegistrationRemovalOutcome.FAILED)
-			} ?: RegistrationRemovalOutcome.FAILED
+			TrackingPerformanceTrace.measure(Phase.LOCATION_PROVIDER_REMOVE) {
+				withTimeoutOrNull(PROVIDER_OPERATION_TIMEOUT_MS) {
+					runCatchingNonCancellation { backendToStop.stop() }
+						.getOrDefault(RegistrationRemovalOutcome.FAILED)
+				} ?: RegistrationRemovalOutcome.FAILED
+			}
 		}
 		if (removal !in setOf(
 				RegistrationRemovalOutcome.REMOVED,
@@ -1299,9 +1313,11 @@ class LocationSourceRuntime @Inject internal constructor(
 			return LocationRetirementAttempt(LocationRetirementDurability.PENDING,
 				RegistrationRemovalOutcome.FAILED)
 		}
-		val removal = withTimeoutOrNull(PROVIDER_OPERATION_TIMEOUT_MS) {
-			passiveBackend.removeExact(identity)
-		} ?: RegistrationRemovalOutcome.FAILED
+		val removal = TrackingPerformanceTrace.measure(Phase.LOCATION_PROVIDER_REMOVE) {
+			withTimeoutOrNull(PROVIDER_OPERATION_TIMEOUT_MS) {
+				passiveBackend.removeExact(identity)
+			} ?: RegistrationRemovalOutcome.FAILED
+		}
 		if (removal != RegistrationRemovalOutcome.REMOVED &&
 			removal != RegistrationRemovalOutcome.NOT_REGISTERED
 		) return LocationRetirementAttempt(LocationRetirementDurability.PENDING, removal)
@@ -1514,8 +1530,10 @@ class LocationSourceRuntime @Inject internal constructor(
 
 	private fun hasCurrentLocationPermission(): Boolean = permissionGate.allowsCurrentCallback()
 
-	private fun currentCapabilities(backend: LocationSourceBackendController? = null): SourceCapabilities {
-		val device = deviceStateProvider.snapshot()
+	private fun currentCapabilities(
+		device: LocationDeviceState = deviceStateProvider.snapshot(),
+		backend: LocationSourceBackendController? = null,
+	): SourceCapabilities {
 		val permission = device.coarsePermission || device.finePermission
 		return SourceCapabilities(
 			available = device.locationFeatureAvailable && permission,

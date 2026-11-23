@@ -840,6 +840,35 @@ class LocationSourceRuntimeTest {
 	}
 
 	@Test
+	fun `compatible refresh uses one permission view and the next refresh detects revocation`() = runTest {
+		var beforeRefresh = true
+		var locationAllowed = true
+		val fixture = locationRuntimeFixture(backgroundScope, readDeviceState = {
+			val allowed = locationAllowed
+			if (!beforeRefresh) {
+				locationAllowed = false
+			}
+			locationState(coarsePermission = allowed, finePermission = allowed)
+		})
+		coEvery { fixture.registrations.refreshActiveAuthorization(any(), any(), any(), any(), any(), any()) } answers {
+			secondArg<SourceRegistration>()
+		}
+		assertIs<SourceStartResult.Started>(fixture.runtime.start(fixture.plan, fixture.sink))
+		beforeRefresh = false
+
+		assertIs<SourceApplyResult.Applied>(fixture.runtime.refreshShared(fixture.plan, fixture.sink))
+		assertTrue(fixture.runtime.capabilities.value.available)
+		fixture.providerCallback()(listOf(location(50.0, SystemClock.elapsedRealtimeNanos())))
+		runCurrent()
+		assertTrue(fixture.sink.deliveries.isEmpty())
+		assertNull(fixture.runtime.refreshShared(fixture.plan, fixture.sink))
+		assertFalse(fixture.runtime.capabilities.value.available)
+		coVerify(exactly = 1) { fixture.registrations.refreshActiveAuthorization(any(), any(), any(), any(), any(), any()) }
+		coVerify(exactly = 1) { fixture.fusedBackend.start(any(), any()) }
+		fixture.runtime.close()
+	}
+
+	@Test
 	fun `unchanged Location plan still applies a changed callback freshness budget`() = runTest {
 		val fixture = locationRuntimeFixture(backgroundScope)
 		assertTrue(fixture.runtime.start(fixture.plan, fixture.sink) is SourceStartResult.Started)
@@ -2304,6 +2333,7 @@ class LocationSourceRuntimeTest {
 		callbacksDuringStart: Int = 0,
 		sink: RecordingLocationSink = RecordingLocationSink(),
 		requiresProviderAcceptance: Boolean = false,
+		readDeviceState: () -> LocationDeviceState = { locationState() },
 	): LocationRuntimeFixture {
 		val plan = locationPlan(revision = 1L)
 		val registrations = mockk<SourceRegistrationRepository>(relaxed = true)
@@ -2344,7 +2374,7 @@ class LocationSourceRuntimeTest {
 			frameworkBackend = frameworkBackend,
 			prerequisiteEvaluator = LocationPrerequisiteEvaluator(),
 			deviceStateProvider = object : LocationDeviceStateProvider {
-				override fun snapshot(): LocationDeviceState = locationState()
+				override fun snapshot(): LocationDeviceState = readDeviceState()
 			},
 			passiveBackend = passiveBackend,
 		)
