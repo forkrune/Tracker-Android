@@ -116,6 +116,7 @@ class LocationPrerequisiteEvaluator @Inject constructor() {
 interface LocationDeviceStateProvider {
 	fun snapshot(): LocationDeviceState
 
+	/** Reports whether Fused Location is available for plan selection. */
 	fun isFusedProviderAvailable(): Boolean = snapshot().fusedProviderAvailable
 
 	/** Null accepts either accuracy while the exact historical registration is being looked up. */

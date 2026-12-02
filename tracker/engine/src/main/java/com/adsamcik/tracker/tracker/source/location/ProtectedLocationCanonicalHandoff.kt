@@ -711,10 +711,8 @@ internal class ProtectedLocationCanonicalHandoff(
 				WRITER_ID, WRITER_VERSION, lastCommittedOrdinal, throughOrdinal,
 			)?.admissionOrdinal,
 		) { row ->
-			if (uncoveredOrdinal == null && row.sourceKind == SOURCE_LOCATION &&
-				row.logicalTrackingId == logicalTrackingId && row.serviceRunId == serviceRunId &&
-				completenessByRegistration[row.sourceInstanceId to row.registrationGeneration]
-					.orEmpty().none { it.coversObservedLocation(row) }
+			if (uncoveredOrdinal == null &&
+				row.isUncoveredLocationForRun(logicalTrackingId, serviceRunId, completenessByRegistration)
 			) {
 				uncoveredOrdinal = row.admissionOrdinal
 			}
@@ -731,6 +729,14 @@ internal class ProtectedLocationCanonicalHandoff(
 			}
 		}
 	}
+
+	private fun SourceEventContinuityRow.isUncoveredLocationForRun(
+		logicalTrackingId: String,
+		serviceRunId: String,
+		completenessByRegistration: Map<Pair<String, Long>, List<SourceSessionCompletenessEntity>>,
+	): Boolean = sourceKind == SOURCE_LOCATION && this.logicalTrackingId == logicalTrackingId &&
+		this.serviceRunId == serviceRunId && completenessByRegistration[sourceInstanceId to registrationGeneration]
+			.orEmpty().none { it.coversObservedLocation(this) }
 
 	@Suppress("CyclomaticComplexMethod", "LongMethod", "TooGenericExceptionCaught")
 	private suspend fun drainLocked(
