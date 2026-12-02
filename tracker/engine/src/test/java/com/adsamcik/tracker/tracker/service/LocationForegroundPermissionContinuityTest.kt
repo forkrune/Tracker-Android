@@ -75,7 +75,7 @@ class LocationForegroundPermissionContinuityTest {
 		every { host.leases } returns MutableStateFlow(hosts)
 		coEvery { host.invalidLeaseIdentities() } returns emptyList()
 		coEvery { owner.retire(AmbientReconciliationLease(locationIdentity), reconcileAfterRetirement = true) } returns false
-		coEvery { service["reconcileLocationMotionScope"]() } returns Unit
+		coEvery { service["reconcileLocationMotionScope"](false) } returns Unit
 		every { service.controller.isServiceRunning } returns false
 
 		invokeServiceSuspend<Unit>(service, "onRuntimePermissionChanged")
@@ -144,7 +144,7 @@ class LocationForegroundPermissionContinuityTest {
 		writeField(service, "activeForegroundRequirements",
 			foregroundRequirements(setOf(SourceKind.LOCATION, SourceKind.PRESSURE)))
 		every { promoteBackground(service, setOf(SourceKind.LOCATION, SourceKind.PRESSURE)) } returns false
-		coEvery { service["reconcileLocationMotionScope"]() } returns Unit
+		coEvery { service["reconcileLocationMotionScope"](false) } returns Unit
 		coEvery { service["refreshBackgroundCollectionPlans"]() } returns Unit
 		every { service["observeCollectionMotionPolicy"]() } returns Unit
 

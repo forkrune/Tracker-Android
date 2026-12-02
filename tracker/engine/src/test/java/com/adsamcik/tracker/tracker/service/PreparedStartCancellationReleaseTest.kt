@@ -134,7 +134,7 @@ class PreparedStartCancellationReleaseTest {
 		every { service["resolveAcceptedForegroundSources"](
 			emptySet<SourceKind>(), SessionStartOrigin.POLICY_RECONCILIATION) } returns emptySet<SourceKind>()
 		every { service.controller.isServiceRunning } returns true
-		coEvery { service["reconcileLocationMotionScope"]() } returns Unit
+		coEvery { service["reconcileLocationMotionScope"](false) } returns Unit
 		invokeServiceSuspend(service, "onRuntimePermissionChanged")
 		(readField(service, "runtimePermissionReconfigurePending") as AtomicBoolean).get() shouldBe true
 		coVerify(exactly = 0) { sourceSession.reconfigure(any()) }
