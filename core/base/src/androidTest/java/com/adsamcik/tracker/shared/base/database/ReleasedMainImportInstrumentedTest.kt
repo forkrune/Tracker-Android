@@ -56,7 +56,7 @@ class ReleasedMainImportInstrumentedTest {
                 .allowMainThreadQueries().build()
             try {
                 val raw = database.openHelper.writableDatabase
-                assertEquals(32, raw.version)
+                assertEquals(CURRENT_DATABASE_VERSION, raw.version)
                 assertTrue(hasCompletedLegacyImport(raw))
                 assertLocationAndSessions(raw)
                 assertRadioDetails(raw)

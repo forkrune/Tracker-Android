@@ -673,6 +673,102 @@ class SavedLocationSummaryReaderRoomTest {
         insertSavedSummaryManifest(database, session, revision, serviceRunId)
 }
 
+/** Duplicate-only edges in the real Room saved-trip reader. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SavedRouteDuplicateFixRoomTest {
+    private lateinit var database: AppDatabase
+    private lateinit var reader: SavedLocationSummaryReader
+    private var ordinal = 0L
+
+    @Before fun setup(): Unit = runBlocking {
+        database = AppDatabase.testDatabase(ApplicationProvider.getApplicationContext<Application>())
+        initializeSavedSummaryAuthority(database)
+        reader = SavedLocationSummaryReader(database, Dispatchers.Unconfined)
+    }
+
+    @After fun close() = database.close()
+
+    @Test fun `discarded stationary duplicates preserve a saved route without counting the pause as movement`() = runBlocking {
+        val selected = session("duplicate-pause", endTimeMs = 150_000)
+        val start = point(2_000, 0, 1, capture = selected, alsoBackground = true)
+        recordRejectedFix(selected, sequence = 2, time = 60_000)
+        recordRejectedFix(selected, sequence = 3, time = 144_000)
+        val end = point(145_000, 100_000, 4, capture = selected)
+
+        assertTrue(snapshot(reader.readSession(selected.id)).summary.partial)
+        database.locationPurposeDao().saveCaptureDuplicateEdge(end.id)
+        database.sourceEventWalDao().deleteAll()
+        database.locationObservationDecisionDao().deleteAll()
+
+        val summary = snapshot(reader.readSession(selected.id, includeRoutePreview = true)).summary
+        assertEquals(listOf(start.id, end.id), summary.routePreview.single().map { it.sampleId })
+        assertEquals(2L, summary.pointCount)
+        assertEquals(distance(0, 100_000), summary.distanceMeters)
+        assertEquals(summary.distanceMeters, summary.movingAverageSpeedMetersPerSecond)
+        assertFalse(summary.partial)
+
+        database.openHelper.writableDatabase.execSQL(
+            "DELETE FROM location_sample_purpose_authority WHERE sample_id = ? AND purpose = 'SESSION_CAPTURE'",
+            arrayOf(start.id),
+        )
+        val retained = database.locationPurposeDao().savedFileSamples(listOf(start.id, end.id))
+        assertEquals(2, retained.size)
+        assertNull(retained.last().duplicatePredecessorId)
+    }
+
+    @Test fun `a different rejection or real outage still splits the saved route`() = runBlocking {
+        for ((reason, middleTime) in listOf(
+            "CURATED_LOCATION_TELEPORT_CANDIDATE" to 60_000L,
+            LocationObservationDecision.CURATED_DUPLICATE_REASON to 130_000L,
+        )) {
+            val selected = session(reason, endTimeMs = 150_000)
+            point(2_000, 0, 1, capture = selected, instance = reason)
+            recordRejectedFix(selected, sequence = 2, time = middleTime, reason = reason, instance = reason)
+            val end = point(140_000, 100_000, 3, capture = selected, instance = reason)
+            database.locationPurposeDao().saveCaptureDuplicateEdge(end.id)
+
+            val summary = snapshot(reader.readSession(selected.id, includeRoutePreview = true)).summary
+            assertEquals(listOf(1, 1), summary.routePreview.map { it.size })
+            assertNull(summary.distanceMeters)
+            assertTrue(summary.partial)
+        }
+    }
+
+    private suspend fun recordRejectedFix(selected: SessionSegment, sequence: Long, time: Long,
+        reason: String = LocationObservationDecision.CURATED_DUPLICATE_REASON, instance: String = "instance") {
+        val event = "rejected:${++ordinal}"
+        val elapsed = time * 1_000_000L
+        val wal = SourceEventWalEntity(admissionOrdinal = ordinal, eventId = event, providerDedupKey = null,
+            logicalTrackingId = selected.logicalTrackingId, serviceRunId = selected.serviceRunId,
+            sourceKind = SourceDestinationOwnerEntity.SOURCE_LOCATION, sourceInstanceId = instance,
+            registrationGeneration = 1, authorizationPurposeEligibilityMask = SourceBrokerPurpose.MASK_SESSION_CAPTURE,
+            authorizationFingerprint = "authorization", sourceSequence = sequence,
+            configRevision = 1, planAttribution = 0, clockDomainId = "boot", observedElapsedNanos = elapsed,
+            receivedElapsedNanos = elapsed + 1, wallTimeMs = time, wallTimeUncertaintyMs = 0,
+            capturedCollectedDataEpoch = 0, acquiredAtMs = time, qualityFlags = 0, qualityConfidence = null,
+            payloadVersion = 1, payload = byteArrayOf(1), payloadChecksum = "", createdAtMs = time)
+        val checksummed = wal.copy(payloadChecksum = wal.calculatedPayloadChecksum())
+        database.sourceEventWalDao().insertAbortingOnUnexpectedConflict(
+            checksummed.copy(integrityIdentity = checksummed.calculatedIntegrityIdentity()))
+        database.locationObservationDecisionDao().insert(listOf(LocationObservationDecision(
+            observationSourceEventId = event, decision = LocationObservationDecision.REJECTED, reason = reason,
+            writerProjectionId = SourceDestinationOwnerEntity.LOCATION_CANONICAL_HANDOFF_PROJECTION_ID,
+            writerProjectionVersion = SourceDestinationOwnerEntity.LOCATION_CANONICAL_HANDOFF_PROJECTION_VERSION,
+            writerBindingGeneration = 1, writerOwnerGeneration = 1, sourceSignalId = "decision:$event",
+            clockDomainId = "boot", decidedAtMs = time,
+        )))
+    }
+
+    private suspend fun session(identity: String, endTimeMs: Long): SessionSegment =
+        insertSavedSummarySession(database, identity, 1_000L, endTimeMs)
+
+    private suspend fun point(time: Long, longitude: Int, sequence: Long, capture: SessionSegment,
+        instance: String = "instance", alsoBackground: Boolean = false): LocationSample =
+        database.insertSavedSummaryPoint(time, longitude, sequence, ++ordinal, capture, instance,
+            alsoBackground = alsoBackground)
+}
+
 /** Shared recent-history behavior reuses the native saved-point fixtures below. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

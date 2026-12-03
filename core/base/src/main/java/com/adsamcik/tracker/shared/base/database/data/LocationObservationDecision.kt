@@ -79,5 +79,6 @@ data class LocationObservationDecision(
 		const val CURRENT_DECISION_VERSION = 1
 		const val ACCEPTED = "ACCEPTED"
 		const val REJECTED = "REJECTED"
+		const val CURATED_DUPLICATE_REASON = "CURATED_LOCATION_DUPLICATE"
 	}
 }

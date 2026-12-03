@@ -13,6 +13,7 @@ val TRACKING_HISTORY_INVALIDATION_TABLES: List<String> = listOf(
 	"location_point_correction",
 	"location_accepted_receipt",
 	"location_sample_purpose_authority",
+	"location_capture_duplicate_edge",
 	"organization_annotation",
 	"session_segment",
 	"source_service_run",

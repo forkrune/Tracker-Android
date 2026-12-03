@@ -214,7 +214,7 @@ class LegacyReleasedDatabaseUpgradeIntegrationTest {
 	}
 
 	private fun assertImported(database: SupportSQLiteDatabase) {
-		assertEquals(32, database.version)
+		assertEquals(33, database.version)
 		assertTrue(hasCompletedLegacyImport(database))
 		for (table in listOf("location_sample", "location_observation", "import_job_receipt")) {
 			database.query("SELECT COUNT(*) FROM `$table`").use { row ->

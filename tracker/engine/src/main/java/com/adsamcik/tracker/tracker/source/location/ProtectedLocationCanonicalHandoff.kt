@@ -1800,6 +1800,7 @@ private suspend fun AppDatabase.recordLocationCapturePurposeInCurrentTransaction
 		zoneId = authority.zoneId,
 	), common)
 	saveLocationCapturePurposeReceipt(common, association)
+	locationPurposeDao().saveCaptureDuplicateEdge(sample.id)
 }
 
 private suspend fun AppDatabase.saveLocationCapturePurposeReceipt(

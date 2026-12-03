@@ -22,6 +22,8 @@ data class LocationPathSampleRow(
 	@androidx.room.ColumnInfo(name = "has_session_purpose") val hasSessionPurpose: Boolean = false,
 	@androidx.room.ColumnInfo(name = "has_visible_background_purpose")
 	val hasVisibleBackgroundPurpose: Boolean = false,
+	@androidx.room.ColumnInfo(name = "duplicate_predecessor_id") val duplicatePredecessorId: Long? = null,
+	@androidx.room.ColumnInfo(name = "last_duplicate_elapsed_nanos") val lastDuplicateElapsedNanos: Long? = null,
 )
 
 /** Descriptive saved origin; it does not authorize collection or map enrichment. */
@@ -49,6 +51,10 @@ data class LocationSavedAppendState(
 /** Location authority only; this DAO never creates a canonical sample. */
 @Dao
 interface LocationPurposeDao {
+	/** Saves a continuous capture edge only while every intervening fix has explicit duplicate evidence. */
+	@Query(SAVE_LOCATION_CAPTURE_DUPLICATE_EDGES + " AND newer.sample_id = :sampleId")
+	suspend fun saveCaptureDuplicateEdge(sampleId: Long)
+
     /** Counts an existing prefix and reads the newest PK to distinguish append-only updates. */
     @Query("""SELECT COALESCE((SELECT MAX(id) FROM location_sample), 0) AS through_id,
         (SELECT COUNT(*) FROM location_sample WHERE id <= :throughId) AS sample_prefix_count,
@@ -107,11 +113,14 @@ interface LocationPurposeDao {
 	/** Exact saved capture membership. Coordinates are current user data, not reauthenticated provider payload. */
 	@Query("""SELECT DISTINCT location_sample.*, ${LocationFileContinuity.SAVED_ID} AS continuity_id,
 		${LocationFileContinuity.SAVED_SEQUENCE} AS continuity_sequence, 0 AS ambient_only,
+		edge.previous_sample_id AS duplicate_predecessor_id, edge.last_duplicate_elapsed_nanos,
 		1 AS has_session_purpose,
 		EXISTS (SELECT 1 FROM location_sample_purpose_authority lp WHERE lp.sample_id = location_sample.id
 		AND lp.purpose = 'AMBIENT_PRODUCT') AS has_visible_background_purpose
 		FROM location_sample_purpose_authority p JOIN effective_location_sample AS location_sample ON location_sample.id = p.sample_id
 		JOIN location_accepted_receipt lr ON lr.sample_id = location_sample.id
+		LEFT JOIN location_capture_duplicate_edge edge ON edge.sample_id = p.sample_id
+			AND edge.purpose = p.purpose AND edge.authority_id = p.authority_id
 		JOIN source_evidence_state e ON e.id = 1 AND (e.collected_data_epoch = lr.collected_data_epoch OR instr(',' || e.restored_data_epochs || ',', ',' || lr.collected_data_epoch || ',') > 0)
 		JOIN session_segment segment ON segment.id = p.session_segment_id
 		WHERE ${LocationReadScope.HISTORY_RETAINED}
@@ -130,6 +139,7 @@ interface LocationPurposeDao {
 	/** Legacy/imported interval compatibility; no ambient or another native session is borrowed. */
 	@Query("""SELECT location_sample.*, ${LocationFileContinuity.IMPORTED_ID} AS continuity_id,
         ${LocationFileContinuity.IMPORTED_SEQUENCE} AS continuity_sequence,
+		NULL AS duplicate_predecessor_id, NULL AS last_duplicate_elapsed_nanos,
 		0 AS ambient_only, 0 AS has_session_purpose, 0 AS has_visible_background_purpose
 		FROM effective_location_sample AS location_sample WHERE time_ms BETWEEN :fromMs AND :toMs
 		AND NOT EXISTS (SELECT 1 FROM location_accepted_receipt r WHERE r.sample_id = location_sample.id)
@@ -145,11 +155,13 @@ interface LocationPurposeDao {
 	/** Exact file membership with the same descriptive origin and retention as savedFileChunk. */
 	@Query("""SELECT location_sample.*, ${LocationFileContinuity.SAVED_ID} AS continuity_id,
 		${LocationFileContinuity.SAVED_SEQUENCE} AS continuity_sequence, 0 AS ambient_only,
+		edge.previous_sample_id AS duplicate_predecessor_id, edge.last_duplicate_elapsed_nanos,
 		EXISTS (SELECT 1 FROM location_sample_purpose_authority lp WHERE lp.sample_id = location_sample.id
 		AND lp.purpose = 'SESSION_CAPTURE') AS has_session_purpose,
 		EXISTS (SELECT 1 FROM location_sample_purpose_authority lp WHERE lp.sample_id = location_sample.id
 		AND lp.purpose = 'AMBIENT_PRODUCT') AS has_visible_background_purpose
 		FROM effective_location_sample AS location_sample LEFT JOIN location_accepted_receipt lr ON lr.sample_id = location_sample.id
+		LEFT JOIN location_capture_duplicate_edge edge ON edge.sample_id = location_sample.id
 		WHERE location_sample.id IN (:sampleIds) AND ${LocationReadScope.HISTORY_RETAINED}
 		ORDER BY location_sample.time_ms, location_sample.id""")
 	suspend fun savedFileSamples(sampleIds: List<Long>): List<LocationPathSampleRow>
@@ -169,6 +181,7 @@ interface LocationPurposeDao {
 	/** Bounded ordinary sessionless history. Native qualification labels points but never hides legacy data. */
 	@Query("""SELECT location_sample.*, ${LocationFileContinuity.SAVED_ID} AS continuity_id,
 		${LocationFileContinuity.SAVED_SEQUENCE} AS continuity_sequence, 0 AS ambient_only,
+		NULL AS duplicate_predecessor_id, NULL AS last_duplicate_elapsed_nanos,
 		EXISTS (SELECT 1 FROM location_sample_purpose_authority lp WHERE lp.sample_id = location_sample.id
 		AND lp.purpose = 'SESSION_CAPTURE') AS has_session_purpose,
 		EXISTS (SELECT 1 FROM location_sample_purpose_authority lp WHERE lp.sample_id = location_sample.id
@@ -266,6 +279,7 @@ interface LocationPurposeDao {
 	@Query("""
 		SELECT location_sample.*, ${LocationFileContinuity.SAVED_ID} AS continuity_id,
 		${LocationFileContinuity.SAVED_SEQUENCE} AS continuity_sequence,
+		NULL AS duplicate_predecessor_id, NULL AS last_duplicate_elapsed_nanos,
 		NOT (${LocationReadScope.CAPTURE_OR_LEGACY}) AS ambient_only,
 		EXISTS (SELECT 1 FROM location_sample_purpose_authority lp
 			WHERE lp.sample_id = location_sample.id AND lp.purpose = 'SESSION_CAPTURE'
@@ -286,6 +300,7 @@ interface LocationPurposeDao {
 	/** User data backup; missing historical receipts or grants do not hide saved points. */
 	@Query("""SELECT location_sample.*, ${LocationFileContinuity.SAVED_ID} AS continuity_id,
 		${LocationFileContinuity.SAVED_SEQUENCE} AS continuity_sequence,
+		NULL AS duplicate_predecessor_id, NULL AS last_duplicate_elapsed_nanos,
 		0 AS ambient_only,
 		EXISTS (SELECT 1 FROM location_sample_purpose_authority lp WHERE lp.sample_id = location_sample.id
 			AND lp.purpose = 'SESSION_CAPTURE') AS has_session_purpose,

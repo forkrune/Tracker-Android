@@ -2,6 +2,26 @@ package com.adsamcik.tracker.shared.base.database
 
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.adsamcik.tracker.shared.base.database.dao.SAVE_LOCATION_CAPTURE_DUPLICATE_EDGES
+
+/** Preserve explicit duplicate-only edges after the original GPS evidence expires. */
+val MIGRATION_32_33: Migration = object : Migration(32, 33) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS location_capture_duplicate_edge (
+            sample_id INTEGER NOT NULL, purpose TEXT NOT NULL, authority_id TEXT NOT NULL,
+            previous_sample_id INTEGER NOT NULL,
+            last_duplicate_elapsed_nanos INTEGER NOT NULL,
+            PRIMARY KEY(sample_id, purpose, authority_id),
+            FOREIGN KEY(sample_id, purpose, authority_id)
+                REFERENCES location_sample_purpose_authority(sample_id, purpose, authority_id) ON DELETE CASCADE,
+            FOREIGN KEY(previous_sample_id, purpose, authority_id)
+                REFERENCES location_sample_purpose_authority(sample_id, purpose, authority_id) ON DELETE CASCADE
+        )""")
+        db.execSQL("""CREATE INDEX IF NOT EXISTS idx_location_capture_duplicate_previous
+            ON location_capture_duplicate_edge(previous_sample_id, purpose, authority_id)""")
+        db.execSQL(SAVE_LOCATION_CAPTURE_DUPLICATE_EDGES)
+    }
+}
 
 /** Preserve known Location route breaks in owner-editable point files without claiming a native clock. */
 val MIGRATION_31_32: Migration = object : Migration(31, 32) {

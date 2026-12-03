@@ -40,6 +40,7 @@ import com.adsamcik.tracker.shared.base.database.dao.LocationPurposeDao
 import com.adsamcik.tracker.shared.base.database.data.LocationRegistrationPlanEntity
 import com.adsamcik.tracker.shared.base.database.data.LocationAcceptedReceiptEntity
 import com.adsamcik.tracker.shared.base.database.data.LocationSamplePurposeAuthorityEntity
+import com.adsamcik.tracker.shared.base.database.data.LocationCaptureDuplicateEdge
 import com.adsamcik.tracker.shared.base.database.data.AmbientLocationRetentionAuthorityEntity
 import com.adsamcik.tracker.shared.base.database.dao.AmbientWifiFactDao
 import com.adsamcik.tracker.shared.base.database.dao.CellCapturedFactDao
@@ -323,7 +324,7 @@ internal const val INITIAL_ACTIVE_DATABASE_VERSION = 27
 internal const val LAST_RELEASED_LEGACY_DATABASE_VERSION = 12
 
 /** Current development schema. Versions 28 and 29 have not shipped. */
-internal const val CURRENT_DATABASE_VERSION = 32
+internal const val CURRENT_DATABASE_VERSION = 33
 
 /**
  * Provides access to main database.
@@ -462,6 +463,7 @@ internal const val CURRENT_DATABASE_VERSION = 32
 			LocationRegistrationPlanEntity::class,
 			LocationAcceptedReceiptEntity::class,
 			LocationSamplePurposeAuthorityEntity::class,
+			LocationCaptureDuplicateEdge::class,
 			AmbientWifiFactRevisionEntity::class,
 			AmbientWifiChildEntity::class,
 			AmbientWifiFactCursorEntity::class,
@@ -929,7 +931,7 @@ abstract class AppDatabase : RoomDatabase() {
 		)
 		/** Normal in-place migrations for the stable v27+ active database filename. */
 		internal val activeMigrations: Array<Migration> =
-			arrayOf(MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32)
+			arrayOf(MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33)
 
 		override fun delegateOpenHelperFactory(): SupportSQLiteOpenHelper.Factory =
 			SQLiteXSupportSQLiteOpenHelperFactory(

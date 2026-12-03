@@ -10,6 +10,7 @@ import com.adsamcik.tracker.shared.preferences.tracking.TrackingParamsRepository
 import com.adsamcik.tracker.shared.preferences.tracking.TrackingParamsState
 import com.adsamcik.tracker.shared.base.data.MutableCollectionData
 import com.adsamcik.tracker.shared.base.data.ProcessedAltitudeData
+import com.adsamcik.tracker.shared.base.database.data.LocationObservationDecision
 import com.adsamcik.tracker.shared.model.AltitudeConversionStatus
 import com.adsamcik.tracker.shared.model.AltitudeContractVersions
 import com.adsamcik.tracker.shared.model.AltitudeDatum
@@ -421,7 +422,7 @@ internal class LocationTrackerComponent(
 			"CURATED_LOCATION_INSUFFICIENT_ACCURACY"
 		private const val REJECTION_NON_MONOTONIC_TIME =
 			"CURATED_LOCATION_NON_MONOTONIC_TIME"
-		private const val REJECTION_DUPLICATE = "CURATED_LOCATION_DUPLICATE"
+		private const val REJECTION_DUPLICATE = LocationObservationDecision.CURATED_DUPLICATE_REASON
 		private const val REJECTION_CURATION_CONTRACT_MISMATCH =
 			"CURATED_LOCATION_CONTRACT_MISMATCH"
 		private const val MAX_ALLOWED_DIFFERENCE_TO_COMPUTED = 0.2f

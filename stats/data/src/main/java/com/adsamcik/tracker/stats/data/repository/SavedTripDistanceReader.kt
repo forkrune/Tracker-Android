@@ -8,6 +8,7 @@ import com.adsamcik.tracker.shared.base.concurrency.DispatchersProvider
 import com.adsamcik.tracker.shared.base.data.LengthUnit
 import com.adsamcik.tracker.shared.base.data.Location
 import com.adsamcik.tracker.shared.base.database.AppDatabase
+import com.adsamcik.tracker.shared.base.database.dao.LOCATION_MAX_CONTINUOUS_INTERVAL_NANOS
 import com.adsamcik.tracker.shared.base.database.dao.LocationFileContinuity
 import com.adsamcik.tracker.shared.base.database.dao.LocationPathSampleRow
 import com.adsamcik.tracker.shared.base.database.data.LogicalTrackingSessionEntity
@@ -256,7 +257,7 @@ class SavedTripDistanceReader @Inject constructor(
 	}
 }
 
-/** Constant-memory route measurement; the same continuity boundaries used by geographic exports. */
+/** Constant-memory distance and route preview over the same saved edges. */
 internal data class SavedTripDistanceState(
 	val previous: LocationPathSampleRow? = null,
 	val totalMeters: Double = 0.0,
@@ -311,10 +312,11 @@ internal class SavedTripDistanceAccumulator(state: SavedTripDistanceState = Save
 			return
 		}
 		val old = previous
-		val connected = old != null && continuous(old, row)
+		val lastDuplicate = lastDuplicateBetween(old, row)
+		val connected = old != null && continuous(old, row, lastDuplicate)
 		if (old != null) {
 			if (connected) {
-				addMeasuredPair(old, row, lat, lon)
+				addMeasuredPair(old, row, lat, lon, lastDuplicate)
 			} else {
 				hasDisconnectedSections = true
 			}
@@ -361,7 +363,8 @@ internal class SavedTripDistanceAccumulator(state: SavedTripDistanceState = Save
         previewCount = target
     }
 
-	private fun addMeasuredPair(old: LocationPathSampleRow, current: LocationPathSampleRow, lat: Int, lon: Int) {
+	private fun addMeasuredPair(old: LocationPathSampleRow, current: LocationPathSampleRow, lat: Int, lon: Int,
+		lastDuplicate: Long?) {
 		val point = current.sample
 		val meters = Location.distance(requireNotNull(old.sample.latE7) / 1e7,
 			requireNotNull(old.sample.lonE7) / 1e7, lat / 1e7, lon / 1e7, LengthUnit.Meter)
@@ -370,7 +373,8 @@ internal class SavedTripDistanceAccumulator(state: SavedTripDistanceState = Save
 			movingDistanceMeters += meters
 			movingDurationSeconds += if (old.continuityId != null && !LocationFileContinuity.isImported(old.continuityId) &&
                 !LocationFileContinuity.isImported(current.continuityId)) {
-				(point.elapsedRealtimeNanos - old.sample.elapsedRealtimeNanos).toDouble() / NANOSECONDS_PER_SECOND
+				val movementStart = lastDuplicate ?: old.sample.elapsedRealtimeNanos
+				(point.elapsedRealtimeNanos - movementStart).toDouble() / NANOSECONDS_PER_SECOND
 			} else {
 				(point.timeMs - old.sample.timeMs).toDouble() / MILLISECONDS_PER_SECOND
 			}
@@ -379,12 +383,27 @@ internal class SavedTripDistanceAccumulator(state: SavedTripDistanceState = Save
 	}
 
 
-    private fun continuous(old: LocationPathSampleRow, current: LocationPathSampleRow): Boolean =
+    private fun lastDuplicateBetween(old: LocationPathSampleRow?, current: LocationPathSampleRow): Long? {
+        if (old == null) {
+            return null
+        }
+        return current.lastDuplicateElapsedNanos?.takeIf {
+            current.duplicatePredecessorId == old.sample.id &&
+                old.continuityId != null && old.continuityId == current.continuityId &&
+                !LocationFileContinuity.isImported(old.continuityId) &&
+                it > old.sample.elapsedRealtimeNanos && it < current.sample.elapsedRealtimeNanos
+        }
+    }
+
+    private fun continuous(old: LocationPathSampleRow, current: LocationPathSampleRow,
+        lastDuplicate: Long?): Boolean =
         if (LocationFileContinuity.isImported(old.continuityId) ||
             LocationFileContinuity.isImported(current.continuityId)) {
             consecutiveRegistrationSequence(old, current) && utcContinuous(old, current)
         } else if (old.continuityId != null || current.continuityId != null) {
-            consecutiveRegistrationSequence(old, current) && nativeTimeContinuous(old, current)
+            val duplicateEdge = lastDuplicate != null
+            (duplicateEdge || consecutiveRegistrationSequence(old, current)) &&
+                nativeTimeContinuous(old, current, lastDuplicate ?: old.sample.elapsedRealtimeNanos)
         } else {
             utcContinuous(old, current)
         }
@@ -392,12 +411,13 @@ internal class SavedTripDistanceAccumulator(state: SavedTripDistanceState = Save
     private fun utcContinuous(old: LocationPathSampleRow, current: LocationPathSampleRow): Boolean =
         current.sample.timeMs > old.sample.timeMs && current.sample.timeMs - old.sample.timeMs <= MAX_GAP_MS
 
-    private fun nativeTimeContinuous(old: LocationPathSampleRow, current: LocationPathSampleRow): Boolean {
+    private fun nativeTimeContinuous(old: LocationPathSampleRow, current: LocationPathSampleRow,
+        previousObservedNanos: Long): Boolean {
         val before = old.sample
         val after = current.sample
         return before.clockDomainId == after.clockDomainId && before.elapsedRealtimeNanos > 0L &&
             after.elapsedRealtimeNanos > before.elapsedRealtimeNanos &&
-            after.elapsedRealtimeNanos - before.elapsedRealtimeNanos <= MAX_GAP_NANOS
+            after.elapsedRealtimeNanos - previousObservedNanos <= LOCATION_MAX_CONTINUOUS_INTERVAL_NANOS
     }
 
 	private fun consecutiveRegistrationSequence(old: LocationPathSampleRow, current: LocationPathSampleRow): Boolean {
@@ -412,6 +432,5 @@ internal class SavedTripDistanceAccumulator(state: SavedTripDistanceState = Save
 		const val NANOSECONDS_PER_SECOND = 1_000_000_000.0
 		const val MILLISECONDS_PER_SECOND = 1_000.0
 		const val MAX_GAP_MS = 120_000L
-		const val MAX_GAP_NANOS = 120_000_000_000L
 	}
 }

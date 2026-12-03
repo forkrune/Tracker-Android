@@ -36,7 +36,7 @@ class SourceReplayIndexMigrationTest {
                 .allowMainThreadQueries().build()
             try {
                 val raw = database.openHelper.writableDatabase
-                assertEquals(32, raw.version)
+                assertEquals(CURRENT_DATABASE_VERSION, raw.version)
                 raw.query("SELECT revision FROM source_evidence_state WHERE id=1").use {
                     assertTrue(it.moveToFirst())
                     assertEquals(9L, it.getLong(0))
@@ -69,7 +69,7 @@ class SourceReplayIndexMigrationTest {
                 .allowMainThreadQueries().build()
             try {
                 val raw = database.openHelper.writableDatabase
-                assertEquals(32, raw.version)
+                assertEquals(CURRENT_DATABASE_VERSION, raw.version)
                 raw.query("SELECT i.portable_id,i.path_id,i.path_sequence,s.time_ms FROM location_file_identity i " +
                     "JOIN location_sample s ON s.id=i.sample_id").use {
                     assertTrue(it.moveToFirst())
