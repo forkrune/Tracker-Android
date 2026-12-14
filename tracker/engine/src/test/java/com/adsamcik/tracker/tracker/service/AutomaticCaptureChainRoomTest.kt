@@ -12,6 +12,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorEventListener2
 import android.hardware.SensorManager
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.datastore.core.DataStoreFactory
 import androidx.room.withTransaction
@@ -84,6 +85,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 
@@ -126,6 +128,7 @@ class AutomaticCaptureChainRoomTest {
     private lateinit var sharedSteps: SharedStepSourceController
     private lateinit var callers: SourceCallerDemandDispatcher
     private var flushObservation: Pair<Float, Long>? = null
+    private var onStepRegistration: () -> Unit = {}
     private val listeners = mutableListOf<SensorEventListener>()
     private val removedListeners = mutableListOf<SensorEventListener>()
     private val enqueued = mutableListOf<Intent>()
@@ -158,6 +161,7 @@ class AutomaticCaptureChainRoomTest {
         every { sensors.getDefaultSensor(Sensor.TYPE_PRESSURE) } returns null
         every { sensors.registerListener(any<SensorEventListener>(), sensor, any<Int>(), any<Int>()) } answers {
             listeners += firstArg<SensorEventListener>()
+            onStepRegistration()
             true
         }
         every { sensors.unregisterListener(any<SensorEventListener>()) } answers {
@@ -436,6 +440,72 @@ class AutomaticCaptureChainRoomTest {
         database.sourceEventWalDao().maximumAdmissionOrdinal() shouldBe before
         savedSteps(capture) shouldBe 5L
         assertNoActivityCapture()
+    }
+
+    @Test
+    fun `Saver entering after foreground acceptance prevents the pending automatic provider start`(): Unit = runBlocking {
+        val ended = endCommand()
+        commands.markStopHandled(ended) shouldBe true
+        val (claim, command) = acceptChosenStepsAfterEnd(ended.generation)
+        val powerManager = requireNotNull(context.getSystemService(PowerManager::class.java))
+        shadowOf(powerManager).setIsPowerSaveMode(true)
+        val rejected = withTimeout(5_000L) { starts.apply(claim, command.generation) }
+            .shouldBeInstanceOf<SessionStartResult.Failed>()
+        rejected.code shouldBe "AUTOMATIC_START_AUTOMATION_EPOCH_SUPERSEDED"
+        rejected.applied shouldBe emptyList()
+        database.sourceSessionDao().activeSession() shouldBe null
+        database.sourceSessionDao().serviceRun(claim.claim.serviceRunId)?.state shouldBe SessionLifecycleState.FAILED.name
+        database.sourceBrokerDao().currentDemands("session:${claim.claim.logicalTrackingId}") shouldBe emptyList()
+        database.activityAutomaticStartActionDao().current()?.status shouldBe ActivityAutomaticStartActionEntity.STATUS_TERMINAL
+        database.activityAutomaticStartActionDao().current()?.terminalReason shouldBe rejected.code
+        database.sourceBrokerDao().activeDemands(SourceKind.ACTIVITY.stableCode).single().purpose shouldBe
+            SourceBrokerPurpose.CONTROL_AUTOSTART
+        listeners shouldBe emptyList()
+        assertNoActivityCapture()
+    }
+
+    @Test
+    fun `Saver entering during provider startup rolls back acquisition before ACTIVE publication`(): Unit = runBlocking {
+        val ended = endCommand()
+        commands.markStopHandled(ended) shouldBe true
+        val (claim, command) = acceptChosenStepsAfterEnd(ended.generation)
+        val powerManager = requireNotNull(context.getSystemService(PowerManager::class.java))
+        onStepRegistration = {
+            advanceClock(1L)
+            shadowOf(powerManager).setIsPowerSaveMode(true)
+        }
+
+        val rejected = withTimeout(5_000L) { starts.apply(claim, command.generation) }
+            .shouldBeInstanceOf<SessionStartResult.Failed>()
+
+        rejected.code shouldBe "AUTOMATIC_START_AUTOMATION_EPOCH_SUPERSEDED"
+        removedListeners shouldBe listOf(listeners.single())
+        database.sourceSessionDao().activeSession() shouldBe null
+        database.sourceSessionDao().serviceRun(claim.claim.serviceRunId)?.state shouldBe SessionLifecycleState.FAILED.name
+        database.sourceBrokerDao().currentDemands("session:${claim.claim.logicalTrackingId}") shouldBe emptyList()
+        database.activityAutomaticStartActionDao().current()?.terminalReason shouldBe rejected.code
+    }
+
+    @Test
+    fun `Saver leaves unresolved provider cleanup attached to the pending automatic run`(): Unit = runBlocking {
+        val ended = endCommand()
+        commands.markStopHandled(ended) shouldBe true
+        val (claim, command) = acceptChosenStepsAfterEnd(ended.generation)
+        val dao = database.sourceSessionDao()
+        val action = dao.lifecycleActions(claim.claim.logicalTrackingId)
+            .single { it.sourceKind == SourceKind.STEPS.stableCode }
+        val pendingCleanup = action.copy(status = LifecycleActionStatus.CLEANUP_REQUIRED.name, attemptCount = 1)
+        dao.updateLifecycleAction(pendingCleanup) shouldBe 1
+        val powerManager = requireNotNull(context.getSystemService(PowerManager::class.java))
+        shadowOf(powerManager).setIsPowerSaveMode(true)
+
+        val rejected = withTimeout(5_000L) { starts.apply(claim, command.generation) }
+            .shouldBeInstanceOf<SessionStartResult.Failed>()
+
+        rejected.code shouldBe SOURCE_RUNTIME_CLEANUP_PENDING
+        dao.serviceRun(claim.claim.serviceRunId)?.state shouldBe SessionLifecycleState.STARTING.name
+        dao.lifecycleAction(action.actionId) shouldBe pendingCleanup
+        listeners shouldBe emptyList()
     }
 
     @Test
@@ -835,7 +905,9 @@ class AutomaticCaptureChainRoomTest {
         savedSteps(capture) shouldBe expectedSteps
     }
 
-    private suspend fun startChosenStepsAfterEnd(endGeneration: Long): SessionStartResult.Started {
+    private suspend fun acceptChosenStepsAfterEnd(
+        endGeneration: Long,
+    ): Pair<TrackingServicePreparedStartClaim.Claimed, TrackingStartCommand> {
         advanceClock(1L)
         val receipt = activityIngress.admit(callback(SystemClock.elapsedRealtimeNanos()))
         withClue("Activity ingress receipt: $receipt") { receipt.isDurable shouldBe true }
@@ -863,6 +935,11 @@ class AutomaticCaptureChainRoomTest {
         var promotions = 0
         starts.acceptForeground(claim, command) { promotions++; true } shouldBe claim
         promotions shouldBe 1
+        return claim to command
+    }
+
+    private suspend fun startChosenStepsAfterEnd(endGeneration: Long): SessionStartResult.Started {
+        val (claim, command) = acceptChosenStepsAfterEnd(endGeneration)
         val started = withTimeout(5_000L) {
             requireNotNull(starts.apply(claim, command.generation))
         }

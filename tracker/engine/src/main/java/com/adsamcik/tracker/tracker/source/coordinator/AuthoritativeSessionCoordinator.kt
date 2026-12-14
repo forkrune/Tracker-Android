@@ -148,6 +148,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal const val SOURCE_RUNTIME_CLEANUP_PENDING = "SOURCE_RUNTIME_CLEANUP_PENDING"
 internal const val RUNTIME_CLEANUP_RETRY = "RUNTIME_CLEANUP_RETRY"
 private const val SESSION_STOP_REQUESTED = "SESSION_STOP_REQUESTED"
+private const val AUTOMATIC_START_EPOCH_SUPERSEDED = "AUTOMATIC_START_AUTOMATION_EPOCH_SUPERSEDED"
 internal const val MAX_RUN_RETIREMENT_MANIFEST_SOURCES = 12
 internal const val MAX_RUN_RETIREMENT_ACTIONS = 2_048
 internal const val MAX_RUN_RETIREMENT_RECEIPTS = 512
@@ -1447,6 +1448,18 @@ class AuthoritativeSessionCoordinator @Inject internal constructor(
 						"PREPARED_START_DEMAND_RECONCILIATION_FAILED",
 					)
 				}
+				if (isPreparedAutomationSuperseded(currentRun, persisted.intent.automationEpoch)) {
+					return@withRenewingLease failSupersededPreparedAutomation(
+						currentRun, persisted.intent, lease, wallTimeMs, emptyList(),
+						priorProviderAttempt = persisted.actions.any { action ->
+							action.status in setOf(
+								LifecycleActionStatus.APPLYING.name,
+								LifecycleActionStatus.START_ACCEPTED.name,
+								LifecycleActionStatus.CLEANUP_REQUIRED.name,
+							)
+						},
+					)
+				}
 				planStore.updateStatus(plan.revision, DesiredPlanStatus.APPLYING)
 				val sink = sinkFactory.forSession(currentRun.logicalTrackingId, currentRun.serviceRunId)
 				val executions = reconcileStartActions(
@@ -1535,7 +1548,13 @@ class AuthoritativeSessionCoordinator @Inject internal constructor(
 								currentRun.logicalTrackingId, currentRun.serviceRunId, applied, SOURCE_RUNTIME_CLEANUP_PENDING,
 							)
 						}
-						val rollback = rollbackStalePolicySources(plan, executions, elapsedRealtimeNanos, wallTimeMs)
+						val automationSuperseded = failure == AUTOMATIC_START_EPOCH_SUPERSEDED
+						// Provider startup may have consumed the original cleanup time budget.
+						val rollbackElapsedNanos = if (automationSuperseded) {
+							monotonicNowAtLeast(elapsedRealtimeNanos)
+						} else elapsedRealtimeNanos
+						val rollbackWallTimeMs = if (automationSuperseded) clock.currentTimeMillis() else wallTimeMs
+						val rollback = rollbackStalePolicySources(plan, executions, rollbackElapsedNanos, rollbackWallTimeMs)
 						applied = rollback.applied
 						if (rollback.cleanupRequired) {
 							planStore.updateStatus(plan.revision, DesiredPlanStatus.APPLYING)
@@ -1544,6 +1563,11 @@ class AuthoritativeSessionCoordinator @Inject internal constructor(
 								currentRun.serviceRunId,
 								applied,
 								SOURCE_RUNTIME_CLEANUP_PENDING,
+							)
+						}
+						if (automationSuperseded) {
+							return@withRenewingLease failSupersededPreparedAutomation(
+								currentRun, persisted.intent, lease, rollbackWallTimeMs, applied,
 							)
 						}
 						planStore.updateStatus(plan.revision, DesiredPlanStatus.FAILED)
@@ -1572,6 +1596,49 @@ class AuthoritativeSessionCoordinator @Inject internal constructor(
 				releaseLease(lease)
 			}
 		}
+	}
+
+	/** Foreground acknowledgement and provider application are separate from publishing an active run. */
+	private suspend fun isPreparedAutomationSuperseded(run: SourceServiceRunEntity, automationEpoch: Long?): Boolean {
+		if (run.state != SessionLifecycleState.STARTING.name || run.startDeliveryToken == null ||
+			run.startOrigin != SessionStartOrigin.AUTOMATIC_BACKGROUND_START.name
+		) return false
+		val authority = activityAutomationEpochAuthority.currentForValidation()
+		return authority.powerSaverSuppressed || authority.epoch != automationEpoch
+	}
+
+	private suspend fun failSupersededPreparedAutomation(
+		run: SourceServiceRunEntity,
+		intent: SessionLifecycleIntentVersionEntity,
+		lease: LifecycleLeaseToken,
+		wallTimeMs: Long,
+		applied: List<AppliedSourcePlan>,
+		priorProviderAttempt: Boolean = false,
+	): SessionStartResult.Failed = database.withTransaction {
+		val hasCleanupDebt = database.sourceSessionDao().lifecycleActions(run.logicalTrackingId).any { action ->
+			action.serviceRunId == run.serviceRunId && action.manifestRevision == run.preparedManifestRevision &&
+				action.status == LifecycleActionStatus.CLEANUP_REQUIRED.name
+		}
+		if (priorProviderAttempt || hasCleanupDebt || hasNewerStop(run)) {
+			// Keep the exact runtime action and let normal teardown own its retirement.
+			return@withTransaction SessionStartResult.Failed(
+				run.logicalTrackingId, run.serviceRunId, applied, SOURCE_RUNTIME_CLEANUP_PENDING,
+			)
+		}
+		val reason = AUTOMATIC_START_EPOCH_SUPERSEDED
+		planStore.updateStatus(run.desiredPlanRevision, DesiredPlanStatus.FAILED)
+		markStartFailed(run.logicalTrackingId, run.serviceRunId, wallTimeMs, reason, lease)
+		intent.triggerId?.let { triggerId ->
+			database.activityAutomaticStartActionDao().markAcceptedLifecycleTerminal(
+				triggerId = triggerId,
+				collectedDataEpoch = requireNotNull(intent.triggerCollectedDataEpoch),
+				logicalTrackingId = run.logicalTrackingId,
+				intentRevision = run.preparedIntentRevision,
+				terminalAtMs = wallTimeMs,
+				reason = reason,
+			)
+		}
+		SessionStartResult.Failed(run.logicalTrackingId, run.serviceRunId, applied, reason)
 	}
 
 	suspend fun compensatePreparedAndroidStart(
@@ -7823,6 +7890,10 @@ class AuthoritativeSessionCoordinator @Inject internal constructor(
 			val accepted = exactActions.any { action -> action.status == LifecycleActionStatus.START_ACCEPTED.name }
 			if (!accepted) {
 				policyFailure = "NO_SOURCE_START_ACCEPTED"
+				return@withTransaction
+			}
+			if (isPreparedAutomationSuperseded(run, requireNotNull(manifest).automationEpoch)) {
+				policyFailure = AUTOMATIC_START_EPOCH_SUPERSEDED
 				return@withTransaction
 			}
 			when (val applied = planStore.commitAppliedInTransaction(plan, appliedStatus)) {
