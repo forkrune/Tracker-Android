@@ -427,11 +427,16 @@ class FiveSourceTrackingHistoryAssemblyTest {
 			val preflight = database.importedPressureDao().recentHistoryRecencyAuthorityPreflight()
 			assertEquals(0L, preflight.invalidLiveRecencyCount)
 			assertEquals(1L, preflight.duplicateRecencyTupleCount)
-			assertOnlySourceProblem(
+			// Collect on the repository dispatcher so first() stops the read loop at its first
+			// result, before a queued Room invalidation can start a second read.
+			val query = withContext(Dispatchers.IO) {
 				entryPoint.history().observeRecentSourceAwarePage(
 					candidateSegmentIds = emptyList(),
 					limit = 1,
-				).first(),
+				).first()
+			}
+			assertOnlySourceProblem(
+				query,
 				HistorySource.PRESSURE,
 				SourceAwareHistoryPageUnavailableReason.SOURCE_INTEGRITY_FAILURE,
 			)

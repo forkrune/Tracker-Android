@@ -15,8 +15,19 @@ import com.adsamcik.tracker.shared.base.database.data.AmbientStepsImportAuthorit
 import com.adsamcik.tracker.shared.base.database.data.AmbientStepsImportAuthorityTransitionIntegrity
 import com.adsamcik.tracker.shared.base.database.data.AmbientStepsImportGapEntity
 import com.adsamcik.tracker.shared.base.database.data.AmbientStepsImportGapIntegrity
+import com.adsamcik.tracker.shared.base.database.data.AmbientStepsRetentionAuthorityEntity
+import com.adsamcik.tracker.shared.base.database.data.AmbientStepsRetentionAuthorityIntegrity
 import com.adsamcik.tracker.shared.base.database.data.LegacyV27ProjectionDrainEntity
+import com.adsamcik.tracker.shared.base.database.data.ProviderRegistrationGenerationEntity
+import com.adsamcik.tracker.shared.base.database.data.SessionSegment
+import com.adsamcik.tracker.shared.base.database.data.SourceAuthorizationEntity
+import com.adsamcik.tracker.shared.base.database.data.SourceBrokerAuthorization
+import com.adsamcik.tracker.shared.base.database.data.SourceBrokerPurpose
+import com.adsamcik.tracker.shared.base.database.data.SourceConsentEpochEntity
+import com.adsamcik.tracker.shared.base.database.data.SourceDemandEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceEventWalEntity
+import com.adsamcik.tracker.shared.base.database.data.SourcePolicyEntity
+import com.adsamcik.tracker.shared.base.database.data.SourceProviderPurposeScope
 import com.adsamcik.tracker.shared.base.database.data.SourceDeletionFenceEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceDestinationOwnerEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceCallerAcceptedAuthorityEffectChecksum
@@ -24,9 +35,6 @@ import com.adsamcik.tracker.shared.base.database.data.SourceCallerAcceptedAuthor
 import com.adsamcik.tracker.shared.base.database.data.SourceServiceRunEntity
 import com.adsamcik.tracker.shared.base.database.data.StepFactRevisionEntity
 import com.adsamcik.tracker.shared.base.database.data.StepFactRevisionIntegrity
-import com.adsamcik.tracker.shared.base.database.data.ImportedStepsEntryEntity
-import com.adsamcik.tracker.shared.base.database.data.ImportedStepsRunEntity
-import com.adsamcik.tracker.shared.base.database.data.ImportedStepsManifestEntity
 import com.adsamcik.tracker.shared.base.database.data.ImportedPressureDeletionGenerationEntity
 import com.adsamcik.tracker.shared.base.database.data.ImportedPressureEntryDeletionEntity
 import com.adsamcik.tracker.shared.base.database.data.ImportedPressureEntryRevisionEntity
@@ -35,6 +43,28 @@ import com.adsamcik.tracker.shared.base.database.data.ImportedPressureReceiptEnt
 import com.adsamcik.tracker.shared.base.database.data.ImportedPressureRunEntity
 import com.adsamcik.tracker.shared.base.database.data.ImportedPressureWindowEntity
 import com.adsamcik.tracker.shared.base.database.data.PressureFactRevisionEntity
+import com.adsamcik.tracker.shared.base.database.steps.imported.ImportedStepsAdmissionRows
+import com.adsamcik.tracker.shared.model.SegmentSource
+import com.adsamcik.tracker.shared.model.pressure.portable.PortablePressureAvailability
+import com.adsamcik.tracker.shared.model.pressure.portable.PortablePressureCoverage
+import com.adsamcik.tracker.shared.model.pressure.portable.PortablePressureEntryV1
+import com.adsamcik.tracker.shared.model.pressure.portable.PortablePressureOpaqueIdentity
+import com.adsamcik.tracker.shared.model.pressure.portable.PortablePressureRunV1
+import com.adsamcik.tracker.shared.model.pressure.portable.PortablePressureSensorAccuracy
+import com.adsamcik.tracker.shared.model.pressure.portable.PortablePressureWindowClosure
+import com.adsamcik.tracker.shared.model.pressure.portable.PortablePressureWindowQualification
+import com.adsamcik.tracker.shared.model.pressure.portable.PortablePressureWindowV1
+import com.adsamcik.tracker.shared.model.steps.portable.PortableStepsCaptureCoverage
+import com.adsamcik.tracker.shared.model.steps.portable.PortableStepsCompletenessV1
+import com.adsamcik.tracker.shared.model.steps.portable.PortableStepsDeletionScopeDigest
+import com.adsamcik.tracker.shared.model.steps.portable.PortableStepsEntryV1
+import com.adsamcik.tracker.shared.model.steps.portable.PortableStepsFactCoverage
+import com.adsamcik.tracker.shared.model.steps.portable.PortableStepsFactV1
+import com.adsamcik.tracker.shared.model.steps.portable.PortableStepsManifestV1
+import com.adsamcik.tracker.shared.model.steps.portable.PortableStepsOpaqueIdentity
+import com.adsamcik.tracker.shared.model.steps.portable.PortableStepsProviderCoverage
+import com.adsamcik.tracker.shared.model.steps.portable.PortableStepsRunV1
+import com.adsamcik.tracker.shared.model.steps.portable.PortableStepsSessionMode
 import com.adsamcik.tracker.sqlite.runtime.SQLiteXSupportSQLiteOpenHelperFactory
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -144,7 +174,6 @@ class AppDatabaseMigration27To28Test {
 					assertFailClosedAuthorityAndNoGhostRuntime(database)
 					assertForeignKeysEnabled(database)
 					seedMigratedStepFactRevision(database)
-					seedMigratedAmbientStepsFactRevision(database)
 					seedMigratedAmbientStepsImportState(database)
 					seedMigratedPressureFactRevision(database)
 					seedMigratedDeletionFence(database)
@@ -375,37 +404,49 @@ class AppDatabaseMigration27To28Test {
 		helper.runMigrationsAndValidate(TEST_DATABASE, 28, true, MIGRATION_27_28).use { database ->
 			assertMigrationState(database)
 		}
-		val entryIdentity = "sha256:${"1".repeat(64)}"
-		val runIdentity = "sha256:${"2".repeat(64)}"
-		val entry = ImportedStepsEntryEntity(
-			entryIdentity, "sha256:${"3".repeat(64)}", "MANUAL", 10L, 20L, 7L,
-			writerOwnerGeneration = 2L,
+		val product = portableStepsMigrationEntry()
+		val portableRun = product.runs.single()
+		val entry = ImportedStepsAdmissionRows.entry(product, epoch = 7L, ownerGeneration = 2L)
+		val entryIdentity = entry.identity
+		val runIdentity = portableRun.identity.value
+		val manifests = ImportedStepsAdmissionRows.manifests(portableRun)
+		val appliedAtMs = product.endTimeMs + 1L
+		val facts = portableRun.facts.map { ImportedStepsAdmissionRows.fact(entry, portableRun, it, appliedAtMs) }
+		val segment = SessionSegment(
+			startTimeMs = portableRun.startTimeMs,
+			endTimeMs = portableRun.endTimeMs,
+			distanceM = 0f,
+			steps = null,
+			primaryActivity = null,
+			activityConfidence = null,
+			sampleCount = 0,
+			source = SegmentSource.PORTABLE_STEPS_IMPORT,
+			inferenceVersion = null,
+			createdAt = appliedAtMs,
+			hasDistanceAnomaly = false,
+			logicalTrackingId = entryIdentity,
+			serviceRunId = runIdentity,
 		)
-		val run = ImportedStepsRunEntity(
-			runIdentity, entryIdentity, "4".repeat(64), 10L, 20L, "Europe/Prague", "WHOLE_RUN", "PARTIAL",
-			appDrainComplete = true, stopComplete = true, hasUnresolvedProviderRange = true,
-			// Storage-only fixture, not an admitted hierarchy; the original format checksum is synthetic.
-			retainedChecksum = "9".repeat(64),
-		)
-		val manifest = ImportedStepsManifestEntity(runIdentity, 1L, 9L, 5L, 3L)
-		val facts = listOf(
-			portableMigrationFact('5', StepFactRevisionEntity.COVERAGE_COVERED, 0L),
-			portableMigrationFact('6', StepFactRevisionEntity.COVERAGE_PARTIAL, null),
-		)
-		withProductionDatabase { database ->
+		val run = withProductionDatabase { database ->
 			runBlocking {
 				assertProductionQueriesPreserveV27Facts(database)
+				val segmentId = database.sessionSegmentDao().insert(segment)
+				val retainedRun = ImportedStepsAdmissionRows.run(entry, portableRun, segmentId)
 				database.importedStepsDao().insertEntry(entry)
-				database.importedStepsDao().insertRun(run)
-				database.importedStepsDao().insertManifest(manifest)
+				database.importedStepsDao().insertRun(retainedRun)
+				database.importedStepsDao().insertManifests(manifests)
 				facts.forEach { assertTrue(database.stepFactRevisionDao().insert(it) != -1L) }
+				retainedRun
 			}
 		}
+		val segmentId = requireNotNull(run.sessionSegmentId)
+		val clearedAtMs = PopulatedV27Fixture.END_MS + 1L
 		withProductionDatabase { database ->
 			runBlocking {
 				assertEquals(entry, database.importedStepsDao().entry(entryIdentity))
 				assertEquals(run, database.importedStepsDao().run(runIdentity))
-				assertEquals(listOf(manifest), database.importedStepsDao().manifests(runIdentity))
+				assertEquals(manifests, database.importedStepsDao().manifests(runIdentity))
+				assertEquals(segment.copy(id = segmentId), database.sessionSegmentDao().getById(segmentId))
 				facts.forEach { expected ->
 					val actual = requireNotNull(database.stepFactRevisionDao().latest(
 						expected.writerProjectionId, expected.writerProjectionVersion, expected.logicalFactId,
@@ -417,7 +458,7 @@ class AppDatabaseMigration27To28Test {
 				assertNull(database.sourceSessionDao().session(entryIdentity))
 				assertNull(database.sourceSessionDao().serviceRun(runIdentity))
 				assertFailClosedAuthorityAndNoGhostRuntime(database)
-				AppDatabase.deleteAllCollectedData(database, 8L, null, PopulatedV27Fixture.END_MS + 1L)
+				AppDatabase.deleteAllCollectedData(database, 8L, null, clearedAtMs)
 			}
 		}
 		withProductionDatabase { database ->
@@ -425,6 +466,23 @@ class AppDatabaseMigration27To28Test {
 				assertNull(database.importedStepsDao().entry(entryIdentity))
 				assertNull(database.importedStepsDao().run(runIdentity))
 				assertTrue(database.importedStepsDao().manifests(runIdentity).isEmpty())
+				assertNull(database.sessionSegmentDao().getById(segmentId))
+				assertEquals(
+					SourceDeletionFenceEntity.createForOriginalRunDigest(
+						SourceDestinationOwnerEntity.SOURCE_STEPS,
+						StepFactRevisionEntity.PURPOSE_SESSION_CAPTURE,
+						run.deletionScopeDigest,
+						1L,
+						8L,
+						clearedAtMs,
+					),
+					database.sourceDeletionFenceDao().get(
+						SourceDestinationOwnerEntity.SOURCE_STEPS,
+						StepFactRevisionEntity.PURPOSE_SESSION_CAPTURE,
+						SourceDeletionFenceEntity.SCOPE_LOGICAL_SERVICE_RUN,
+						run.deletionScopeDigest,
+					),
+				)
 				assertCollectedRowsDeleted(database)
 			}
 		}
@@ -444,33 +502,39 @@ class AppDatabaseMigration27To28Test {
 		}
 		val entryIdentity = "sha256:${"7".repeat(64)}"
 		val runIdentity = "sha256:${"8".repeat(64)}"
-		val windowIdentity = "sha256:${"9".repeat(64)}"
-		val checksum = "sha256:${"a".repeat(64)}"
+		val startTimeMs = PopulatedV27Fixture.START_MS - 20_000L
+		val endTimeMs = startTimeMs + 10L
+		val receivedAtMs = endTimeMs + 10L
+		val portableWindow = portablePressureMigrationWindow(startTimeMs)
+		val portableRun = PortablePressureRunV1(
+			PortablePressureOpaqueIdentity(runIdentity), startTimeMs, endTimeMs,
+			capturedForWholeRun = true,
+			availability = PortablePressureAvailability.RETAINED,
+			coverage = PortablePressureCoverage.COMPLETE,
+			retentionLoss = false,
+			windows = listOf(portableWindow),
+		)
+		val portableEntry = PortablePressureEntryV1.create(
+			PortablePressureOpaqueIdentity(entryIdentity), startTimeMs, endTimeMs, listOf(portableRun),
+		)
 		val entry = ImportedPressureEntryRevisionEntity(
-			entryIdentity, 1L, null, checksum,
+			entryIdentity, 1L, null, portableEntry.contentChecksum.value,
 			ImportedPressureEntryRevisionEntity.SOURCE_FORMAT,
 			ImportedPressureEntryRevisionEntity.SOURCE_SCHEMA_VERSION,
-			10L, 20L, 7L, "job-pressure", "entry-pressure", "pressure.trackerpressure", 30L,
+			startTimeMs, endTimeMs, 7L, "job-pressure", "entry-pressure", "pressure.trackerpressure", receivedAtMs,
 		)
 		val run = ImportedPressureRunEntity(
-			entryIdentity, 1L, runIdentity, 10L, 20L, true,
-			ImportedPressureRunEntity.AVAILABILITY_RETAINED,
-			ImportedPressureRunEntity.COVERAGE_COMPLETE,
-			false, 7L, 0L,
+			entryIdentity, 1L, runIdentity, startTimeMs, endTimeMs, portableRun.capturedForWholeRun,
+			portableRun.availability.name, portableRun.coverage.name, portableRun.retentionLoss, 7L, 0L,
 		)
-		val window = ImportedPressureWindowEntity(
-			entryIdentity, 1L, runIdentity, windowIdentity, checksum,
-			10L, 10L, 2L, 0L, 1, 1, 1_000.0, 0.0,
-			1_000f, 1_000f, 1_000f, 1_000f, null, null, "HIGH",
-			1_000, 0, 1_000_000L, 0L, "TARGET_ELAPSED", "COMPLETE", 0L, 1f, "UTC",
-		)
+		val window = portableWindow.toMigrationWindow(entry, run)
 		val deletedEntryIdentity = "sha256:${"b".repeat(64)}"
 		val deletedRunIdentity = "sha256:${"c".repeat(64)}"
 		val generation = ImportedPressureDeletionGenerationEntity.create(
 			deletedRunIdentity,
 			7L,
 			1L,
-			40L,
+			receivedAtMs + 10L,
 		)
 		val identityFences = listOf(
 			ImportedPressureIdentityFenceEntity.create(
@@ -479,7 +543,7 @@ class AppDatabaseMigration27To28Test {
 				deletedEntryIdentity,
 				null,
 				7L,
-				45L,
+				receivedAtMs + 15L,
 				ImportedPressureIdentityFenceEntity.REASON_SELECTED_DELETE,
 			),
 			ImportedPressureIdentityFenceEntity.create(
@@ -488,7 +552,7 @@ class AppDatabaseMigration27To28Test {
 				deletedEntryIdentity,
 				deletedRunIdentity,
 				7L,
-				45L,
+				receivedAtMs + 15L,
 				ImportedPressureIdentityFenceEntity.REASON_SELECTED_DELETE,
 			),
 		)
@@ -496,17 +560,18 @@ class AppDatabaseMigration27To28Test {
 			deletedEntryIdentity,
 			7L,
 			2L,
-			45L,
+			receivedAtMs + 15L,
 			listOf(generation),
 			identityFences,
 		)
 		val receipt = ImportedPressureReceiptEntity(
-			"job-pressure", "entry-pressure", "pressure.trackerpressure", 30L,
-			entryIdentity, 1L, checksum, 7L,
+			entry.importJobId, entry.importEntryKey, entry.importSourceName, entry.receivedAtMs,
+			entry.identity, entry.importRevision, entry.contentChecksum, entry.collectedDataEpoch,
 		)
-		val alternateReceipt = receipt.copy(importJobId = "job-pressure-copy", receivedAtMs = 35L)
+		val alternateReceipt = receipt.copy(importJobId = "job-pressure-copy", receivedAtMs = receivedAtMs + 5L)
 		withProductionDatabase { database ->
 			runBlocking {
+				seedMigratedDeletionFence(database)
 				database.importedPressureDao().insertEntryRevision(entry)
 				database.importedPressureDao().insertRun(run)
 				database.importedPressureDao().insertWindow(window)
@@ -543,7 +608,7 @@ class AppDatabaseMigration27To28Test {
 				)
 				assertNull(database.sourceSessionDao().session(entryIdentity))
 				assertNull(database.sourceSessionDao().serviceRun(runIdentity))
-				AppDatabase.deleteAllCollectedData(database, 8L, null, 50L)
+				AppDatabase.deleteAllCollectedData(database, 8L, null, PopulatedV27Fixture.END_MS + 1L)
 			}
 		}
 		withProductionDatabase { database ->
@@ -551,6 +616,14 @@ class AppDatabaseMigration27To28Test {
 				assertNull(database.importedPressureDao().latestEntryRevision(entryIdentity))
 				assertNull(database.importedPressureDao().receipt("job-pressure", "entry-pressure"))
 				assertNull(database.importedPressureDao().receipt("job-pressure-copy", "entry-pressure"))
+				val clearedIdentityFences = database.importedPressureDao().identityFencesForEntry(entryIdentity, 4)
+				assertEquals(
+					setOf(entryIdentity, runIdentity, window.identity),
+					clearedIdentityFences.map { it.protectedIdentity }.toSet(),
+				)
+				assertTrue(clearedIdentityFences.all {
+					it.fenceReason == ImportedPressureIdentityFenceEntity.REASON_FULL_CLEAR
+				})
 				assertEquals(
 					generation,
 					database.importedPressureDao().deletionGeneration(deletedRunIdentity),
@@ -570,6 +643,47 @@ class AppDatabaseMigration27To28Test {
 		}
 	}
 
+	private fun portablePressureMigrationWindow(startTimeMs: Long) = PortablePressureWindowV1.create(
+		identity = PortablePressureOpaqueIdentity("sha256:${"9".repeat(64)}"),
+		intervalStartTimeMs = startTimeMs,
+		intervalEndTimeMs = startTimeMs,
+		wallTimeUncertaintyMs = 2L,
+		observedDurationNanos = 0L,
+		sampleCount = 1,
+		expectedSampleCount = 1,
+		meanHectopascals = 1_000.0,
+		sumSquaredDeviations = 0.0,
+		minimumHectopascals = 1_000f,
+		maximumHectopascals = 1_000f,
+		firstHectopascals = 1_000f,
+		latestHectopascals = 1_000f,
+		slopeHectopascalsPerSecond = null,
+		rSquared = null,
+		sensorAccuracy = PortablePressureSensorAccuracy.HIGH,
+		effectiveSamplePeriodMicros = 1_000,
+		effectiveMaximumReportLatencyMicros = 0,
+		targetWindowDurationNanos = 1_000_000L,
+		maximumInterSampleGapNanos = 0L,
+		closure = PortablePressureWindowClosure.TARGET_ELAPSED,
+		qualification = PortablePressureWindowQualification.COMPLETE,
+		sourceQualityFlags = 0L,
+		sourceQualityConfidence = 1f,
+		zoneId = "UTC",
+	)
+
+	private fun PortablePressureWindowV1.toMigrationWindow(
+		entry: ImportedPressureEntryRevisionEntity,
+		run: ImportedPressureRunEntity,
+	) = ImportedPressureWindowEntity(
+		entry.identity, entry.importRevision, run.identity, identity.value, contentChecksum.value,
+		intervalStartTimeMs, intervalEndTimeMs, wallTimeUncertaintyMs, observedDurationNanos,
+		sampleCount, expectedSampleCount, meanHectopascals, sumSquaredDeviations,
+		minimumHectopascals, maximumHectopascals, firstHectopascals, latestHectopascals,
+		slopeHectopascalsPerSecond, rSquared, sensorAccuracy.name, effectiveSamplePeriodMicros,
+		effectiveMaximumReportLatencyMicros, targetWindowDurationNanos, maximumInterSampleGapNanos,
+		closure.name, qualification.name, sourceQualityFlags, sourceQualityConfidence, zoneId,
+	)
+
 	private fun seedV27Quarantine(database: SupportSQLiteDatabase) {
 		database.execSQL(
 			"INSERT INTO quarantined_signal " +
@@ -581,53 +695,51 @@ class AppDatabaseMigration27To28Test {
 		)
 	}
 
-	private fun withProductionDatabase(block: (AppDatabase) -> Unit) {
+	private fun <T> withProductionDatabase(block: (AppDatabase) -> T): T {
 		val database = openProductionDatabase()
 		try {
-			block(database)
+			return block(database)
 		} finally {
 			database.close()
 		}
 	}
 
-	private fun portableMigrationFact(identityDigit: Char, coverage: String, count: Long?): StepFactRevisionEntity {
-		val identity = "sha256:${identityDigit.toString().repeat(64)}"
-		val unsigned = StepFactRevisionEntity(
-			logicalFactId = identity,
-			semanticRevision = 1L,
-			mutationId = StepFactRevisionIntegrity.portableImportMutationId(identity),
-			stepIntervalId = null,
-			sourceEventId = null,
-			sourceAdmissionOrdinal = null,
-			originKind = StepFactRevisionEntity.ORIGIN_PORTABLE_IMPORT,
-			originIdentity = identity,
-			writerProjectionId = SourceDestinationOwnerEntity.STEPS_FACT_PROJECTION_ID,
-			writerProjectionVersion = SourceDestinationOwnerEntity.STEPS_FACT_PROJECTION_VERSION,
-			writerBindingGeneration = 1L,
-			operation = StepFactRevisionEntity.OPERATION_UPSERT,
-			intervalStartTimeMs = 10L,
-			intervalEndTimeMs = 20L,
-			intervalStartElapsedRealtimeNanos = null,
-			intervalEndElapsedRealtimeNanos = null,
-			clockDomainId = null,
-			bootClockDomainId = null,
-			cumulativeStepCountStart = null,
-			cumulativeStepCountEnd = null,
-			wallTimeUncertaintyMs = 0L,
-			coverageKind = coverage,
-			effectiveStepCount = count,
-			logicalTrackingId = "sha256:${"1".repeat(64)}",
-			serviceRunId = "sha256:${"2".repeat(64)}",
-			purpose = StepFactRevisionEntity.PURPOSE_SESSION_CAPTURE,
-			manifestRevision = 1L,
-			sourcePolicyRevision = 5L,
-			captureConsentEpoch = 3L,
-			collectedDataEpoch = 7L,
-			scopeDeletionGeneration = 0L,
-			effectChecksum = "unsigned",
-			appliedAtMs = 30L,
+	private fun portableStepsMigrationEntry(): PortableStepsEntryV1 {
+		val startTimeMs = PopulatedV27Fixture.START_MS - 20_000L
+		val middleTimeMs = startTimeMs + 5_000L
+		val endTimeMs = middleTimeMs + 5_000L
+		val run = PortableStepsRunV1(
+			identity = PortableStepsOpaqueIdentity("sha256:${"2".repeat(64)}"),
+			deletionScopeDigest = PortableStepsDeletionScopeDigest("4".repeat(64)),
+			startTimeMs = startTimeMs,
+			endTimeMs = endTimeMs,
+			storedZoneId = "Europe/Prague",
+			manifests = listOf(PortableStepsManifestV1(1L, startTimeMs, 5L, 3L)),
+			completeness = PortableStepsCompletenessV1(
+				captureCoverage = PortableStepsCaptureCoverage.WHOLE_RUN,
+				providerCoverage = PortableStepsProviderCoverage.PARTIAL,
+				appDrainComplete = true,
+				stopComplete = true,
+				hasUnresolvedProviderRange = true,
+			),
+			facts = listOf(
+				PortableStepsFactV1.create(
+					PortableStepsOpaqueIdentity("sha256:${"5".repeat(64)}"),
+					1L, startTimeMs, middleTimeMs, 0L, PortableStepsFactCoverage.COVERED, 0L,
+				),
+				PortableStepsFactV1.create(
+					PortableStepsOpaqueIdentity("sha256:${"6".repeat(64)}"),
+					1L, middleTimeMs, endTimeMs, 0L, PortableStepsFactCoverage.PARTIAL, null,
+				),
+			),
 		)
-		return unsigned.copy(effectChecksum = StepFactRevisionIntegrity.portableImportEffectChecksum(unsigned))
+		return PortableStepsEntryV1.create(
+			PortableStepsOpaqueIdentity("sha256:${"1".repeat(64)}"),
+			PortableStepsSessionMode.MANUAL,
+			startTimeMs,
+			endTimeMs,
+			listOf(run),
+		)
 	}
 
 	@Test
@@ -2120,17 +2232,22 @@ class AppDatabaseMigration27To28Test {
 		assertEquals(0L, database.importedWifiDao().deletionGenerationCount())
 	}
 
-	private suspend fun seedMigratedAmbientStepsFactRevision(database: AppDatabase) {
-		val provider = AmbientStepsFactRevisionEntity.PROVIDER_HEALTH_CONNECT_MOBILE_STEPS
+	private suspend fun seedMigratedAmbientStepsFactRevision(
+		database: AppDatabase,
+		cursor: AmbientStepsImportCursorEntity,
+		initialAuthorizationFingerprint: String,
+	) {
+		val windowStartTimeMs = 200_000L
+		val windowEndTimeMs = 201_000L
 		val logicalFactId = AmbientStepsFactIntegrity.logicalFactId(
-			provider = provider,
-			registrationGeneration = 1L,
+			provider = cursor.provider,
+			registrationGeneration = cursor.registrationGeneration,
 			continuitySegmentGeneration = 1L,
-			sourceInstanceId = "ambient-migration-instance",
-			windowStartTimeMs = 1_000L,
+			sourceInstanceId = cursor.sourceInstanceId,
+			windowStartTimeMs = windowStartTimeMs,
 			structuralEpochDay = 0L,
 			storedZoneId = "UTC",
-			collectedDataEpoch = 7L,
+			collectedDataEpoch = cursor.collectedDataEpoch,
 		)
 		val unsigned = AmbientStepsFactRevisionEntity(
 			logicalFactId = logicalFactId,
@@ -2145,15 +2262,15 @@ class AppDatabaseMigration27To28Test {
 			writerOwnerGeneration = 1L,
 			operation = AmbientStepsFactRevisionEntity.OPERATION_UPSERT,
 			originKind = AmbientStepsFactRevisionEntity.ORIGIN_PROVIDER_AGGREGATE,
-			provider = provider,
-			registrationGeneration = 1L,
+			provider = cursor.provider,
+			registrationGeneration = cursor.registrationGeneration,
 			continuitySegmentGeneration = 1L,
-			sourceInstanceId = "ambient-migration-instance",
+			sourceInstanceId = cursor.sourceInstanceId,
 			authorizationRevision = 1L,
-			authorizationFingerprint = "a".repeat(64),
-			windowStartTimeMs = 1_000L,
-			windowEndTimeMs = 2_000L,
-			observedAtMs = 2_000L,
+			authorizationFingerprint = initialAuthorizationFingerprint,
+			windowStartTimeMs = windowStartTimeMs,
+			windowEndTimeMs = windowEndTimeMs,
+			observedAtMs = windowEndTimeMs,
 			structuralEpochDay = 0L,
 			storedZoneId = "UTC",
 			structuralDayStartTimeMs = 0L,
@@ -2162,12 +2279,12 @@ class AppDatabaseMigration27To28Test {
 			purpose = AmbientStepsFactRevisionEntity.PURPOSE_AMBIENT_PRODUCT,
 			sourcePolicyRevision = 1L,
 			ambientConsentEpoch = 1L,
-			collectedDataEpoch = 7L,
+			collectedDataEpoch = cursor.collectedDataEpoch,
 			scopeDeletionGeneration = 0L,
 			effectChecksum = "0".repeat(64),
-			appliedAtMs = 2_000L,
-			retentionScope = "LIVE_AMBIENT",
-			retentionPolicyId = "test-retention",
+			appliedAtMs = windowEndTimeMs,
+			retentionScope = cursor.retentionScope,
+			retentionPolicyId = cursor.retentionPolicyId,
 			retentionApprovalRevision = 1L,
 		)
 		val fact = unsigned.copy(effectChecksum = AmbientStepsFactIntegrity.effectChecksum(unsigned))
@@ -2178,111 +2295,253 @@ class AppDatabaseMigration27To28Test {
 	@Suppress("LongMethod")
 	private suspend fun seedMigratedAmbientStepsImportState(database: AppDatabase) {
 		val provider = AmbientStepsImportCursorEntity.PROVIDER_HEALTH_CONNECT_MOBILE_STEPS
-		val cursor = AmbientStepsImportCursorEntity(
+		val registration = ProviderRegistrationGenerationEntity(
+			sourceKind = SourceDestinationOwnerEntity.SOURCE_STEPS,
 			registrationGeneration = 1L,
-			provider = provider,
 			sourceInstanceId = "ambient-migration-instance",
-			registrationClockDomainId = "boot-v28",
-			registrationAcceptedAtMs = 1_001L,
-			registrationAcceptedElapsedRealtimeNanos = 2_000L,
+			ownerScope = SourceProviderPurposeScope.exactOwnerScope(
+				SourceDestinationOwnerEntity.SOURCE_STEPS,
+				SourceBrokerPurpose.MASK_AMBIENT_PRODUCT,
+			),
+			clockDomainId = "boot-v28",
+			physicalConfigurationFingerprint = "ambient-steps-provider:v1:mechanism=$provider",
+			collectedDataEpoch = 7L,
+			providerResidency = ProviderRegistrationGenerationEntity.RESIDENCY_SYSTEM_REARMABLE,
+			providerProcessIncarnationId = null,
+			status = ProviderRegistrationGenerationEntity.STATUS_ACTIVE,
+			reservedAtMs = 198_999L,
+			reservedElapsedRealtimeNanos = 2_000L,
+			acceptedAtMs = 198_999L,
+			acceptedElapsedRealtimeNanos = 2_000L,
+			retiredAtMs = null,
+			retiredElapsedRealtimeNanos = null,
+			failureCode = null,
+		)
+		database.sourceBrokerDao().insertRegistration(registration)
+		val acceptedAtMs = requireNotNull(registration.acceptedAtMs)
+		val transitionEffectiveAtMs = 204_001L
+		val transitionElapsedNanos = 6_000_000_000L
+		val initial = seedAmbientStepsAuthorization(
+			database, registration, 1L, effectiveAtMs = 198_998L, effectiveElapsedNanos = 1_000L,
+		)
+		val current = seedAmbientStepsAuthorization(
+			database, registration, 2L, transitionEffectiveAtMs, transitionElapsedNanos,
+		)
+		database.sourceBrokerDao().retireConsumerExceptDemand(
+			AMBIENT_STEPS_CONSUMER_ID, requireNotNull(current.demandId), registration.clockDomainId,
+			transitionElapsedNanos, transitionEffectiveAtMs,
+		)
+		val boundary = AmbientStepsImportCursorEntity.privacyFloorTimeMs(acceptedAtMs, transitionEffectiveAtMs)
+		val observedAtMs = 206_000L
+		val cursor = AmbientStepsImportCursorEntity(
+			registrationGeneration = registration.registrationGeneration,
+			provider = provider,
+			sourceInstanceId = registration.sourceInstanceId,
+			registrationClockDomainId = registration.clockDomainId,
+			registrationAcceptedAtMs = acceptedAtMs,
+			registrationAcceptedElapsedRealtimeNanos = requireNotNull(registration.acceptedElapsedRealtimeNanos),
 			authorizationRevision = 2L,
-			authorizationFingerprint = "b".repeat(64),
-			authorizationEffectiveBootId = "boot-v28",
-			authorizationEffectiveElapsedRealtimeNanos = 6_000_000_000L,
-			authorizationEffectiveWallTimeMs = 5_001L,
+			authorizationFingerprint = current.authorizationFingerprint,
+			authorizationEffectiveBootId = registration.clockDomainId,
+			authorizationEffectiveElapsedRealtimeNanos = transitionElapsedNanos,
+			authorizationEffectiveWallTimeMs = transitionEffectiveAtMs,
 			sourcePolicyRevision = 2L,
 			ambientConsentEpoch = 2L,
-			collectedDataEpoch = 7L,
-			eligibleFromTimeMs = 6_000L,
+			collectedDataEpoch = registration.collectedDataEpoch,
+			eligibleFromTimeMs = boundary,
 			continuitySegmentGeneration = 3L,
-			segmentStartTimeMs = 6_000L,
-			importedThroughTimeMs = 6_000L,
-			lastObservedAtMs = 7_000L,
-			lastObservedBootId = "boot-v28",
+			segmentStartTimeMs = boundary,
+			importedThroughTimeMs = boundary,
+			lastObservedAtMs = observedAtMs,
+			lastObservedBootId = registration.clockDomainId,
 			lastObservedZoneId = "UTC",
 			lastGapSequence = 1L,
 			authorityTransitionSequence = 1L,
-			cursorRevision = 1L,
+			cursorRevision = 3L,
 			status = AmbientStepsImportCursorEntity.STATUS_ACTIVE,
-			updatedAtMs = 7_000L,
-			retentionScope = "LIVE_AMBIENT",
-			retentionPolicyId = "test-retention",
-			retentionApprovalRevision = 1L,
+			updatedAtMs = observedAtMs,
+			retentionScope = AmbientStepsRetentionAuthorityEntity.SCOPE_LIVE_AMBIENT,
+			retentionPolicyId = AMBIENT_STEPS_RETENTION_POLICY_ID,
+			retentionApprovalRevision = 2L,
 		)
 		assertTrue(database.ambientStepsImportStateDao().insertCursor(cursor) != -1L)
 
+		val gapStartTimeMs = 202_000L
+		val gapEndTimeMs = 204_000L
 		val gapId = AmbientStepsImportGapIntegrity.gapId(
-			registrationGeneration = 1L,
+			registrationGeneration = cursor.registrationGeneration,
 			gapSequence = 1L,
 			provider = provider,
-			sourceInstanceId = "ambient-migration-instance",
+			sourceInstanceId = cursor.sourceInstanceId,
 			reason = AmbientStepsImportGapEntity.REASON_PROCESS_ABSENCE,
-			gapStartTimeMs = 4_000L,
-			gapEndTimeMs = 6_000L,
+			gapStartTimeMs = gapStartTimeMs,
+			gapEndTimeMs = gapEndTimeMs,
 			predecessorRegistrationGeneration = null,
 			predecessorProvider = null,
-			previousClockDomainId = "boot-v28",
-			nextClockDomainId = "boot-v28",
+			previousClockDomainId = cursor.registrationClockDomainId,
+			nextClockDomainId = cursor.registrationClockDomainId,
 			previousZoneId = "UTC",
 			nextZoneId = "UTC",
-			collectedDataEpoch = 7L,
+			collectedDataEpoch = cursor.collectedDataEpoch,
 		)
 		assertTrue(
 			database.ambientStepsImportStateDao().insertGap(
 				AmbientStepsImportGapEntity(
 					gapId = gapId,
-					registrationGeneration = 1L,
+					registrationGeneration = cursor.registrationGeneration,
 					gapSequence = 1L,
 					provider = provider,
-					sourceInstanceId = "ambient-migration-instance",
+					sourceInstanceId = cursor.sourceInstanceId,
 					reason = AmbientStepsImportGapEntity.REASON_PROCESS_ABSENCE,
-					gapStartTimeMs = 4_000L,
-					gapEndTimeMs = 6_000L,
+					gapStartTimeMs = gapStartTimeMs,
+					gapEndTimeMs = gapEndTimeMs,
 					predecessorRegistrationGeneration = null,
 					predecessorProvider = null,
-					previousClockDomainId = "boot-v28",
-					nextClockDomainId = "boot-v28",
+					previousClockDomainId = cursor.registrationClockDomainId,
+					nextClockDomainId = cursor.registrationClockDomainId,
 					previousZoneId = "UTC",
 					nextZoneId = "UTC",
-					collectedDataEpoch = 7L,
-					recordedAtMs = 7_000L,
+					collectedDataEpoch = cursor.collectedDataEpoch,
+					recordedAtMs = gapEndTimeMs,
 				),
 			) != -1L,
 		)
 
 		val transitionSequence = 1L
+		val initialFingerprint = initial.authorizationFingerprint
+		val currentFingerprint = current.authorizationFingerprint
 		assertTrue(
 			database.ambientStepsImportStateDao().insertAuthorityTransition(
 				AmbientStepsImportAuthorityTransitionEntity(
 					transitionId = AmbientStepsImportAuthorityTransitionIntegrity.transitionId(
-						1L, transitionSequence, provider, "ambient-migration-instance", 7L, 2L, 3L,
-						1L, "a".repeat(64), 1L, 1L, 2L, "b".repeat(64),
-						"boot-v28", 6_000_000_000L, 5_001L, 2L, 2L, 1_001L, 6_000L,
+						cursor.registrationGeneration, transitionSequence, provider, cursor.sourceInstanceId,
+						cursor.collectedDataEpoch, 2L, 3L, 1L, initialFingerprint, 1L, 1L, 2L, currentFingerprint,
+						cursor.registrationClockDomainId, transitionElapsedNanos, transitionEffectiveAtMs, 2L, 2L,
+						acceptedAtMs, boundary,
 					),
-					registrationGeneration = 1L,
+					registrationGeneration = cursor.registrationGeneration,
 					transitionSequence = transitionSequence,
 					provider = provider,
-					sourceInstanceId = "ambient-migration-instance",
-					collectedDataEpoch = 7L,
+					sourceInstanceId = cursor.sourceInstanceId,
+					collectedDataEpoch = cursor.collectedDataEpoch,
 					fromContinuitySegmentGeneration = 2L,
 					toContinuitySegmentGeneration = 3L,
 					fromAuthorizationRevision = 1L,
-					fromAuthorizationFingerprint = "a".repeat(64),
+					fromAuthorizationFingerprint = initialFingerprint,
 					fromSourcePolicyRevision = 1L,
 					fromAmbientConsentEpoch = 1L,
 					toAuthorizationRevision = 2L,
-					toAuthorizationFingerprint = "b".repeat(64),
-					toAuthorizationEffectiveBootId = "boot-v28",
-					toAuthorizationEffectiveElapsedRealtimeNanos = 6_000_000_000L,
-					toAuthorizationEffectiveWallTimeMs = 5_001L,
+					toAuthorizationFingerprint = currentFingerprint,
+					toAuthorizationEffectiveBootId = cursor.registrationClockDomainId,
+					toAuthorizationEffectiveElapsedRealtimeNanos = transitionElapsedNanos,
+					toAuthorizationEffectiveWallTimeMs = transitionEffectiveAtMs,
 					toSourcePolicyRevision = 2L,
 					toAmbientConsentEpoch = 2L,
-					registrationAcceptedAtMs = 1_001L,
-					effectiveBoundaryTimeMs = 6_000L,
-					recordedAtMs = 7_000L,
+					registrationAcceptedAtMs = acceptedAtMs,
+					effectiveBoundaryTimeMs = boundary,
+					recordedAtMs = observedAtMs,
 				),
 			) != -1L,
 		)
+		seedMigratedAmbientStepsFactRevision(database, cursor, initialFingerprint)
+	}
+
+	// Each consent phase has its own persisted demand, policy and retention approval.
+	@Suppress("LongMethod")
+	private suspend fun seedAmbientStepsAuthorization(
+		database: AppDatabase,
+		registration: ProviderRegistrationGenerationEntity,
+		revision: Long,
+		effectiveAtMs: Long,
+		effectiveElapsedNanos: Long,
+	): SourceAuthorizationEntity {
+		val bootId = registration.clockDomainId
+		val policy = SourcePolicyEntity(
+			policyRevision = revision,
+			sourceKind = registration.sourceKind,
+			enabled = false,
+			qosCode = 0,
+			locationMinTimeSeconds = null,
+			locationMinDistanceMeters = null,
+			locationRequiredAccuracyMeters = null,
+			capturePersistenceEligible = false,
+			controlPersistenceEligible = false,
+			ambientPersistenceEligible = true,
+			captureConsentEpoch = null,
+			controlConsentEpoch = null,
+			ambientConsentEpoch = revision,
+			effectiveBootId = bootId,
+			effectiveElapsedRealtimeNanos = effectiveElapsedNanos,
+			effectiveWallTimeMs = effectiveAtMs,
+			changeReason = "Ambient Steps migration fixture",
+		)
+		val purpose = SourceBrokerPurpose.AMBIENT_PRODUCT
+		database.sourcePolicyDao().insertPolicies(listOf(policy))
+		database.sourcePolicyDao().insertConsentEpochs(listOf(
+			SourceConsentEpochEntity(
+				sourceKind = registration.sourceKind,
+				purpose = purpose,
+				epoch = revision,
+				eligible = true,
+				persistenceEligible = true,
+				policyRevision = revision,
+				effectiveBootId = bootId,
+				effectiveElapsedRealtimeNanos = effectiveElapsedNanos,
+				effectiveWallTimeMs = effectiveAtMs,
+				changeReason = policy.changeReason,
+			),
+		))
+		database.ambientStepsFactRevisionDao().insertRetentionAuthority(
+			AmbientStepsRetentionAuthorityIntegrity.create(
+				scope = AmbientStepsRetentionAuthorityEntity.SCOPE_LIVE_AMBIENT,
+				approvalRevision = revision,
+				state = AmbientStepsRetentionAuthorityEntity.STATE_ACTIVE,
+				opaquePolicyId = AMBIENT_STEPS_RETENTION_POLICY_ID,
+				sourcePolicyRevision = revision,
+				ambientConsentEpoch = revision,
+				collectedDataEpoch = registration.collectedDataEpoch,
+				effectiveBootId = bootId,
+				effectiveElapsedRealtimeNanos = effectiveElapsedNanos,
+				effectiveWallTimeMs = effectiveAtMs,
+			),
+		)
+		val demand = SourceDemandEntity(
+			demandId = "ambient-migration-demand-$revision",
+			consumerId = AMBIENT_STEPS_CONSUMER_ID,
+			sourceKind = registration.sourceKind,
+			purpose = purpose,
+			logicalTrackingId = null,
+			serviceRunId = null,
+			manifestRevision = null,
+			lifecycleLeaseGeneration = null,
+			sourcePolicyRevision = revision,
+			consentEpoch = revision,
+			persistenceEligible = true,
+			qosCode = policy.qosCode,
+			maximumAgeMs = 0L,
+			desiredLatencyMs = 0L,
+			requestedBootId = bootId,
+			requestedElapsedRealtimeNanos = effectiveElapsedNanos,
+			requestedAtMs = effectiveAtMs,
+			status = SourceDemandEntity.STATUS_ACTIVE,
+			retireBootId = null,
+			retireElapsedRealtimeNanos = null,
+			retiredAtMs = null,
+			liveAmbientRetentionPolicyId = AMBIENT_STEPS_RETENTION_POLICY_ID,
+			liveAmbientRetentionApprovalRevision = revision,
+		)
+		val authorizations = SourceBrokerAuthorization.rows(
+			sourceKind = registration.sourceKind,
+			registrationGeneration = registration.registrationGeneration,
+			authorizationRevision = revision,
+			demands = listOf(demand),
+			effectiveBootId = bootId,
+			effectiveElapsedRealtimeNanos = effectiveElapsedNanos,
+			effectiveWallTimeMs = effectiveAtMs,
+		)
+		database.sourceBrokerDao().insertDemands(listOf(demand))
+		database.sourceBrokerDao().insertAuthorizations(authorizations)
+		return authorizations.single()
 	}
 
 	private suspend fun seedMigratedStepFactRevision(database: AppDatabase) {
@@ -2426,6 +2685,8 @@ class AppDatabaseMigration27To28Test {
 		.build()
 
 	private companion object {
+		const val AMBIENT_STEPS_CONSUMER_ID = "ambient-migration-consumer"
+		const val AMBIENT_STEPS_RETENTION_POLICY_ID = "test-retention"
 		const val TEST_DATABASE = "migration-27-28-populated"
 		const val UNSUPPORTED_PROJECTION_TEST_DATABASE = "migration-27-28-unsupported-projection"
 		const val PRUNED_WAL_TEST_DATABASE = "migration-27-28-pruned-wal"
