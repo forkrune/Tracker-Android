@@ -1036,13 +1036,13 @@ internal class TrackingOrchestrator(
 			return
 		}
 		val session = component.session
-		val seed = withContext(dispatchers.io) { appDatabase.liveStatsRecoverySeed(session, isResuming = true) }
+		val dayContribution = session.contributionForEndDay()
 		aggregator.restoreSessionTotals(
 			distanceM = session.distanceInM, steps = session.steps,
 			durationMs = (session.end - session.start).coerceAtLeast(0L),
 			sampleCount = session.collections, lastUpdateMs = session.end,
-			dayDistanceM = seed.restoredDayDistanceM, daySteps = seed.restoredDaySteps,
-			dayDurationMs = seed.restoredDayDurationMs,
+			dayDistanceM = dayContribution.distanceM, daySteps = dayContribution.steps,
+			dayDurationMs = dayContribution.durationMs,
 		)
 	}
 

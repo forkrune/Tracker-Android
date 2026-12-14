@@ -22,11 +22,8 @@ internal suspend fun AppDatabase.liveStatsRecoverySeed(
 	isResuming: Boolean,
 	zoneId: ZoneId = ZoneId.systemDefault(),
 ): LiveStatsRecoverySeed {
-	val referenceMs = session.end.coerceAtLeast(session.start)
-	val epochDay = Instant.ofEpochMilli(referenceMs).atZone(zoneId).toLocalDate().toEpochDay()
-	val dayStartMs = startOfDayMs(epochDay, zoneId)
-	val dayEndMs = startOfDayMs(epochDay + 1L, zoneId)
-	val priorSegments = sessionSegmentDao().getOverlapping(dayStartMs, dayEndMs)
+	val day = session.dayAtEnd(zoneId)
+	val priorSegments = sessionSegmentDao().getOverlapping(day.startMs, day.endMs)
 		.filterNot { segment -> segment.id == session.id }
 	var priorDistance = 0f
 	var priorSteps = 0
@@ -38,24 +35,16 @@ internal suspend fun AppDatabase.liveStatsRecoverySeed(
 			endMs = segment.endTimeMs,
 			distanceM = segment.distanceM,
 			steps = segment.steps ?: 0,
-			dayStartMs = dayStartMs,
-			dayEndMs = dayEndMs,
+			day = day,
 		)
 		priorDistance += contribution.distanceM
 		priorSteps += contribution.steps
 		priorDuration += contribution.durationMs
-		if (segment.startTimeMs in dayStartMs until dayEndMs) priorTrips++
+		if (segment.startTimeMs in day.startMs until day.endMs) priorTrips++
 	}
 
 	val restored = if (isResuming) {
-		contributionForDay(
-			startMs = session.start,
-			endMs = referenceMs,
-			distanceM = session.distanceInM,
-			steps = session.steps,
-			dayStartMs = dayStartMs,
-			dayEndMs = dayEndMs,
-		)
+		session.contributionForDay(day)
 	} else {
 		DayContribution()
 	}
@@ -70,10 +59,21 @@ internal suspend fun AppDatabase.liveStatsRecoverySeed(
 	)
 }
 
-private data class DayContribution(
+internal data class DayContribution(
 	val distanceM: Float = 0f,
 	val steps: Int = 0,
 	val durationMs: Long = 0L,
+)
+
+internal fun TrackerSession.contributionForEndDay(zoneId: ZoneId = ZoneId.systemDefault()): DayContribution =
+	contributionForDay(dayAtEnd(zoneId))
+
+private fun TrackerSession.contributionForDay(day: DayBounds): DayContribution = contributionForDay(
+	startMs = start,
+	endMs = end.coerceAtLeast(start),
+	distanceM = distanceInM,
+	steps = steps,
+	day = day,
 )
 
 private fun contributionForDay(
@@ -81,12 +81,11 @@ private fun contributionForDay(
 	endMs: Long,
 	distanceM: Float,
 	steps: Int,
-	dayStartMs: Long,
-	dayEndMs: Long,
+	day: DayBounds,
 ): DayContribution {
 	val durationMs = endMs - startMs
 	if (durationMs <= 0L) return DayContribution()
-	val inDayDuration = (minOf(endMs, dayEndMs) - maxOf(startMs, dayStartMs)).coerceAtLeast(0L)
+	val inDayDuration = (minOf(endMs, day.endMs) - maxOf(startMs, day.startMs)).coerceAtLeast(0L)
 	if (inDayDuration == 0L) return DayContribution()
 	val fraction = inDayDuration.toDouble() / durationMs.toDouble()
 	return DayContribution(
@@ -94,6 +93,13 @@ private fun contributionForDay(
 		steps = (steps * fraction).toInt(),
 		durationMs = inDayDuration,
 	)
+}
+
+private class DayBounds(val startMs: Long, val endMs: Long)
+
+private fun TrackerSession.dayAtEnd(zoneId: ZoneId): DayBounds {
+	val epochDay = Instant.ofEpochMilli(end.coerceAtLeast(start)).atZone(zoneId).toLocalDate().toEpochDay()
+	return DayBounds(startOfDayMs(epochDay, zoneId), startOfDayMs(epochDay + 1L, zoneId))
 }
 
 private fun startOfDayMs(epochDay: Long, zoneId: ZoneId): Long = LocalDate.ofEpochDay(epochDay)

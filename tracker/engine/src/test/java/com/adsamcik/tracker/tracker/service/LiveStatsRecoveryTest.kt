@@ -8,6 +8,7 @@ import com.adsamcik.tracker.shared.base.database.data.SessionSegment
 import com.adsamcik.tracker.shared.model.SegmentSource
 import io.kotest.matchers.floats.plusOrMinus
 import io.kotest.matchers.shouldBe
+import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -49,7 +50,8 @@ class LiveStatsRecoveryTest {
 			steps = 200,
 		)
 
-		val seed = database.liveStatsRecoverySeed(session, isResuming = true, zoneId = ZoneId.of("UTC"))
+		val zoneId = ZoneId.of("UTC")
+		val seed = database.liveStatsRecoverySeed(session, isResuming = true, zoneId = zoneId)
 
 		seed.priorDayDistanceM shouldBe (130f plusOrMinus 0.001f)
 		seed.priorDaySteps shouldBe 130
@@ -58,6 +60,30 @@ class LiveStatsRecoveryTest {
 		seed.restoredDayDistanceM shouldBe (100f plusOrMinus 0.001f)
 		seed.restoredDaySteps shouldBe 100
 		seed.restoredDayDurationMs shouldBe HOUR
+		session.contributionForEndDay(zoneId) shouldBe DayContribution(100f, 100, HOUR)
+	}
+
+	@Test
+	fun `closing across a spring clock change uses elapsed time in the final local day`() = runTest {
+		val zoneId = ZoneId.of("Europe/Prague")
+		val session = TrackerSession(
+			id = 1,
+			start = Instant.parse("2025-03-29T22:00:00Z").toEpochMilli(),
+			end = Instant.parse("2025-03-30T21:00:00Z").toEpochMilli(),
+			isUserInitiated = true,
+			collections = 23,
+			distanceInM = 230f,
+			steps = 230,
+		)
+
+		val contribution = session.contributionForEndDay(zoneId)
+		contribution.distanceM shouldBe (220f plusOrMinus 0.001f)
+		contribution.steps shouldBe 220
+		contribution.durationMs shouldBe 22 * HOUR
+		val seed = database.liveStatsRecoverySeed(session, isResuming = true, zoneId = zoneId)
+		seed.restoredDayDistanceM shouldBe contribution.distanceM
+		seed.restoredDaySteps shouldBe contribution.steps
+		seed.restoredDayDurationMs shouldBe contribution.durationMs
 	}
 
 	private fun segment(start: Long, end: Long, distance: Float, steps: Int) = SessionSegment(
