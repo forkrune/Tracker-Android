@@ -55,6 +55,7 @@ import com.adsamcik.tracker.stats.api.repository.PortableStepsDeletionScopeDiges
 import com.adsamcik.tracker.stats.api.repository.PortableStepsEntryV1
 import com.adsamcik.tracker.stats.api.repository.PortableStepsFactCoverage
 import com.adsamcik.tracker.stats.api.repository.PortableStepsFactV1
+import com.adsamcik.tracker.stats.api.repository.PortableStepsIdentityKind
 import com.adsamcik.tracker.stats.api.repository.PortableStepsManifestV1
 import com.adsamcik.tracker.stats.api.repository.PortableStepsOpaqueIdentity
 import com.adsamcik.tracker.stats.api.repository.PortableStepsProviderCoverage
@@ -85,11 +86,11 @@ internal data class WifiAssemblyEntry(
 @Suppress("LongMethod")
 internal suspend fun seedExactNativeStepsMembership(
 	database: AppDatabase,
+	logicalId: String,
 	startMs: Long,
 ) =
 	database.withTransaction {
-		val logicalId = "five-source-native-steps"
-		val runId = "five-source-native-steps-run"
+		val runId = "$logicalId-run"
 		val endMs = Math.addExact(startMs, 100L)
 		// Bind the fixture to the production policy instead of fencing its current consent with
 		// a synthetic newer row. The disposable profile keeps the default Steps choice enabled.
@@ -173,7 +174,7 @@ internal suspend fun seedExactNativeStepsMembership(
 				leaseGeneration = 1L,
 				startOrigin = "MANUAL_FOREGROUND_START",
 				runRevision = 1L,
-				startDeliveryToken = "five-source-native-steps-delivery",
+				startDeliveryToken = "$logicalId-delivery",
 				startCommandGeneration = 1L,
 				preparedManifestRevision = 1L,
 				preparedIntentRevision = 1L,
@@ -725,11 +726,12 @@ private fun pressureWindow(
 	zoneId = "UTC",
 )
 
-internal fun importedStepsAssemblyEntry(startMs: Long): PortableStepsEntryV1 {
+internal fun importedStepsAssemblyEntry(logicalId: String, startMs: Long): PortableStepsEntryV1 {
 	val endMs = Math.addExact(startMs, 100L)
+	val runId = "$logicalId-run"
 	val run = PortableStepsRunV1(
-		identity = stepsIdentity('2'),
-		deletionScopeDigest = PortableStepsDeletionScopeDigest("3".repeat(64)),
+		identity = PortableStepsOpaqueIdentity.derive(PortableStepsIdentityKind.PHYSICAL_RUN, runId),
+		deletionScopeDigest = PortableStepsDeletionScopeDigest.derive(logicalId, runId),
 		startTimeMs = startMs,
 		endTimeMs = endMs,
 		storedZoneId = "UTC",
@@ -743,7 +745,7 @@ internal fun importedStepsAssemblyEntry(startMs: Long): PortableStepsEntryV1 {
 		),
 		facts = listOf(
 			PortableStepsFactV1.create(
-				identity = stepsIdentity('4'),
+				identity = PortableStepsOpaqueIdentity.derive(PortableStepsIdentityKind.FACT, "$runId-fact"),
 				manifestRevision = 1L,
 				intervalStartTimeMs = startMs,
 				intervalEndTimeMs = endMs,
@@ -754,7 +756,7 @@ internal fun importedStepsAssemblyEntry(startMs: Long): PortableStepsEntryV1 {
 		),
 	)
 	return PortableStepsEntryV1.create(
-		identity = stepsIdentity('1'),
+		identity = PortableStepsOpaqueIdentity.derive(PortableStepsIdentityKind.LOGICAL_ENTRY, logicalId),
 		sessionMode = PortableStepsSessionMode.MANUAL,
 		startTimeMs = run.startTimeMs,
 		endTimeMs = run.endTimeMs,
@@ -832,9 +834,6 @@ internal suspend fun seedCellOriginClaim(
 		),
 	)
 }
-
-private fun stepsIdentity(value: Char) =
-	PortableStepsOpaqueIdentity("sha256:${value.toString().repeat(64)}")
 
 private fun cellDigest(
 	namespace: String,

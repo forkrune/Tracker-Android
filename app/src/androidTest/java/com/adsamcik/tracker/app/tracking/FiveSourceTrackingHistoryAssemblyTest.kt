@@ -119,30 +119,30 @@ class FiveSourceTrackingHistoryAssemblyTest {
 	@Suppress("LongMethod")
 	@Test
 	fun productionGraphComposesCurrentFiveSourcesWithAuthenticatedRecencyAndFinalLimit() = runTest {
-		seedExactNativeStepsMembership(database, fixtureTime(1_000L))
+		seedExactNativeStepsMembership(database, fixtureOrigin("native-steps"), fixtureTime(1_000L))
 		val wifiAlphaV1 = wifiAssemblyEntry(
-			"five-source-wifi-alpha",
+			fixtureOrigin("wifi-alpha"),
 			fixtureTime(100L),
 			fixtureTime(2_000L),
 		)
 		val wifiAlphaV2 = wifiAssemblyEntry(
-			"five-source-wifi-alpha",
+			fixtureOrigin("wifi-alpha"),
 			fixtureTime(100L),
 			fixtureTime(2_000L),
 			semanticRevision = 2L,
 		)
 		val wifiZulu = wifiAssemblyEntry(
-			"five-source-wifi-zulu",
+			fixtureOrigin("wifi-zulu"),
 			fixtureTime(100L),
 			fixtureTime(2_000L),
 		)
 		val wifiOld = wifiAssemblyEntry(
-			"five-source-wifi-old",
+			fixtureOrigin("wifi-old"),
 			fixtureTime(50L),
 			fixtureTime(500L),
 		)
 		val cell = cellAssemblyEntry(
-			"five-source-cell",
+			fixtureOrigin("cell"),
 			fixtureTime(100L),
 			fixtureTime(2_000L),
 		)
@@ -152,7 +152,7 @@ class FiveSourceTrackingHistoryAssemblyTest {
 			fixtureTime(2_000L),
 		)
 		val pressure = pressureAssemblyEntry(
-			"five-source-pressure",
+			fixtureOrigin("pressure"),
 			fixtureTime(100L),
 			fixtureTime(2_000L),
 		)
@@ -171,7 +171,7 @@ class FiveSourceTrackingHistoryAssemblyTest {
 		assertTrue(
 			importWifi(
 				wifiAssemblyEntry(
-					"five-source-wifi-alpha",
+					fixtureOrigin("wifi-alpha"),
 					fixtureTime(200L),
 					fixtureTime(2_100L),
 				).entry,
@@ -364,7 +364,7 @@ class FiveSourceTrackingHistoryAssemblyTest {
 
 	@Test
 	fun readableCellOriginConflictWithholdsRowsAndSelectorsWithSourceProblem() = runTest {
-		val logicalId = "five-source-cell-readable-conflict"
+		val logicalId = fixtureOrigin("cell-readable-conflict")
 		val cell = cellAssemblyEntry(
 			logicalId,
 			fixtureTime(100L),
@@ -386,7 +386,7 @@ class FiveSourceTrackingHistoryAssemblyTest {
 	fun cumulativeCellReadBudgetWithholdsSelectorsWithSourceProblem() = runTest {
 		repeat(129) { index ->
 			val entry = cellAssemblyEntry(
-				logicalId = "five-source-cell-budget-$index",
+				logicalId = fixtureOrigin("cell-budget-$index"),
 				olderStartMs = fixtureTime(10_000L + index * 1_000L),
 				newestStartMs = fixtureTime(10_100L + index * 1_000L),
 			)
@@ -409,17 +409,17 @@ class FiveSourceTrackingHistoryAssemblyTest {
 	@Test
 	fun duplicateImportedPressureRecencyWithholdsImportedSelectorsWithSourceProblem() = runTest {
 		val first = pressureRecencyCollisionEntry(
-			logicalId = "five-source-pressure-collision-a",
+			logicalId = fixtureOrigin("pressure-collision-a"),
 			olderStartMs = fixtureTime(100L),
 			newestStartMs = fixtureTime(2_000L),
 		)
 		val second = pressureRecencyCollisionEntry(
-			logicalId = "five-source-pressure-collision-b",
+			logicalId = fixtureOrigin("pressure-collision-b"),
 			olderStartMs = fixtureTime(200L),
 			newestStartMs = fixtureTime(2_000L),
 		)
-		assertTrue(importPressure(first, "collision-a") is ImportPortablePressureResult.Applied)
-		assertTrue(importPressure(second, "collision-b") is ImportPortablePressureResult.Applied)
+		assertEquals(ImportPortablePressureResult.Applied(1L, 2, 0), importPressure(first, "collision-a"))
+		assertEquals(ImportPortablePressureResult.Applied(1L, 2, 0), importPressure(second, "collision-b"))
 		val collidingRun = first.runs.maxWith(compareBy({ it.startTimeMs }, { it.identity.value }))
 		val observation = historyIntegrationObserver.startObservation()
 		try {
@@ -475,7 +475,7 @@ class FiveSourceTrackingHistoryAssemblyTest {
 
 	@Test
 	fun corruptImportedStepsIsWithheldWithSourceProblemAndNoPhysicalFallback() = runTest {
-		val imported = importedStepsAssemblyEntry(fixtureTime(3_000L))
+		val imported = importedStepsAssemblyEntry(fixtureOrigin("imported-steps"), fixtureTime(3_000L))
 		val segmentId = 920_001L
 		seedImportedSteps(database, imported, segmentId, collectedDataEpoch)
 		val originalChecksum = database.openHelper.writableDatabase.query(
@@ -723,6 +723,9 @@ class FiveSourceTrackingHistoryAssemblyTest {
 			"COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'source_event_wal'), 0), " +
 			"COALESCE((SELECT MAX(admission_ordinal) FROM source_event_wal), 0))",
 	)
+
+	// Production full clear preserves deleted origins. Each cleared epoch needs new fixture origins.
+	private fun fixtureOrigin(name: String): String = "five-source-$name-$collectedDataEpoch"
 
 	private fun fixtureTime(relativeTimeMs: Long): Long =
 		Math.addExact(fixtureTimeOffsetMs, relativeTimeMs)
