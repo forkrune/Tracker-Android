@@ -757,6 +757,42 @@ class SavedRouteDuplicateFixRoomTest {
         assertEquals(staleDistance, database.dailySummaryDao().getByDay(day)?.totalDistanceM)
     }
 
+    @Test fun `saved day continues past a stationary all-day fix on the next page`() = runBlocking {
+        val selected = session("day-ambient-duplicate", endTimeMs = 400_000)
+        // The last capture point and first all-day point straddle the reader's 256-point page boundary.
+        repeat(256) { index -> point(2_000L + index * 1_000L, 0, index + 1L, capture = selected) }
+        val ambient = database.insertSavedSummaryPoint(258_000, 0, 257, ++ordinal)
+        recordRejectedFix(selected, sequence = 257, time = 258_000)
+        recordRejectedFix(selected, sequence = 258, time = 318_000)
+        recordRejectedFix(selected, sequence = 259, time = 378_000)
+        val end = point(379_000, 20_000, 260, capture = selected, alsoBackground = true)
+        val zone = ZoneId.of("UTC")
+        val metrics = SavedLocationMetricsReader(database, TestDispatchersProvider(Dispatchers.Unconfined))
+
+        val unrepaired = metrics.readDays(0, 0, zone).getValue(0)
+        assertEquals(0.0, unrepaired.distanceMeters)
+        assertTrue(unrepaired.partial)
+
+        database.locationPurposeDao().saveCaptureDuplicateEdge(end.id)
+        database.sourceEventWalDao().deleteAll()
+        database.locationObservationDecisionDao().deleteAll()
+
+        val repaired = metrics.readDays(0, 0, zone).getValue(0)
+        assertEquals(258L, repaired.pointCount)
+        assertEquals(distance(0, 20_000), requireNotNull(repaired.distanceMeters), 0.01)
+        assertFalse(repaired.partial)
+
+        // A position edit makes the all-day fix distinct. Its own movement still counts,
+        // and the capture edge cannot supply a connection through the different position.
+        database.locationPointCorrectionDao().replace(
+            LocationPointCorrection.from(ambient.id, 0L, 1L, ambient.copy(lonE7 = 5_000)),
+        )
+        val movedAmbient = metrics.readDays(0, 0, zone).getValue(0)
+        assertEquals(258L, movedAmbient.pointCount)
+        assertEquals(distance(0, 5_000), requireNotNull(movedAmbient.distanceMeters), 0.01)
+        assertTrue(movedAmbient.partial)
+    }
+
     @Test fun `a different rejection or real outage still splits the saved route`() = runBlocking {
         for ((reason, middleTime) in listOf(
             "CURATED_LOCATION_TELEPORT_CANDIDATE" to 60_000L,

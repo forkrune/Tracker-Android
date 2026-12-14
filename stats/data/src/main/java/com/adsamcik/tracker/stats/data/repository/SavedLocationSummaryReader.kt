@@ -1,6 +1,8 @@
 package com.adsamcik.tracker.stats.data.repository
 
 import com.adsamcik.tracker.shared.base.database.AppDatabase
+import com.adsamcik.tracker.shared.base.database.dao.LOCATION_MAX_CONTINUOUS_INTERVAL_NANOS
+import com.adsamcik.tracker.shared.base.database.dao.LocationFileContinuity
 import com.adsamcik.tracker.shared.base.database.dao.LocationPathSampleRow
 import com.adsamcik.tracker.shared.base.database.dao.LocationPurposeDao
 import com.adsamcik.tracker.shared.base.database.data.LocationAcceptedReceiptEntity
@@ -413,7 +415,8 @@ private data class SavedLocationCandidate(val receipt: LocationAcceptedReceiptEn
 
 /** A window measures each canonical point once, regardless of overlapping capture and ambient grants. */
 private class SavedWindowCaptureEdges(private val dao: LocationPurposeDao) {
-    private var previous: Pair<Long, SessionContextScope>? = null
+    private var captureAnchor: Pair<Long, SessionContextScope>? = null
+    private var previous: LocationPathSampleRow? = null
 
     suspend fun loadPage(
         samples: Collection<QualifiedRetainedLocationSample>,
@@ -428,17 +431,60 @@ private class SavedWindowCaptureEdges(private val dao: LocationPurposeDao) {
 
     fun withEdge(candidate: SavedLocationCandidate, sample: QualifiedRetainedLocationSample?,
         edge: LocationCaptureDuplicateEdge?): SavedLocationCandidate {
-        val owner = (sample?.scope as? RadioContextScope.Session)?.owner
+        val point = candidate.compatibility
+        if (point == null || sample == null) {
+            previous = null
+            captureAnchor = null
+            return candidate
+        }
+
+        val result = when (val scope = sample.scope) {
+            is RadioContextScope.Ambient -> {
+                // Capture may have discarded this fix as a duplicate while all-day recording kept it.
+                val before = previous
+                captureAnchor = captureAnchor?.takeIf { (_, owner) ->
+                    before != null && owner.sharesClockWith(scope.owner) && point.followsStationary(before)
+                }
+                candidate
+            }
+            is RadioContextScope.Session -> applyCaptureEdge(candidate, point, scope.owner, edge)
+        }
+        previous = point
+        return result
+    }
+
+    private fun applyCaptureEdge(
+        candidate: SavedLocationCandidate,
+        point: LocationPathSampleRow,
+        owner: SessionContextScope,
+        edge: LocationCaptureDuplicateEdge?,
+    ): SavedLocationCandidate {
+        val anchor = captureAnchor
         val before = previous
-        previous = owner?.let { candidate.position.sampleId to it }
-        val point = candidate.compatibility ?: return candidate
-        return if (edge != null && edge.authorityId == owner?.serviceRunId &&
-            before == (edge.previousSampleId to owner)) {
-            candidate.copy(compatibility = point.copy(duplicatePredecessorId = edge.previousSampleId,
+        captureAnchor = point.sample.id to owner
+        return if (before != null && edge != null && edge.authorityId == owner.serviceRunId &&
+            anchor == (edge.previousSampleId to owner)) {
+            // The stored edge proves capture continuity. Measure its tail from the last already-counted
+            // fix, which is at the same position as the capture anchor.
+            candidate.copy(compatibility = point.copy(duplicatePredecessorId = before.sample.id,
                 lastDuplicateElapsedNanos = edge.lastDuplicateElapsedNanos))
         } else {
             candidate
         }
+    }
+
+    private fun SessionContextScope.sharesClockWith(ambient: AmbientContextScope): Boolean =
+        bootId == ambient.bootId && clockDomainId == ambient.clockDomainId &&
+            collectedDataEpoch == ambient.collectedDataEpoch
+
+    private fun LocationPathSampleRow.followsStationary(before: LocationPathSampleRow): Boolean {
+        val priorSequence = before.continuitySequence ?: return false
+        val sameRegistration = continuityId != null && continuityId == before.continuityId &&
+            !LocationFileContinuity.isImported(continuityId)
+        val samePosition = sample.latE7 == before.sample.latE7 && sample.lonE7 == before.sample.lonE7
+        val consecutive = priorSequence != Long.MAX_VALUE && continuitySequence == priorSequence + 1L
+        val elapsed = sample.elapsedRealtimeNanos - before.sample.elapsedRealtimeNanos
+        return sameRegistration && samePosition && consecutive && elapsed in 1L..LOCATION_MAX_CONTINUOUS_INTERVAL_NANOS
     }
 }
 
