@@ -13,7 +13,8 @@ different claims: never mark an external item complete from source inspection al
   `specialUse` subtype.
 - [ ] The structured manifest evidence includes background location for automatic route recording
   and optional all-day Location. The app explains these uses and requests foreground location
-  before background location.
+  before background location. Enabled Wi-Fi and cell sources also require precise location and,
+  for background starts on Android 10 and later, background location.
 - [ ] The merged manifest's foreground-service declarations match runtime use. In particular,
   every service using `specialUse` has a specific subtype and a user-visible, defensible purpose.
 - [ ] The bundled privacy policy and in-app disclosure match the candidate's permission use,
@@ -31,11 +32,14 @@ These facts are not repository-proven.
 - [ ] **Background location:** the Play declaration, review status, requested demonstration, and
   store disclosure are complete for the uploaded candidate.
 - [ ] **Foreground services:** the Play Console declarations cover every merged-manifest type.
-  The `specialUse` justification accurately describes the recorded subtype and why no standard
-  foreground-service type covers that user-visible operation. For the current
-  `local_device_signal_collection` subtype, verify that the console copy describes a genuine
-  signal-only tracking session; location and activity/step sessions use their standard `location`
-  and `health` types instead.
+  On Android 14 and later, `TrackerService` uses `location` for Location and location-protected
+  Wi-Fi/cell access, `health` for Activity and Steps, and `specialUse` for user-enabled all-day
+  pressure recording, session pressure and radio context, and brief foreground startup and
+  cleanup before or after providers run. When accepted sources require several types, the service
+  combines them. `GameSessionService` uses `location`.
+  Verify that the `specialUse` justification matches the subtype in this candidate and explains
+  why standard types do not fully cover the work. Check that the demonstration shows the
+  user-visible behavior and how users can stop it. [Play foreground-service guidance](https://support.google.com/googleplay/android-developer/answer/13392821)
 - [ ] **Health apps and Health Connect:** the Health apps declaration describes the Steps feature.
   The Health Connect declaration and its justification match the candidate's read-only access to
   step counts from this device and the optional background access used to fill gaps.
