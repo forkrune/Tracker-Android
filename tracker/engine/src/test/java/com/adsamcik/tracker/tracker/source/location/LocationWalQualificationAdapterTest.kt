@@ -2545,7 +2545,7 @@ class LocationWalQualificationAdapterTest {
 	@Test
 	fun `session end drains physical ambient prefix without attributing it to capture`() = roomTest {
 		installValidFixture(mixedPurposes = true, payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
-			deliveryPayloads = listOf(locationPayload(false), locationPayload(false)),
+			deliveryPayloads = listOf(locationPayload(false).copy(horizontalAccuracyMeters = 89f), locationPayload(false)),
 			observedTimes = listOf(500L, 501L), receivedNanos = 1_500_000_500L)
 		val endpoint = requireNotNull(database.sourceEventWalDao().getByEventId("location-event-sibling-1"))
 		installProtectedHandoffAuthority(endpoint.admissionOrdinal, activationOrdinal = 1L)
@@ -2565,7 +2565,62 @@ class LocationWalQualificationAdapterTest {
 		val result = assertIs<ProtectedLocationCanonicalDrainResult.Complete>(
 			ProtectedLocationCanonicalHandoff(database, subject, writer).drainThrough(LOGICAL_ID, RUN_ID, endpoint.admissionOrdinal))
 		assertEquals(endpoint.admissionOrdinal, result.lastCommittedOrdinal)
+		assertEquals(1, result.rejectedObservationsCommitted)
+		assertEquals(1, result.acceptedSamplesCommitted)
 		assertEquals(0, database.locationSampleDao().countBetween(0, Long.MAX_VALUE))
+	}
+
+	@Test
+	fun `ambient accuracy rejection clears a retained failure before End saves the next run`() = roomTest {
+		installValidFixture(mixedPurposes = true, payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
+			deliveryPayloads = listOf(locationPayload(false).copy(horizontalAccuracyMeters = 89f)),
+			receivedNanos = OBSERVED_NANOS + 1_000_000_001L)
+		val ambient = assertIs<LocationAmbientQualification.Qualified>(subject.qualifyAmbient(EVENT_ID)).command
+		assertEquals(SourceBrokerPurpose.MASK_AMBIENT_PRODUCT, ambient.wal.authorizationPurposeEligibilityMask)
+		val valid = insertIndependentLocationRun(ambient.wal)
+		val logicalId = requireNotNull(valid.logicalTrackingId)
+		val runId = requireNotNull(valid.serviceRunId)
+		installProtectedHandoffAuthority(valid.admissionOrdinal, activationOrdinal = ambient.wal.admissionOrdinal)
+		val sessions = database.sourceSessionDao()
+		val completeness = sessions.completenessForServiceRun(LOGICAL_ID, RUN_ID).single()
+		sessions.saveCompleteness(completeness.copy(logicalTrackingId = logicalId, serviceRunId = runId,
+			sourceInstanceId = valid.sourceInstanceId, registrationGeneration = valid.registrationGeneration,
+			lastAdmissionOrdinal = valid.admissionOrdinal, lastSourceSequence = valid.sourceSequence))
+		val projection = database.sourceProjectionStateDao()
+		val failure = SourceProjectionFailureEntity(ProtectedLocationCanonicalHandoff.WRITER_ID,
+			ProtectedLocationCanonicalHandoff.WRITER_VERSION, ambient.wal.admissionOrdinal, 15,
+			"LOCATION_ADAPTER_INCOMPLETE_CAPTURE_BINDING", terminal = true, lastAttemptAtMs = 2_000L)
+		projection.saveFailure(failure)
+		val dispatchers = TestDispatchersProvider(Dispatchers.Unconfined)
+		val persistence = newLocationPersistence(dispatchers, RoomPersistenceTransactor(database))
+		val writer = ProtectedLocationCanonicalWriterChain({ null },
+			ProtectedLocationOfflineCanonicalWriter(context, database, dispatchers, persistence),
+			ProtectedLocationAmbientCanonicalWriter(context, database, dispatchers, persistence))
+		val handoff = ProtectedLocationCanonicalHandoff(database, subject, writer)
+
+		val completed = assertIs<ProtectedLocationCanonicalDrainResult.Complete>(
+			handoff.drainThrough(logicalId, runId, valid.admissionOrdinal))
+		assertEquals(valid.admissionOrdinal, completed.lastCommittedOrdinal)
+		assertEquals(1, completed.acceptedSamplesCommitted)
+		assertEquals(1, completed.rejectedObservationsCommitted)
+		assertEquals(false, database.readLocationAmbientReceipt(ambient))
+		assertEquals("INSUFFICIENT_ACCURACY", database.locationObservationDecisionDao()
+			.getBySourceEventId(ambient.wal.eventId)?.reason)
+		assertEquals(null, projection.failure(failure.projectionId, failure.projectionVersion, failure.admissionOrdinal))
+		assertSavedWalUnchanged(ambient.wal)
+		assertSavedWalUnchanged(valid)
+		assertIs<ProtectedLocationCanonicalDrainResult.Complete>(
+			handoff.drainThrough(logicalId, runId, valid.admissionOrdinal))
+		assertEquals(1L, database.locationSampleDao().countAll())
+	}
+
+	@Test
+	fun `low accuracy does not bypass a malformed all-day payload`() = roomTest {
+		installValidFixture(ambientOnly = true, payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
+			deliveryPayloads = listOf(locationPayload(false).copy(horizontalAccuracyMeters = 89f, bearingDegrees = -1f)))
+
+		assertEquals(LocationAmbientQualification.Rejected(LocationWalAdapterRejection.INCOMPLETE_CAPTURE_BINDING),
+			subject.qualifyAmbient(EVENT_ID))
 	}
 
 	@Test
@@ -3572,13 +3627,20 @@ class LocationWalQualificationAdapterTest {
 		val authorization = SourceBrokerAuthorization.rows(LOCATION_SOURCE, nextGeneration, AUTHORIZATION_REVISION,
 			listOf(nextDemand), BOOT_ID, AUTHORIZATION_START_NANOS, 1_050L)
 		broker.insertAuthorizations(authorization)
-		val identity = sourceDeliveryIdentity(canonicalLocationDelivery(listOf(locationPayload(false)),
-			LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION, listOf(700L)))
+		val payload = locationPayload(false)
+		val payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION
+		val encoded = payloadCodec.encode(payload, payloadVersion)
+		val identity = sourceDeliveryIdentity(canonicalLocationDelivery(listOf(payload), payloadVersion, listOf(700L)))
 		val unsigned = original.copy(admissionOrdinal = 0, eventId = "independent-location-event",
 			deliveryIdentity = identity.value, logicalTrackingId = logicalId, serviceRunId = runId,
 			sourceInstanceId = nextInstance, registrationGeneration = nextGeneration,
+			authorizationPurposeEligibilityMask = SourceBrokerPurpose.MASK_SESSION_CAPTURE,
 			authorizationFingerprint = authorization.single().authorizationFingerprint,
-			observedElapsedNanos = 700L, observedIntervalStartNanos = 700L, receivedElapsedNanos = 750L)
+			planAttribution = PlanAttribution.CAPTURED_REGISTRATION.ordinal,
+			observedElapsedNanos = 700L, observedIntervalStartNanos = 700L, receivedElapsedNanos = 750L,
+			sourcePolicyRevision = POLICY_REVISION, captureConsentEpoch = CONSENT_EPOCH,
+			sessionManifestRevision = MANIFEST_REVISION, lifecycleLeaseGeneration = LEASE_GENERATION,
+			payloadVersion = payloadVersion, payload = encoded.bytes, payloadChecksum = encoded.checksum)
 		database.sourceEventWalDao().insertDeliveryUnits(listOf(unsigned.copy(
 			integrityIdentity = unsigned.calculatedIntegrityIdentity())))
 		return requireNotNull(database.sourceEventWalDao().getByEventId(unsigned.eventId))

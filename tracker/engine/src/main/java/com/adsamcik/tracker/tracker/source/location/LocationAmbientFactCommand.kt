@@ -30,12 +30,14 @@ internal data class LocationAmbientFactCommand(
 	val payload: LocationFixPayload,
 	val authority: LocationAmbientAuthority,
 	val acquisitionMetadata: LocationWalAcquisitionMetadata,
+	val rejectForAccuracy: Boolean,
 ) {
 	/** ByteArray is intentionally compared by the authenticated WAL identity, not reference equality. */
 	fun hasSameAuthorityAndEvidence(other: LocationAmbientFactCommand): Boolean =
 		wal.eventId == other.wal.eventId && wal.admissionOrdinal == other.wal.admissionOrdinal &&
 			wal.integrityIdentity == other.wal.integrityIdentity && authority == other.authority &&
-			payload == other.payload && acquisitionMetadata == other.acquisitionMetadata
+			payload == other.payload && acquisitionMetadata == other.acquisitionMetadata &&
+			rejectForAccuracy == other.rejectForAccuracy
 }
 
 internal sealed interface LocationAmbientQualification {

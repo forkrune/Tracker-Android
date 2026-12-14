@@ -53,11 +53,12 @@ internal class ProtectedLocationAmbientCanonicalWriter @Inject constructor(
 				return@withLock ProtectedLocationCanonicalWriteResult.Committed
 			}
 			val before = database.withTransaction { database.loadLocationAmbientCurationState(command) }
-			val component = LocationTrackerComponent(trackingParamsRepository = null, dispatchers = dispatchers)
 			val metadata = command.acquisitionMetadata
 			val curation = metadata.toCanonicalCurationContext(before)
 			val data = MutableCollectionData(requireNotNull(command.wal.wallTimeMs))
-			if (command.payload.isMock != true) {
+			val preCurationRejection = command.preCurationRejection()
+			if (preCurationRejection == null) {
+				val component = LocationTrackerComponent(trackingParamsRepository = null, dispatchers = dispatchers)
 				component.onEnable(context)
 				try {
 					component.onDataUpdated(command.toAmbientTrackingCycle(curation), data)
@@ -65,17 +66,12 @@ internal class ProtectedLocationAmbientCanonicalWriter @Inject constructor(
 					withContext(NonCancellable) { component.onDisable(context) }
 				}
 			}
-			val reason = if (command.payload.isMock == true) {
-				"MOCK_LOCATION_REJECTED"
-			}
-				else {
-				curation.outcome.decisionReason
-			}
+			val reason = preCurationRejection ?: curation.outcome.decisionReason
 			val accepted = data.location != null
 			check(accepted || reason != null) { "Location curation has no terminal outcome" }
 			persistence.commitProtectedAmbientLocation(ProtectedLocationAmbientWrite(
 				command, before,
-				if (command.payload.isMock == true) {
+				if (preCurationRejection != null) {
 					before
 				} else {
 					curation.outcome.stateAfter
@@ -96,6 +92,12 @@ internal class ProtectedLocationAmbientCanonicalWriter @Inject constructor(
 			ProtectedLocationCanonicalWriteResult.Failed("LOCATION_AMBIENT_CANONICAL_WRITE_FAILED", false)
 		}
 	}
+}
+
+private fun LocationAmbientFactCommand.preCurationRejection(): String? = when {
+	payload.isMock == true -> "MOCK_LOCATION_REJECTED"
+	rejectForAccuracy -> LocationFactRejection.INSUFFICIENT_ACCURACY.name
+	else -> null
 }
 
 internal data class ProtectedLocationAmbientWrite(

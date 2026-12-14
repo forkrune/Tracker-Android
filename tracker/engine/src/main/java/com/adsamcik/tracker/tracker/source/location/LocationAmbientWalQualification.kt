@@ -248,14 +248,11 @@ private fun buildAmbientLocationCommand(
 		?: rejectAmbientLocation(LocationWalAdapterRejection.POLICY_MISMATCH)
 	val maximumAge = runCatching { Math.multiplyExact(demand.maximumAgeMs, LOCATION_WAL_NANOS_PER_MILLISECOND) }
 		.getOrDefault(Long.MAX_VALUE)
-	val quality = sourceQualityFromStableFlags(wal.qualityFlags, wal.qualityConfidence)
-	if (physical.payload.isMock == null || wal.payloadVersion !in setOf(LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
-		LOCATION_OPTIONAL_ACCURACY_PAYLOAD_VERSION) || wal.receivedElapsedNanos - wal.observedElapsedNanos > maximumAge) {
-		rejectAmbientLocation(LocationWalAdapterRejection.INCOMPLETE_CAPTURE_BINDING)
-	}
-	if (SourceQualityFlag.CACHED in quality.flags ||
-		(SourceQualityFlag.APPROXIMATE in quality.flags) == plan.preciseLocationAvailable ||
-		LocationQualifiedObservationQualifier.payloadRejection(physical.payload, maximumAccuracy) != null) {
+	validateAmbientPayload(physical, plan, maximumAge)
+	// An authenticated, standalone all-day fix that misses its accuracy target has a terminal
+	// curation decision. It must not be sent through capture qualification, where it has no binding.
+	val rejectForAccuracy = physical.payload.horizontalAccuracyMeters?.let { it > maximumAccuracy } == true
+	if (rejectForAccuracy && wal.authorizationPurposeEligibilityMask and SourceBrokerPurpose.MASK_SESSION_CAPTURE != 0L) {
 		rejectAmbientLocation(LocationWalAdapterRejection.INCOMPLETE_CAPTURE_BINDING)
 	}
 	return LocationAmbientQualification.Qualified(LocationAmbientFactCommand(wal, physical.payload,
@@ -265,7 +262,22 @@ private fun buildAmbientLocationCommand(
 		LocationWalAcquisitionMetadata(plan.canonicalAcquisitionMode(), plan.canonicalRequestPriority(), maximumAccuracy,
 			qos.toLocationPolicyTier(), qos.toLocationPolicyName(),
 			PROTECTED_LOCATION_CANONICAL_CURATION_VERSION, AltitudeContractVersions.MODEL_VERSION,
-			AltitudeContractVersions.ESTIMATOR_VERSION, AltitudeContractVersions.CALIBRATION_VERSION)))
+			AltitudeContractVersions.ESTIMATOR_VERSION, AltitudeContractVersions.CALIBRATION_VERSION),
+		rejectForAccuracy))
+}
+
+private fun validateAmbientPayload(physical: LocationPhysicalEvidence, plan: LocationPlan, maximumAge: Long) {
+	val wal = physical.wal
+	val quality = sourceQualityFromStableFlags(wal.qualityFlags, wal.qualityConfidence)
+	if (physical.payload.isMock == null || wal.payloadVersion !in setOf(LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
+		LOCATION_OPTIONAL_ACCURACY_PAYLOAD_VERSION) || wal.receivedElapsedNanos - wal.observedElapsedNanos > maximumAge) {
+		rejectAmbientLocation(LocationWalAdapterRejection.INCOMPLETE_CAPTURE_BINDING)
+	}
+	if (SourceQualityFlag.CACHED in quality.flags ||
+		(SourceQualityFlag.APPROXIMATE in quality.flags) == plan.preciseLocationAvailable ||
+		LocationQualifiedObservationQualifier.payloadRejection(physical.payload, Float.MAX_VALUE) != null) {
+		rejectAmbientLocation(LocationWalAdapterRejection.INCOMPLETE_CAPTURE_BINDING)
+	}
 }
 
 private fun rejectAmbientLocation(reason: LocationWalAdapterRejection): Nothing =
