@@ -7,12 +7,18 @@ import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import androidx.test.core.app.ApplicationProvider
+import com.adsamcik.tracker.shared.preferences.tracking.TrackingParamsState
 import com.adsamcik.tracker.tracker.api.AmbientReconciliationIdentity
 import com.adsamcik.tracker.tracker.api.AmbientReconciliationLease
 import com.adsamcik.tracker.tracker.api.AmbientTrackingSource
 import com.adsamcik.tracker.tracker.api.PreparedTrackingStartToken
+import com.adsamcik.tracker.tracker.data.session.TrackerSessionInfo
 import com.adsamcik.tracker.tracker.resilience.TrackingStartCommand
+import com.adsamcik.tracker.tracker.source.control.CollectionMotionController
 import com.adsamcik.tracker.tracker.source.coordinator.SessionStartOrigin
+import com.adsamcik.tracker.tracker.source.coordinator.SourceSessionPlanInputs
+import com.adsamcik.tracker.tracker.source.coordinator.SourceSessionReconfigureOutcome
+import com.adsamcik.tracker.tracker.source.model.SourceDemand
 import com.adsamcik.tracker.tracker.source.model.SourceKind
 import com.adsamcik.tracker.tracker.source.runtime.AmbientLocationPurposeOwner
 import com.adsamcik.tracker.tracker.source.runtime.AmbientSensorPurposeOwner
@@ -26,7 +32,10 @@ import io.mockk.verify
 import javax.inject.Provider
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,6 +48,52 @@ import java.lang.reflect.InvocationTargetException
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class LocationForegroundPermissionContinuityTest {
+	@OptIn(ExperimentalCoroutinesApi::class)
+	@Test
+	fun `renewing the all-day host lets an in-flight manual policy update settle`() = runTest {
+		val service = subject()
+		val settings = TrackingParamsState(ambientLocationEnabled = true, autoTrackingMode = 0)
+		val inputs = mockk<SourceSessionPlanInputs>()
+		val orchestrator = mockk<TrackingOrchestrator>()
+		val allowApply = CompletableDeferred<Unit>()
+		val started = CompletableDeferred<Unit>()
+		val firstApplyCompleted = CompletableDeferred<Boolean>()
+		service.collectionMotionController = CollectionMotionController()
+		service.coordinatorTelemetry = mockk(relaxed = true)
+		service.trackingParamsRepository = mockk()
+		writeField(service, "sessionInfo", TrackerSessionInfo(isInitiatedByUser = true))
+		writeField(service, "orchestrator", orchestrator)
+		every { service.coroutineContext } returns backgroundScope.coroutineContext
+		every { service.trackingParamsRepository.data } returns MutableStateFlow(settings)
+		every { orchestrator.currentSourceDemands() } returns emptyList()
+		coEvery { service["refreshBackgroundCollectionPlans"]() } returns Unit
+		coEvery { service["sourcePlanInputs"](settings, emptyList<SourceDemand>()) } returns inputs
+		coEvery { service["reconfigureSourceSession"](inputs) } coAnswers {
+			if (started.complete(Unit)) {
+				try {
+					allowApply.await()
+					firstApplyCompleted.complete(true)
+				} finally {
+					firstApplyCompleted.complete(false)
+				}
+			}
+			SourceSessionReconfigureOutcome.Unchanged
+		}
+		val observe = TrackerService::class.java.getDeclaredMethod("observeCollectionMotionPolicy")
+			.apply { isAccessible = true }
+
+		observe.invoke(service)
+		runCurrent()
+		started.isCompleted shouldBe true
+		observe.invoke(service)
+		allowApply.complete(Unit)
+		runCurrent()
+
+		firstApplyCompleted.isCompleted shouldBe true
+		firstApplyCompleted.await() shouldBe true
+		coVerify(exactly = 1) { service["reconfigureSourceSession"](inputs) }
+	}
+
 	@Test
 	fun `acknowledged Location foreground service keeps foreground only access across permission refresh`() {
 		val service = subject()

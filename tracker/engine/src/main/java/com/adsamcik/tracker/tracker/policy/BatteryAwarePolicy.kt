@@ -15,6 +15,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * Battery constraints supplied to acquisition planning; stronger pressure reduces discretionary resource
@@ -69,19 +70,27 @@ class BatteryAwarePolicy @Inject constructor(
 		else -> BatteryPressure.NONE
 	}
 
+	// Battery broadcasts also report changes such as temperature and voltage. Only repeat
+	// planning for a changed level or charging state, including unplugging at the same level.
 	val batteryLevelUpdates: Flow<Int> = callbackFlow {
+		val manager = context.getSystemService(BatteryManager::class.java)
+		fun publish(intent: Intent?) {
+			val level = intent?.batteryPercentageOrNull() ?: currentBatteryLevel()
+			trySend(level to (manager?.isCharging == true))
+		}
+
 		val receiver = object : BroadcastReceiver() {
 			override fun onReceive(context: Context, intent: Intent) {
-				trySend(intent.batteryPercentageOrNull() ?: currentBatteryLevel())
+				publish(intent)
 			}
 		}
 		val stickyIntent = context.registerReceiver(
 			receiver,
 			IntentFilter(Intent.ACTION_BATTERY_CHANGED),
 		)
-		trySend(stickyIntent?.batteryPercentageOrNull() ?: currentBatteryLevel())
+		publish(stickyIntent)
 		awaitClose { context.unregisterReceiver(receiver) }
-	}
+	}.distinctUntilChanged().map { it.first }
 
 	/** Battery Saver changes adjust the source plan; they do not terminate tracking. */
 	val powerSaveModeUpdates: Flow<Boolean> = callbackFlow {

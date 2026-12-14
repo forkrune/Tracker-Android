@@ -1381,8 +1381,10 @@ internal class TrackerService : CoreService() {
 		}
 	}
 
-	private fun observeCollectionMotionPolicy() {
-		collectionMotionObservationJob?.cancel()
+	private fun observeCollectionMotionPolicy() = synchronized(preparedStartOwnershipMonitor) {
+		// A separate all-day host delivery can arrive while a session plan is being applied.
+		// Reuse the observer so the host handoff cannot cancel an in-flight durable plan update.
+		if (gracefulStopRequested || collectionMotionObservationJob?.isActive == true) return@synchronized
 		collectionMotionObservationJob = launch {
 			launch {
 				collectionMotionController.policy
