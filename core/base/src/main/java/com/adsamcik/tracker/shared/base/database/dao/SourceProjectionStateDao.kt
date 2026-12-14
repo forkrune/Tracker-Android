@@ -716,13 +716,14 @@ interface SourceProjectionStateDao {
 	 *
 	 * The released schema does not stamp source_kind on the outbox, so the still-retained WAL row
 	 * is the authoritative source association. Maintenance calls this before deleting that WAL row.
+	 * Probe the WAL primary key per receipt. A join can rescan every aged receipt for each WAL row.
 	 */
 	@Query(
 		"DELETE FROM source_projection_outbox WHERE stable_id IN (" +
 			"SELECT outbox.stable_id FROM source_projection_outbox AS outbox " +
-			"JOIN source_event_wal AS wal " +
-			"ON wal.admission_ordinal = outbox.admission_ordinal " +
-			"WHERE wal.source_kind = :sourceKind " +
+			"WHERE EXISTS (SELECT 1 FROM source_event_wal AS wal " +
+			"WHERE wal.admission_ordinal = outbox.admission_ordinal " +
+			"AND wal.source_kind = :sourceKind) " +
 			"AND ((outbox.delivered_at_ms IS NOT NULL " +
 			"AND outbox.delivered_at_ms < :deliveredBeforeMs) " +
 			"OR (outbox.terminal_at_ms IS NOT NULL " +

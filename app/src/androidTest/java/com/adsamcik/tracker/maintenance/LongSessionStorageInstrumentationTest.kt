@@ -7,6 +7,9 @@ import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.adsamcik.tracker.shared.base.database.AppDatabase
+import com.adsamcik.tracker.shared.base.database.SourceEventStoragePruneResult
+import com.adsamcik.tracker.shared.base.database.data.SourceBrokerPurpose
+import com.adsamcik.tracker.shared.base.database.data.SourceDestinationOwnerEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceEventWalEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceProjectionCheckpointEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceProjectionOutboxEntity
@@ -21,6 +24,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.system.measureTimeMillis
+import kotlin.time.measureTimedValue
 
 /** Eight hours at 1 Hz against an isolated file using the SQLiteX runtime shipped by the app. */
 @RunWith(AndroidJUnit4::class)
@@ -119,26 +123,21 @@ class LongSessionStorageInstrumentationTest {
 			allocatedBytes < MAX_ALLOCATED_BYTES,
 		)
 
-		val pruneMs: Long
-		val pruneResult = run {
-			var result: com.adsamcik.tracker.shared.base.database.SourceEventStoragePruneResult =
-				com.adsamcik.tracker.shared.base.database.SourceEventStoragePruneResult.Complete(
-					walEventsDeleted = 0,
-					deliveredEffectsDeleted = 0,
-				)
-			pruneMs = measureTimeMillis {
-				// The last effect is delivered one millisecond after its source event, and
-				// retention is intentionally strict (< cutoff), so advance past both values.
-				result = database.pruneSourceEventStorageBefore(END_TIME_MS + 2L)
-			}
-			result
+		val (pruneResult, pruneDuration) = measureTimedValue {
+			// The last effect is delivered one millisecond after its source event, and
+			// retention is intentionally strict (< cutoff), so advance past both values.
+			database.pruneSourceEventStorageBefore(END_TIME_MS + 2L)
 		}
 		checkpointWal()
 		val reusableBytes = pragmaLong("freelist_count") * pragmaLong("page_size")
 		Log.i(
 			TAG,
-			"pruneMs=$pruneMs walDeleted=${pruneResult.walEventsDeleted} " +
+			"pruneMs=${pruneDuration.inWholeMilliseconds} walDeleted=${pruneResult.walEventsDeleted} " +
 				"outboxDeleted=${pruneResult.deliveredEffectsDeleted} reusableBytes=$reusableBytes",
+		)
+		assertTrue(
+			"Pruning must complete for every source: $pruneResult",
+			pruneResult is SourceEventStoragePruneResult.Complete,
 		)
 		assertEquals(EVENT_COUNT, pruneResult.walEventsDeleted)
 		assertEquals(EVENT_COUNT, pruneResult.deliveredEffectsDeleted)
@@ -157,9 +156,13 @@ class LongSessionStorageInstrumentationTest {
 		providerDedupKey = null,
 		logicalTrackingId = "eight-hour-session",
 		serviceRunId = "service-run",
-		sourceKind = 1,
+		sourceKind = SourceDestinationOwnerEntity.SOURCE_LOCATION,
 		sourceInstanceId = "location-instance",
 		registrationGeneration = 1L,
+		physicalConfigurationFingerprint = PHYSICAL_CONFIGURATION_FINGERPRINT,
+		authorizationRevision = 1L,
+		authorizationPurposeEligibilityMask = SourceBrokerPurpose.MASK_SESSION_CAPTURE,
+		authorizationFingerprint = AUTHORIZATION_FINGERPRINT,
 		sourceSequence = ordinal,
 		configRevision = 1L,
 		planAttribution = 0,
@@ -169,14 +172,23 @@ class LongSessionStorageInstrumentationTest {
 		wallTimeMs = eventTime,
 		wallTimeUncertaintyMs = 1L,
 		capturedCollectedDataEpoch = 0L,
+		sourcePolicyRevision = 1L,
+		captureConsentEpoch = 1L,
+		sessionManifestRevision = 1L,
+		lifecycleLeaseGeneration = 1L,
 		acquiredAtMs = eventTime,
 		qualityFlags = 0L,
 		qualityConfidence = 1f,
 		payloadVersion = 1,
 		payload = payload,
-		payloadChecksum = "checksum-$ordinal",
+		payloadChecksum = "",
 		createdAtMs = eventTime,
-	)
+	).let { row ->
+		row.copy(
+			payloadChecksum = row.calculatedPayloadChecksum(),
+			integrityIdentity = row.calculatedIntegrityIdentity(),
+		)
+	}
 
 	private fun checkpointWal() {
 		database.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { }
@@ -198,6 +210,8 @@ class LongSessionStorageInstrumentationTest {
 		const val TAG = "LongSessionStorage"
 		const val DATABASE_NAME = "long_session_storage_test.db"
 		const val PROJECTION_ID = "long-session-projection"
+		val PHYSICAL_CONFIGURATION_FINGERPRINT = "a".repeat(64)
+		val AUTHORIZATION_FINGERPRINT = "b".repeat(64)
 		const val EVENT_COUNT = 8 * 60 * 60
 		const val INSERT_BATCH_SIZE = 1_000
 		const val EVENT_PAYLOAD_BYTES = 128
