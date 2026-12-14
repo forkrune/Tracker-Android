@@ -255,6 +255,78 @@ class AdmittedMotionAdaptiveReplanCompositionTest {
 	}
 
 	@Test
+	fun `admitted slow fixes lengthen one Fused batch window and turn evidence restores it`() = runTest {
+		startAndObserve(settings(locationLevel = 4), locationBackend = LocationBackend.FUSED)
+
+		suspend fun fix(at: Long, bearing: Float = 90f) {
+			val payload = LocationFixPayload(50.0, 14.0 + at * 0.000012, 4f, null, null, 0.9f, bearing, "gps")
+			sink.admit(candidate(payload, seconds(at), at).copy(
+				locationSpeedAccuracyMetersPerSecond = 0.15f,
+				locationBearingAccuracyDegrees = 8f,
+			))
+			awaitCurrentProfile()
+		}
+
+		val locationOwner = owners.getValue(SourceKind.LOCATION)
+		fun currentLocation() = locationOwner.plans.last() as LocationPlan
+		currentLocation().requestedIntervalMs shouldBe 5_000L
+		currentLocation().minimumUpdateIntervalMs shouldBe 2_500L
+		currentLocation().maximumBatchDelayMs shouldBe 10_000L
+		for (at in 1L..86L step 5) {
+			fix(at)
+		}
+		currentLocation().maximumBatchDelayMs shouldBe 10_000L
+		fix(91)
+		currentLocation().requestedIntervalMs shouldBe 5_000L
+		currentLocation().minimumUpdateIntervalMs shouldBe 2_500L
+		currentLocation().maximumBatchDelayMs shouldBe 15_000L
+		currentLocation().mode shouldBe LocationMode.HIGH_ACCURACY
+
+		val requestsWithLongerBatching = locationOwner.plans.size
+		fix(98)
+		fix(106)
+		locationOwner.plans.size shouldBe requestsWithLongerBatching
+		fix(113, bearing = 180f)
+		currentLocation().requestedIntervalMs shouldBe 5_000L
+		currentLocation().maximumBatchDelayMs shouldBe 10_000L
+		locationOwner.plans.size shouldBe requestsWithLongerBatching + 1
+	}
+
+	@Test
+	fun `ten minutes of slow turns every sixty to eighty seconds keep one Fused request`() = runTest {
+		startAndObserve(settings(locationLevel = 4), locationBackend = LocationBackend.FUSED)
+		val locationOwner = owners.getValue(SourceKind.LOCATION)
+		val initialPlans = locationOwner.plans.toList()
+		val segmentLengths = listOf(60L, 70L, 80L)
+		var segment = 0
+		var segmentEndsAt = segmentLengths.first()
+		var latitude = 50.0
+		var longitude = 14.0
+		for (at in 5L..600L step 5) {
+			when (segment % 4) {
+				0 -> latitude += 0.00004
+				1 -> longitude += 0.00006
+				2 -> latitude -= 0.00004
+				else -> longitude -= 0.00006
+			}
+			if (at == segmentEndsAt) {
+				segment++
+				segmentEndsAt += segmentLengths[segment % segmentLengths.size]
+			}
+			val bearing = (segment % 4) * 90f
+			val payload = LocationFixPayload(latitude, longitude, 4f, null, null, 0.9f, bearing, "gps")
+			sink.admit(candidate(payload, seconds(at), at).copy(
+				locationSpeedAccuracyMetersPerSecond = 0.15f,
+				locationBearingAccuracyDegrees = 8f,
+			))
+			awaitCurrentProfile()
+		}
+
+		locationOwner.plans shouldBe initialPlans
+		(locationOwner.plans.last() as LocationPlan).maximumBatchDelayMs shouldBe 10_000L
+	}
+
+	@Test
 	fun `disabled Location and radio participation stay off while independent Steps hints remain useful`() = runTest {
 		startAndObserve(settings(location = false, radios = false))
 		makeStationary()
@@ -285,19 +357,22 @@ class AdmittedMotionAdaptiveReplanCompositionTest {
 		outcomes.last().shouldBeInstanceOf<SourceSessionReconfigureOutcome.Applied>()
 	}
 
-	private suspend fun TestScope.startAndObserve(settings: TrackingParamsState): Job {
+	private suspend fun TestScope.startAndObserve(
+		settings: TrackingParamsState,
+		locationBackend: LocationBackend = LocationBackend.FRAMEWORK,
+	): Job {
 		RoomSourcePolicyRepository(database) { SourcePolicyEffectiveTime(BOOT, 0L, 0L) }
 			.bootstrapFromLegacy(settings)
 		val rollout = TrackingRolloutState.eventCanonical(SourceKind.entries.toSet(), revision = 1L)
 		subject.start(SourceSessionStartRequest(
 			rollout, TrackingSessionOwnership.resolve(rollout, settings), LOGICAL, RUN,
 			SessionStartOrigin.MANUAL_FOREGROUND_START, foregroundCapabilityFlags = 1L,
-			planInputs = inputs(settings, motion.policy.value.acquisitionProfile), ownerToken = "owner",
+			planInputs = inputs(settings, motion.policy.value.acquisitionProfile, locationBackend), ownerToken = "owner",
 		)).shouldBeInstanceOf<SourceSessionStartOutcome.Started>()
 		// Same profile selection used by TrackerService; the Android service lifecycle is not mocked as proven.
 		val observer = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
 			motion.policy.map { it.acquisitionProfile }.distinctUntilChanged().collect { profile ->
-				outcomes += subject.reconfigure(inputs(settings, profile))
+				outcomes += subject.reconfigure(inputs(settings, profile, locationBackend))
 				observedProfile.value = profile
 			}
 		}
@@ -352,8 +427,12 @@ class AdmittedMotionAdaptiveReplanCompositionTest {
 		}
 	}
 
-	private fun inputs(settings: TrackingParamsState, profile: CollectionAcquisitionProfile) = SourceSessionPlanInputs(
-		settings, SourcePlanEnvironment(LocationBackend.FRAMEWORK, true, setOf(1),
+	private fun inputs(
+		settings: TrackingParamsState,
+		profile: CollectionAcquisitionProfile,
+		locationBackend: LocationBackend = LocationBackend.FRAMEWORK,
+	) = SourceSessionPlanInputs(
+		settings, SourcePlanEnvironment(locationBackend, true, setOf(1),
 			SourceKind.entries.filter { source -> when (source) {
 				SourceKind.LOCATION -> settings.locationEnabled
 				SourceKind.STEPS -> settings.stepsEnabled
@@ -361,15 +440,15 @@ class AdmittedMotionAdaptiveReplanCompositionTest {
 				SourceKind.CELL -> settings.cellEnabled
 				else -> false
 			} }.toSet()),
-		PlanResolutionContext(constraints, false, false, false, profile, locationProfileLevel = 5,
+		PlanResolutionContext(constraints, false, false, false, profile, locationProfileLevel = settings.locationBalanceLevel,
 			locationLiveFocus = settings.locationEnabled), emptyList(), BOOT,
 	)
 
-	private fun settings(location: Boolean = true, radios: Boolean = true) = TrackingParamsState(
+	private fun settings(location: Boolean = true, radios: Boolean = true, locationLevel: Int = 5) = TrackingParamsState(
 		locationEnabled = location, activityEnabled = false, stepsEnabled = true,
 		wifiEnabled = radios, cellEnabled = radios, barometerEnabled = false,
-		sourcePolicyRevision = 1L, balanceProfileVersion = 1, overallBalanceLevel = 5,
-		locationProfileVersion = 1, locationBalanceLevel = 5,
+		sourcePolicyRevision = 1L, balanceProfileVersion = 1, overallBalanceLevel = locationLevel,
+		locationProfileVersion = 1, locationBalanceLevel = locationLevel,
 		legacySettingsMigrationCompleted = true,
 	)
 

@@ -12,6 +12,7 @@ import com.adsamcik.tracker.tracker.source.model.SourceEvidenceCandidate
 import com.adsamcik.tracker.tracker.source.model.SourceInstanceId
 import com.adsamcik.tracker.tracker.source.model.SourcePayload
 import com.adsamcik.tracker.tracker.source.model.SourceQuality
+import com.adsamcik.tracker.tracker.source.model.SourceQualityFlag
 import com.adsamcik.tracker.tracker.source.model.StepCounterWindowPayload
 import com.adsamcik.tracker.tracker.source.model.StableActivityTypeCode
 import io.kotest.matchers.shouldBe
@@ -133,6 +134,84 @@ class CollectionMotionControllerTest {
 	}
 
 	@Test
+	fun `sustained slow movement permits batching across north and exits when the route turns`() {
+		subject.startSession(LOGICAL_ID, RUN_ID, 0L)
+		subject.onDurableEvidence(slowFix(1, bearing = 359f))
+		subject.onDurableEvidence(slowFix(6, bearing = 1f))
+		(11L..86L step 5).forEach { subject.onDurableEvidence(slowFix(it, bearing = 3f)) }
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe false
+		subject.onDurableEvidence(slowFix(91, bearing = 3f))
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe true
+
+		subject.onDurableEvidence(candidate(steps(delta = 3), seconds(92), 1))
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe true
+		subject.onDurableEvidence(slowFix(98, bearing = 30f))
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe false
+
+		(103L..183L step 5).forEach { subject.onDurableEvidence(slowFix(it, bearing = 30f)) }
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe false
+		subject.onDurableEvidence(slowFix(188, bearing = 30f))
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe true
+		subject.onDurableEvidence(slowFix(193, bearing = 30f).let {
+			it.copy(payload = it.payload.copy(speedMetersPerSecond = 2.2f))
+		})
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe false
+	}
+
+	@Test
+	fun `old fixes cannot extend the larger batch window and GPS silence restores the base request`() {
+		subject.startSession(LOGICAL_ID, RUN_ID, 0L)
+		val batched = SourceQuality(flags = setOf(SourceQualityFlag.BATCHED))
+		listOf(1L, 6L, 11L).forEach { at ->
+			subject.onDurableEvidence(slowFix(at).copy(
+				receivedElapsedRealtimeNanos = seconds(16), quality = batched,
+			))
+		}
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe false
+		(17L..107L step 5).forEach { subject.onDurableEvidence(slowFix(it)) }
+		subject.locationBatchingExpiresAtNanos.value shouldBe seconds(127)
+		subject.onDurableEvidence(slowFix(115).copy(
+			receivedElapsedRealtimeNanos = seconds(122), quality = batched,
+		))
+		subject.locationBatchingExpiresAtNanos.value shouldBe seconds(127)
+		subject.tick(seconds(126))
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe true
+		subject.tick(seconds(127))
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe false
+		subject.locationBatchingExpiresAtNanos.value shouldBe null
+		(subject.policy.value.motionState == CollectionMotionState.STATIONARY) shouldBe false
+	}
+
+	@Test
+	fun `uncertain fixes and recent batched turns end the larger batch window promptly`() {
+		subject.startSession(LOGICAL_ID, RUN_ID, 0L)
+		(1L..91L step 5).forEach { subject.onDurableEvidence(slowFix(it)) }
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe true
+		subject.onDurableEvidence(slowFix(96).copy(locationBearingAccuracyDegrees = null))
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe false
+
+		(100L..190L step 5).forEach { subject.onDurableEvidence(slowFix(it)) }
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe true
+		subject.onDurableEvidence(slowFix(197, bearing = 90f).copy(
+			receivedElapsedRealtimeNanos = seconds(203), quality = SourceQuality(flags = setOf(SourceQualityFlag.BATCHED)),
+		))
+		subject.onDurableEvidence(slowFix(203))
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe false
+	}
+
+	@Test
+	fun `a turn inside a batch interrupts the span before longer batching starts`() {
+		subject.startSession(LOGICAL_ID, RUN_ID, 0L)
+		(1L..81L step 5).forEach { subject.onDurableEvidence(slowFix(it)) }
+		subject.onDurableEvidence(slowFix(86, bearing = 90f).copy(
+			receivedElapsedRealtimeNanos = seconds(91), quality = SourceQuality(flags = setOf(SourceQualityFlag.BATCHED)),
+		))
+		subject.onDurableEvidence(slowFix(91))
+
+		subject.policy.value.acquisitionProfile.slowStraightLocation shouldBe false
+	}
+
+	@Test
 	fun `missing or uncertain speed never proves stationary`() {
 		listOf(null, 0.5f, Float.NaN).forEach { uncertainty ->
 			subject.configureScope("scope-$uncertainty", "boot", 0L)
@@ -206,6 +285,11 @@ class CollectionMotionControllerTest {
 	}
 
 	private fun location(speed: Float?) = LocationFixPayload(50.0, 14.0, 5f, null, null, speed, null, "gps")
+
+	private fun slowFix(at: Long, bearing: Float = 0f) = candidate(
+		location(0.9f).copy(latitudeDegrees = 50.0 + at * 0.000008, bearingDegrees = bearing),
+		seconds(at), at,
+	).copy(locationSpeedAccuracyMetersPerSecond = 0.15f, locationBearingAccuracyDegrees = 8f)
 
 	private fun activity(type: Int, confidence: Int) = ActivityRecognitionPayload(type, confidence, null)
 

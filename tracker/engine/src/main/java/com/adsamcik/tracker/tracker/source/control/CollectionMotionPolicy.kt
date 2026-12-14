@@ -41,6 +41,9 @@ data class CollectionMotionPolicy(
 	val expensiveNetworkScansAllowed: Boolean,
 	val continuousPressureAllowed: Boolean,
 	val lowLatencyStepReporting: Boolean,
+	/** Strong stop evidence can pause optional active radio polls while keeping motion sensors responsive. */
+	val quietRadios: Boolean = false,
+	val slowStraightLocation: Boolean = false,
 ) {
 	init {
 		require(confidencePercent in 0..100)
@@ -78,6 +81,8 @@ data class CollectionAcquisitionProfile(
 	val continuousPressureAllowed: Boolean,
 	val lowLatencyStepReporting: Boolean,
 	val moving: Boolean = false,
+	val quietRadios: Boolean = false,
+	val slowStraightLocation: Boolean = false,
 )
 
 val CollectionMotionPolicy.acquisitionProfile: CollectionAcquisitionProfile
@@ -91,4 +96,6 @@ val CollectionMotionPolicy.acquisitionProfile: CollectionAcquisitionProfile
 		expensiveNetworkScansAllowed = expensiveNetworkScansAllowed,
 		continuousPressureAllowed = continuousPressureAllowed,
 		lowLatencyStepReporting = lowLatencyStepReporting,
+		quietRadios = quietRadios,
+		slowStraightLocation = slowStraightLocation,
 	)

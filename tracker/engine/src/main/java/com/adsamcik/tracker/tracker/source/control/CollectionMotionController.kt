@@ -4,6 +4,8 @@ import com.adsamcik.tracker.tracker.source.model.ActivityRecognitionPayload
 import com.adsamcik.tracker.tracker.source.model.ActivityTransitionPayload
 import com.adsamcik.tracker.tracker.source.model.LocationFixPayload
 import com.adsamcik.tracker.tracker.source.model.SourceEvidenceCandidate
+import com.adsamcik.tracker.tracker.source.model.SourcePayload
+import com.adsamcik.tracker.tracker.source.model.SourceQualityFlag
 import com.adsamcik.tracker.tracker.source.model.StepCounterWindowPayload
 import com.adsamcik.tracker.tracker.source.model.StableActivityTypeCode
 import com.adsamcik.tracker.tracker.source.model.SourceKind
@@ -30,6 +32,8 @@ class CollectionMotionController @Inject constructor() {
 	private val lock = Any()
 	private val _policy = MutableStateFlow(CollectionMotionPolicy.unrestricted())
 	val policy: StateFlow<CollectionMotionPolicy> = _policy.asStateFlow()
+	private val _locationBatchingExpiresAtNanos = MutableStateFlow<Long?>(null)
+	internal val locationBatchingExpiresAtNanos: StateFlow<Long?> = _locationBatchingExpiresAtNanos.asStateFlow()
 
 	private var session: ActiveMotionSession? = null
 
@@ -45,6 +49,7 @@ class CollectionMotionController @Inject constructor() {
 		session = ActiveMotionSession(scopeId, scopeId, effectiveSinceNanos, sessionBound = false,
 			clockDomainId = clockDomainId)
 		_policy.value = CollectionMotionPolicy.awaitingEvidence()
+		_locationBatchingExpiresAtNanos.value = null
 	}
 
 	/** Stops motion adaptation only when this identifier matches the active collection scope. */
@@ -67,7 +72,7 @@ class CollectionMotionController @Inject constructor() {
 		}
 		active.onActivityTransition(ActivityTransitionPayload(activityType, transitionType,
 			observedElapsedRealtimeNanos), observedElapsedRealtimeNanos)
-		publish(active.policyAt(active.latestNowNanos))
+		publish(active)
 	}
 
 	fun startSession(
@@ -84,7 +89,7 @@ class CollectionMotionController @Inject constructor() {
 			active.markMoving(startedElapsedRealtimeNanos, MotionPolicyReason.ACTIVITY_TRANSITION)
 		}
 		session = active
-		_policy.value = active.policyAt(startedElapsedRealtimeNanos)
+		publish(active)
 	}
 
 	fun stopSession(serviceRunId: String) = synchronized(lock) {
@@ -93,6 +98,7 @@ class CollectionMotionController @Inject constructor() {
 		}
 		session = null
 		_policy.value = CollectionMotionPolicy.unrestricted()
+		_locationBatchingExpiresAtNanos.value = null
 	}
 
 	fun onDurableEvidence(candidate: SourceEvidenceCandidate<*>) = synchronized(lock) {
@@ -116,24 +122,31 @@ class CollectionMotionController @Inject constructor() {
 		) {
 			return@synchronized
 		}
+		val at = candidate.observedElapsedRealtimeNanos
 		val previousAt = active.latestSourceObservation[candidate.source]
-		if (previousAt != null && candidate.observedElapsedRealtimeNanos <= previousAt) {
+		if (previousAt != null && at <= previousAt && (at < previousAt || !active.hasCompetingActivity(at, payload))) {
 			return@synchronized
 		}
-		active.latestSourceObservation[candidate.source] = candidate.observedElapsedRealtimeNanos
+		active.latestSourceObservation[candidate.source] = at
 
-		val at = candidate.observedElapsedRealtimeNanos
 		when (payload) {
-			is ActivityRecognitionPayload -> active.onActivityRecognition(payload, at)
-			is ActivityTransitionPayload -> active.onActivityTransition(payload, at)
+			is ActivityRecognitionPayload -> {
+				active.onActivityRecognition(payload, at, candidate.quality.flags.isEmpty())
+			}
+			is ActivityTransitionPayload -> {
+				active.onActivityTransition(payload, at, candidate.quality.flags.isEmpty())
+			}
 			is StepCounterWindowPayload -> if (payload.deltaCount > 0L) {
 				active.markPedestrian(at, MotionPolicyReason.STEP_COUNTER)
 			}
-			is LocationFixPayload -> active.onLocation(payload, at, candidate.locationSpeedAccuracyMetersPerSecond)
+			is LocationFixPayload -> {
+				active.onLocation(candidate, payload)
+				active.locationBatching.observe(candidate, payload, active.latestNowNanos)
+			}
 			// Radio and Pressure can describe source value/health, but cannot renew primary motion.
 			else -> Unit
 		}
-		publish(active.policyAt(active.latestNowNanos))
+		publish(active)
 	}
 
 	/** Advances hysteresis when no sensor callback arrives; absence of GPS never marks a stop. */
@@ -141,14 +154,28 @@ class CollectionMotionController @Inject constructor() {
 		require(nowElapsedRealtimeNanos >= 0L)
 		session?.let {
 			it.latestNowNanos = maxOf(it.latestNowNanos, nowElapsedRealtimeNanos)
-			publish(it.policyAt(it.latestNowNanos))
+			publish(it)
 		}
 	}
 
-	private fun publish(next: CollectionMotionPolicy) {
-		if (_policy.value != next) {
-			_policy.value = next
+	internal fun resetLocationBatching() = synchronized(lock) {
+		session?.let {
+			it.locationBatching.invalidate(it.latestNowNanos)
+			publish(it)
 		}
+	}
+
+	private fun publish(active: ActiveMotionSession) {
+		val current = active.policyAt(active.latestNowNanos)
+		val expiresAt = active.locationBatching.expiresAt(active.latestNowNanos)
+			?.takeIf { current.motionState != CollectionMotionState.VEHICLE &&
+				current.motionState != CollectionMotionState.STATIONARY }
+		_policy.value = if (expiresAt != null) {
+			current.copy(slowStraightLocation = true)
+		} else {
+			current
+		}
+		_locationBatchingExpiresAtNanos.value = expiresAt
 	}
 
 	private data class ActiveMotionSession(
@@ -169,6 +196,9 @@ class CollectionMotionController @Inject constructor() {
 		var lastStationaryConfirmationNanos: Long? = null,
 		var previousLocation: TimedLocation? = null,
 	) {
+		val locationBatching = SlowLocationBatching()
+		private val corroboratedStop = CorroboratedStop()
+
 		fun acceptTime(clock: String, observed: Long, received: Long, maximumAge: Long): Boolean {
 			if (clockDomainId != null && clockDomainId != clock) {
 				return false
@@ -184,43 +214,79 @@ class CollectionMotionController @Inject constructor() {
 			latestNowNanos = now
 			return true
 		}
-		fun onActivityRecognition(payload: ActivityRecognitionPayload, at: Long) {
+
+		// A STILL report and a competing Activity event can share a provider observation time.
+		fun hasCompetingActivity(at: Long, payload: SourcePayload): Boolean {
+			if (!corroboratedStop.usesStillAt(at)) {
+				return false
+			}
+			return when (payload) {
+				is ActivityRecognitionPayload -> payload.confidencePercent >= MIN_ACTIVITY_CONFIDENCE &&
+					payload.activityType in MOVING_ACTIVITY_TYPES
+				is ActivityTransitionPayload -> when (payload.transitionType) {
+					TRANSITION_ENTER -> payload.activityType in MOVING_ACTIVITY_TYPES
+					TRANSITION_EXIT -> payload.activityType == ACTIVITY_STILL
+					else -> false
+				}
+				else -> false
+			}
+		}
+
+		fun onActivityRecognition(payload: ActivityRecognitionPayload, at: Long, unflagged: Boolean) {
 			if (payload.confidencePercent < MIN_ACTIVITY_CONFIDENCE) {
 				return
 			}
 			when (payload.activityType) {
 				ACTIVITY_IN_VEHICLE -> markVehicle(at, MotionPolicyReason.ACTIVITY_RECOGNITION)
-				ACTIVITY_ON_BICYCLE -> markMoving(at, MotionPolicyReason.ACTIVITY_RECOGNITION)
-				ACTIVITY_ON_FOOT, ACTIVITY_WALKING, ACTIVITY_RUNNING ->
+				ACTIVITY_ON_BICYCLE -> {
+					locationBatching.invalidate(at)
+					markMoving(at, MotionPolicyReason.ACTIVITY_RECOGNITION)
+				}
+				ACTIVITY_RUNNING -> {
+					locationBatching.invalidate(at)
+					markPedestrian(at, MotionPolicyReason.ACTIVITY_RECOGNITION)
+				}
+				ACTIVITY_ON_FOOT, ACTIVITY_WALKING ->
 					markPedestrian(at, MotionPolicyReason.ACTIVITY_RECOGNITION)
 				ACTIVITY_STILL -> if (payload.confidencePercent >= STRONG_STILL_CONFIDENCE) {
-					markStationaryCandidate(at)
+					locationBatching.invalidate(at)
+					onStillActivity(at, unflagged && payload.confidencePercent >= CORROBORATING_STILL_CONFIDENCE)
 				}
 			}
 		}
 
-		fun onActivityTransition(payload: ActivityTransitionPayload, at: Long) {
+		fun onActivityTransition(payload: ActivityTransitionPayload, at: Long, unflagged: Boolean = true) {
 			if (payload.transitionType == TRANSITION_ENTER) {
+				locationBatching.invalidate(at)
 				when (payload.activityType) {
 					ACTIVITY_IN_VEHICLE -> markVehicle(at, MotionPolicyReason.ACTIVITY_TRANSITION)
 					ACTIVITY_ON_BICYCLE -> markMoving(at, MotionPolicyReason.ACTIVITY_TRANSITION)
 					ACTIVITY_ON_FOOT, ACTIVITY_WALKING, ACTIVITY_RUNNING ->
 						markPedestrian(at, MotionPolicyReason.ACTIVITY_TRANSITION)
-					ACTIVITY_STILL -> markStationaryCandidate(at)
+					ACTIVITY_STILL -> onStillActivity(at, unflagged)
 				}
-			} else if (payload.transitionType == TRANSITION_EXIT &&
-				payload.activityType == ACTIVITY_IN_VEHICLE
-			) {
-				vehicleExitNanos = at
+			} else if (payload.transitionType == TRANSITION_EXIT) {
+				when (payload.activityType) {
+					ACTIVITY_IN_VEHICLE -> vehicleExitNanos = at
+					ACTIVITY_STILL -> corroboratedStop.onStillExit(at)
+				}
 			}
 		}
 
-		fun onLocation(payload: LocationFixPayload, at: Long, speedUncertainty: Float?) {
+		private fun onStillActivity(at: Long, canCorroborate: Boolean) {
+			markStationaryCandidate(at)
+			if (canCorroborate) {
+				corroboratedStop.onStillActivity(at, latestNowNanos)
+			}
+		}
+
+		fun onLocation(candidate: SourceEvidenceCandidate<*>, payload: LocationFixPayload) {
+			val at = candidate.observedElapsedRealtimeNanos
 			val accurate = payload.horizontalAccuracyMeters?.let {
-                it.isFinite() && it in 0f..MAX_MOTION_LOCATION_ACCURACY_METERS
-            } == true
+				it.isFinite() && it in 0f..MAX_MOTION_LOCATION_ACCURACY_METERS
+			} == true
 			val speed = payload.speedMetersPerSecond?.takeIf { it.isFinite() && it >= 0f }
-			val uncertainty = speedUncertainty?.takeIf { it.isFinite() && it >= 0f }
+			val uncertainty = candidate.locationSpeedAccuracyMetersPerSecond?.takeIf { it.isFinite() && it >= 0f }
 			val minimumSpeed = if (speed != null && uncertainty != null) {
 				maxOf(0f, speed - uncertainty)
 			} else {
@@ -244,8 +310,10 @@ class CollectionMotionController @Inject constructor() {
 					stationaryCandidateNanos = null
 					stationaryConfirmations = 0
 					lastStationaryConfirmationNanos = null
+					corroboratedStop.clearLocationEvidence()
 				}
 			}
+			corroboratedStop.onLocation(candidate, payload, maximumSpeed, latestNowNanos, lastMovingNanos)
 			if (accurate && (previousLocation == null || at > previousLocation!!.atNanos)) {
 				previousLocation = TimedLocation(payload, at)
 			}
@@ -255,6 +323,7 @@ class CollectionMotionController @Inject constructor() {
 			if (lastMovingNanos?.let { at < it } == true) {
 				return
 			}
+			locationBatching.invalidate(at)
 			lastVehicleNanos = max(lastVehicleNanos ?: Long.MIN_VALUE, at)
 			vehicleExitNanos = null
 			markMoving(at, reason)
@@ -274,6 +343,7 @@ class CollectionMotionController @Inject constructor() {
 			}
 			lastMovingNanos = max(lastMovingNanos ?: Long.MIN_VALUE, at)
 			lastMotionReason = reason
+			corroboratedStop.onMovement(at)
 			stationaryCandidateNanos = null
 			stationaryConfirmations = 0
 			lastStationaryConfirmationNanos = null
@@ -315,16 +385,19 @@ class CollectionMotionController @Inject constructor() {
 					)
 				}
 			}
+			val quietRadios = corroboratedStop.isConfirmed(now, lastMovingNanos)
 			lastPedestrianNanos?.let { if (now - it <= PEDESTRIAN_HOLD_NANOS) {
-				return movingPolicy(CollectionMotionState.PEDESTRIAN, lastMotionReason, 90)
+				return movingPolicy(CollectionMotionState.PEDESTRIAN, lastMotionReason, 90).copy(
+					quietRadios = quietRadios,
+				)
 			} }
-			lastMovingNanos?.let { if (now - it <= GENERAL_MOTION_HOLD_NANOS) {
-				return movingPolicy(CollectionMotionState.MOVING, lastMotionReason, 80)
-			} }
+			val generalMotionHeld = lastMovingNanos?.let { now - it <= GENERAL_MOTION_HOLD_NANOS } == true
+			if (generalMotionHeld) {
+				return movingPolicy(CollectionMotionState.MOVING, lastMotionReason, 80).copy(quietRadios = quietRadios)
+			}
 
 			val stationarySince = stationaryCandidateNanos
-			if (stationarySince != null && hasConfirmedStationaryEvidence(now, stationarySince)
-			) {
+			if (stationarySince != null && hasConfirmedStationaryEvidence(now, stationarySince)) {
 				return CollectionMotionPolicy(
 					motionState = CollectionMotionState.STATIONARY,
 					confidencePercent = 90,
@@ -335,7 +408,7 @@ class CollectionMotionController @Inject constructor() {
 					lowLatencyStepReporting = false,
 				)
 			}
-			return CollectionMotionPolicy.awaitingEvidence()
+			return CollectionMotionPolicy.awaitingEvidence().copy(quietRadios = quietRadios)
 		}
 
 		private fun hasConfirmedStationaryEvidence(now: Long, stationarySince: Long): Boolean =
@@ -359,22 +432,139 @@ class CollectionMotionController @Inject constructor() {
 		)
 	}
 
+	/** Stable Location and Activity STILL can pause optional radio polls during the ordinary motion dwell. */
+	private class CorroboratedStop {
+		private var stillActivityAtNanos: Long? = null
+		private var lastStillExitAtNanos = -1L
+		private var locationRun: StationaryLocationRun? = null
+		private var confirmation: TimedLocation? = null
+
+		fun usesStillAt(at: Long): Boolean = stillActivityAtNanos == at
+
+		fun onStillActivity(at: Long, now: Long) {
+			if (at > lastStillExitAtNanos && now - at <= CORROBORATION_MAX_DELIVERY_AGE_NANOS) {
+				stillActivityAtNanos = maxOf(stillActivityAtNanos ?: at, at)
+			}
+		}
+
+		fun onStillExit(at: Long) {
+			lastStillExitAtNanos = maxOf(lastStillExitAtNanos, at)
+			if (at >= (stillActivityAtNanos ?: -1L)) {
+				stillActivityAtNanos = null
+				clearLocationEvidence()
+			}
+		}
+
+		fun onMovement(at: Long) {
+			if (at >= (stillActivityAtNanos ?: -1L)) {
+				stillActivityAtNanos = null
+			}
+			clearLocationEvidence()
+		}
+
+		fun onLocation(
+			candidate: SourceEvidenceCandidate<*>,
+			location: LocationFixPayload,
+			maximumSpeed: Float?,
+			now: Long,
+			lastMovingAt: Long?,
+		) {
+			val at = candidate.observedElapsedRealtimeNanos
+			val lastContraryAt = maxOf(lastStillExitAtNanos, lastMovingAt ?: -1L)
+			if (at <= lastContraryAt || !canCorroborate(candidate, location, maximumSpeed)) {
+				locationRun = null
+				return
+			}
+			if (confirmation?.let { !it.isNear(location) } == true) {
+				clearLocationEvidence()
+			}
+			val nearbyRun = locationRun?.takeIf { it.anchor.isNear(location) }
+			val batched = SourceQualityFlag.BATCHED in candidate.quality.flags
+			val maxFixAge = if (batched) {
+				CORROBORATION_MAX_BATCHED_DELIVERY_AGE_NANOS
+			} else {
+				CORROBORATION_MAX_DELIVERY_AGE_NANOS
+			}
+			if (now - at > maxFixAge) {
+				// An older fix in the same batch can contradict stillness, but cannot count or renew it.
+				locationRun = nearbyRun.takeIf { batched }
+				return
+			}
+			if (nearbyRun == null || at - nearbyRun.latestAt > CORROBORATION_MAX_FIX_GAP_NANOS) {
+				locationRun = StationaryLocationRun(TimedLocation(location, at), maxFixAge)
+			} else {
+				nearbyRun.latestAt = at
+				nearbyRun.latestMaxAge = maxFixAge
+				nearbyRun.fixCount = minOf(nearbyRun.fixCount + 1, CORROBORATION_MIN_FIXES)
+			}
+		}
+
+		fun clearLocationEvidence() {
+			locationRun = null
+			confirmation = null
+		}
+
+		fun isConfirmed(now: Long, lastMovingAt: Long?): Boolean {
+			val run = locationRun
+			if (run != null && hasFreshStillBefore(now, lastMovingAt, run.latestAt) && run.canConfirm(now) &&
+				confirmation?.atNanos != run.latestAt
+			) {
+				confirmation = TimedLocation(run.anchor.payload, run.latestAt)
+			}
+			// Resume optional polling if live GPS goes quiet before the ordinary dwell completes.
+			return confirmation?.let { now - it.atNanos <= CORROBORATION_MAX_FIX_GAP_NANOS } == true
+		}
+
+		private fun hasFreshStillBefore(now: Long, lastMovingAt: Long?, fixAt: Long): Boolean =
+			stillActivityAtNanos?.let {
+				it > (lastMovingAt ?: -1L) && it < fixAt && now - it <= CORROBORATION_MAX_STILL_AGE_NANOS
+			} == true
+
+		private fun canCorroborate(
+			candidate: SourceEvidenceCandidate<*>, location: LocationFixPayload, maximumSpeed: Float?,
+		): Boolean {
+			if (candidate.quality.flags.any { it != SourceQualityFlag.BATCHED }) {
+				return false
+			}
+			val accurate = location.horizontalAccuracyMeters?.let {
+				it in 0f..CORROBORATION_MAX_ACCURACY_METERS
+			} == true
+			return location.isMock == false && accurate && maximumSpeed != null &&
+				maximumSpeed <= CORROBORATION_MAX_SPEED_METERS_PER_SECOND
+		}
+
+		private fun TimedLocation.isNear(location: LocationFixPayload): Boolean =
+			distanceTo(location) <= CORROBORATION_MAX_DRIFT_METERS
+	}
+
+	private data class StationaryLocationRun(
+		val anchor: TimedLocation,
+		var latestMaxAge: Long,
+		var latestAt: Long = anchor.atNanos,
+		var fixCount: Int = 1,
+	) {
+		fun canConfirm(now: Long): Boolean = fixCount >= CORROBORATION_MIN_FIXES &&
+			latestAt - anchor.atNanos >= CORROBORATION_DWELL_NANOS &&
+			now - latestAt <= latestMaxAge
+	}
+
 	private data class TimedLocation(val payload: LocationFixPayload, val atNanos: Long) {
 		fun isMeaningfulDisplacement(next: LocationFixPayload, nextAtNanos: Long): Boolean {
 			if (nextAtNanos - atNanos !in 1..LOCATION_DISPLACEMENT_WINDOW_NANOS) {
 				return false
 			}
-			val distance = haversineMeters(
-				payload.latitudeDegrees,
-				payload.longitudeDegrees,
-				next.latitudeDegrees,
-				next.longitudeDegrees,
-			)
 			val beforeAccuracy = payload.horizontalAccuracyMeters ?: return false
 			val nextAccuracy = next.horizontalAccuracyMeters ?: return false
 			val uncertainty = beforeAccuracy + nextAccuracy
-			return distance >= max(MINIMUM_DISPLACEMENT_METERS, uncertainty.toDouble())
+			return distanceTo(next) >= max(MINIMUM_DISPLACEMENT_METERS, uncertainty.toDouble())
 		}
+
+		fun distanceTo(next: LocationFixPayload): Double = haversineMeters(
+			payload.latitudeDegrees,
+			payload.longitudeDegrees,
+			next.latitudeDegrees,
+			next.longitudeDegrees,
+		)
 	}
 
 	private companion object {
@@ -384,10 +574,14 @@ class CollectionMotionController @Inject constructor() {
 		const val ACTIVITY_ON_BICYCLE = StableActivityTypeCode.ON_BICYCLE
 		const val ACTIVITY_IN_VEHICLE = StableActivityTypeCode.IN_VEHICLE
 		const val ACTIVITY_ON_FOOT = StableActivityTypeCode.ON_FOOT
+		val MOVING_ACTIVITY_TYPES = setOf(
+			ACTIVITY_IN_VEHICLE, ACTIVITY_ON_BICYCLE, ACTIVITY_RUNNING, ACTIVITY_ON_FOOT, ACTIVITY_WALKING,
+		)
 		const val TRANSITION_ENTER = 0
 		const val TRANSITION_EXIT = 1
 		const val MIN_ACTIVITY_CONFIDENCE = 55
 		const val STRONG_STILL_CONFIDENCE = 75
+		const val CORROBORATING_STILL_CONFIDENCE = 85
 		const val REQUIRED_STATIONARY_CONFIRMATIONS = 2
 		const val MAX_MOTION_LOCATION_ACCURACY_METERS = 75f
 		const val VEHICLE_SPEED_METERS_PER_SECOND = 5f
@@ -397,6 +591,15 @@ class CollectionMotionController @Inject constructor() {
 		const val NANOS_PER_SECOND = 1_000_000_000L
 		const val STATIONARY_CONFIRMATION_SPACING_NANOS = 20 * NANOS_PER_SECOND
 		const val STATIONARY_DWELL_NANOS = 90 * NANOS_PER_SECOND
+		const val CORROBORATION_MIN_FIXES = 3
+		const val CORROBORATION_DWELL_NANOS = 30 * NANOS_PER_SECOND
+		const val CORROBORATION_MAX_FIX_GAP_NANOS = 35 * NANOS_PER_SECOND
+		const val CORROBORATION_MAX_DELIVERY_AGE_NANOS = 5 * NANOS_PER_SECOND
+		const val CORROBORATION_MAX_BATCHED_DELIVERY_AGE_NANOS = 3 * NANOS_PER_SECOND
+		const val CORROBORATION_MAX_STILL_AGE_NANOS = 45 * NANOS_PER_SECOND
+		const val CORROBORATION_MAX_ACCURACY_METERS = 10f
+		const val CORROBORATION_MAX_SPEED_METERS_PER_SECOND = 0.15f
+		const val CORROBORATION_MAX_DRIFT_METERS = 6.0
 		const val MOTION_HINT_MAX_AGE_NANOS = 30 * NANOS_PER_SECOND
 		const val STILL_HINT_MAX_AGE_NANOS = 120 * NANOS_PER_SECOND
 		const val GENERAL_MOTION_HOLD_NANOS = 90 * NANOS_PER_SECOND
@@ -407,7 +610,7 @@ class CollectionMotionController @Inject constructor() {
 	}
 }
 
-private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+internal fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
 	val earthRadiusMeters = 6_371_000.0
 	val latitudeDelta = Math.toRadians(lat2 - lat1)
 	val longitudeDelta = Math.toRadians(lon2 - lon1)

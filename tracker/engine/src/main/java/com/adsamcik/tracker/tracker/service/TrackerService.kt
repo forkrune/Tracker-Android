@@ -96,6 +96,7 @@ import com.adsamcik.tracker.tracker.source.coordinator.TrackingCoordinatorTeleme
 import com.adsamcik.tracker.tracker.source.coordinator.TrackingRolloutState
 import com.adsamcik.tracker.tracker.source.coordinator.TrackingSessionOwnership
 import com.adsamcik.tracker.tracker.source.coordinator.captureModeFor
+import com.adsamcik.tracker.tracker.source.control.CollectionAcquisitionProfile
 import com.adsamcik.tracker.tracker.source.control.CollectionMotionController
 import com.adsamcik.tracker.tracker.source.control.LocationMotionAssistanceOwner
 import com.adsamcik.tracker.tracker.source.control.LocationMotionScope
@@ -123,6 +124,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -1228,6 +1230,7 @@ internal class TrackerService : CoreService() {
 						if (withPreparedStartOwnership(preparedToken, preparedCommand) {
 							if (gracefulStopRequested) false else {
 								controller.updateServiceRunning(true)
+								collectionMotionController.resetLocationBatching()
 								this@TrackerService.sessionInfo = TrackerSessionInfo(isUserInitiated)
 								controller.updateSessionInfo(this@TrackerService.sessionInfo)
 								controller.updateSessionStart(preparedCommand.generation, starting = false)
@@ -1387,15 +1390,20 @@ internal class TrackerService : CoreService() {
 		if (gracefulStopRequested || collectionMotionObservationJob?.isActive == true) return@synchronized
 		collectionMotionObservationJob = launch {
 			launch {
+				var previousBackgroundProfile: CollectionAcquisitionProfile? = null
 				collectionMotionController.policy
 					.map { it.acquisitionProfile }
 					.distinctUntilChanged()
 					.collect { profile ->
-						coordinatorTelemetry.recordMotionPolicyChange(
-							stationaryOptimized = profile.stationary,
-							fullFidelity = profile.locationStrategy == LocationCollectionStrategy.FULL_FIDELITY,
-						)
-						refreshBackgroundCollectionPlans()
+						val backgroundProfile = profile.copy(slowStraightLocation = false)
+						if (backgroundProfile != previousBackgroundProfile) {
+							coordinatorTelemetry.recordMotionPolicyChange(
+								stationaryOptimized = profile.stationary,
+								fullFidelity = profile.locationStrategy == LocationCollectionStrategy.FULL_FIDELITY,
+							)
+							refreshBackgroundCollectionPlans()
+							previousBackgroundProfile = backgroundProfile
+						}
 						if (sessionInfo == null || gracefulStopRequested) return@collect
 						val currentSettings = trackingParamsRepository.data.first()
 						val result = reconfigureSourceSession(
@@ -1406,9 +1414,20 @@ internal class TrackerService : CoreService() {
 						}
 					}
 			}
+			launch { observeLocationBatchingExpiry() }
 			while (isActive) {
 				delay(MOTION_POLICY_TICK_MILLIS)
 				TrackingPerformanceTrace.measure(Phase.COLLECTION_WATCHDOG) { reconcileCollectionMotionTick() }
+			}
+		}
+	}
+
+	private suspend fun observeLocationBatchingExpiry() {
+		collectionMotionController.locationBatchingExpiresAtNanos.collectLatest { expiresAt ->
+			if (expiresAt != null && sessionInfo != null) {
+				val remaining = (expiresAt - SystemClock.elapsedRealtimeNanos()).coerceAtLeast(0L)
+				delay((remaining + Time.MILLISECONDS_IN_NANOSECONDS - 1L) / Time.MILLISECONDS_IN_NANOSECONDS)
+				collectionMotionController.tick(SystemClock.elapsedRealtimeNanos())
 			}
 		}
 	}
@@ -2864,7 +2883,13 @@ internal class TrackerService : CoreService() {
 				doze = powerManager.isDeviceIdleMode,
 				severeThermalPressure = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
 					powerManager.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE,
-				motionProfile = collectionMotionController.policy.value.acquisitionProfile,
+				motionProfile = collectionMotionController.policy.value.acquisitionProfile.let { profile ->
+					if (sessionInfo == null) {
+						profile.copy(slowStraightLocation = false)
+					} else {
+						profile
+					}
+				},
 				locationProfileLevel = settings.locationBalanceLevel,
 				locationLiveFocus = SourceKind.LOCATION in liveSources &&
 					constraints[SourceKind.LOCATION]?.acceptsLiveSource() == true,

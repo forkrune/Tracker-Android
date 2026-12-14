@@ -29,19 +29,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 
 class SharedLocationSourceControllerTest {
-	@Test
-	fun `temporary high quality lease changes passive transport without changing durable purpose`() {
-		val background = LocationPlan(9, LocationBackend.FUSED, LocationMode.PASSIVE,
-			120_000, 0, 0f, 0, preciseLocationAvailable = true,
-			passiveSystemDelivery = true)
-		val temporary = LocationPlan(0, LocationBackend.FUSED, LocationMode.HIGH_ACCURACY,
-			2_000, 500, 0f, 0, preciseLocationAvailable = true)
-		val joined = joinUiLocationPlan(background, temporary)
-
-		assertEquals(LocationMode.HIGH_ACCURACY, joined.mode)
-		assertEquals(false, joined.passiveSystemDelivery)
-		assertEquals(background, joinUiLocationPlan(background, null))
-	}
 	private val physical = mockk<LocationSourceRuntime>()
 	private val broker = mockk<SourceBroker>()
 	private val sink = SourceEventSink { SourceAdmissionHandoff.Durable(1L) }
@@ -176,6 +163,28 @@ class SharedLocationSourceControllerTest {
 		assertIs<AmbientLocationRuntimeJoinResult.Inactive>(subject.reconcileAmbientJoin(baseline, 2L))
 		coVerify(exactly = 0) { physical.refreshShared(any(), any(), any(), any()) }
 		coVerify(exactly = 0) { physical.reconfigureShared(any(), any(), any(), any()) }
+	}
+
+	@Test
+	fun `quiet background refresh reads authority once per tick and observes later loss and recovery`() = runTest {
+		val subject = subject()
+		val ambientDemand = demand(false)
+		demands = listOf(ambientDemand)
+		val ticksPerHour = 120
+		repeat(ticksPerHour) {
+			assertIs<AmbientLocationRuntimeJoinResult.Active>(subject.reconcileAmbientJoin(baseline, 2L))
+		}
+		coVerify(exactly = ticksPerHour) { broker.authorizationDemands(SourceKind.LOCATION) }
+		coVerify(exactly = ticksPerHour) { physical.refreshShared(baseline, sink, null, 120_000L) }
+		coVerify(exactly = 0) { physical.reconfigureShared(any(), any(), any(), any()) }
+
+		demands = emptyList()
+		assertIs<AmbientLocationRuntimeJoinResult.Unavailable>(subject.reconcileAmbientJoin(baseline, 2L))
+		coVerify(exactly = ticksPerHour) { physical.refreshShared(any(), any(), any(), any()) }
+		demands = listOf(ambientDemand)
+		assertIs<AmbientLocationRuntimeJoinResult.Active>(subject.reconcileAmbientJoin(baseline, 2L))
+		coVerify(exactly = ticksPerHour + 2) { broker.authorizationDemands(SourceKind.LOCATION) }
+		coVerify(exactly = ticksPerHour + 1) { physical.refreshShared(baseline, sink, null, 120_000L) }
 	}
 
 	@Test
@@ -558,27 +567,6 @@ class SharedLocationSourceControllerTest {
 	}
 
 	@Test
-	fun `joined plan retains stronger background and passive adds no active work`() {
-		assertEquals(focus.copy(revision = baseline.revision), joinLocationPlans(baseline, focus))
-		assertEquals(focus, joinLocationPlans(focus, baseline.copy(mode = LocationMode.PASSIVE)))
-		assertEquals(baseline, joinLocationPlans(null, baseline))
-		assertNull(joinLocationPlans(null, null))
-		assertEquals(focus, joinLocationPlans(focus, baseline.copy(mode = LocationMode.DISABLED)))
-		assertEquals(baseline, joinLocationPlans(focus.copy(mode = LocationMode.DISABLED), baseline))
-		assertNull(joinLocationPlans(baseline.copy(adaptiveProfileVersion = null), focus)?.adaptiveProfileVersion)
-	}
-
-	@Test
-	fun `foreground UI demand never reduces a durable high accuracy plan`() {
-		val uiBalanced = baseline.copy(mode = LocationMode.BALANCED, requestedIntervalMs = 2_000L,
-			maximumBatchDelayMs = 0L)
-		val joined = joinUiLocationPlan(focus.copy(mode = LocationMode.PROBE), uiBalanced)
-		assertEquals(LocationMode.HIGH_ACCURACY, joined.mode)
-		assertEquals(0L, joined.maximumBatchDelayMs)
-		assertEquals(2_000L, joined.requestedIntervalMs)
-	}
-
-	@Test
 	fun `foreign Location disable cannot retire current capture`() = runTest {
 		val subject = subject()
 		demands = listOf(demand(true))
@@ -658,4 +646,44 @@ class SharedLocationSourceControllerTest {
 		RegistrationRemovalOutcome.NOT_REGISTERED, ProviderFlushOutcome.NOT_REQUESTED,
 		ProviderCoverage.PROVIDER_COMPLETENESS_UNOBSERVABLE, true, SourceStopStatus.COMPLETE,
 	)
+}
+
+class LocationPlanJoinTest {
+	private val baseline = adaptiveLocationPlan(3, 9L, LocationBackend.FUSED, true)
+	private val focus = adaptiveLocationPlan(4, 10L, LocationBackend.FUSED, true)
+
+	@Test
+	fun `temporary high quality lease changes passive transport without changing durable purpose`() {
+		val background = LocationPlan(9, LocationBackend.FUSED, LocationMode.PASSIVE,
+			120_000, 0, 0f, 0, preciseLocationAvailable = true,
+			passiveSystemDelivery = true)
+		val temporary = LocationPlan(0, LocationBackend.FUSED, LocationMode.HIGH_ACCURACY,
+			2_000, 500, 0f, 0, preciseLocationAvailable = true)
+		val joined = joinUiLocationPlan(background, temporary)
+
+		assertEquals(LocationMode.HIGH_ACCURACY, joined.mode)
+		assertEquals(false, joined.passiveSystemDelivery)
+		assertEquals(background, joinUiLocationPlan(background, null))
+	}
+
+	@Test
+	fun `joined plan retains stronger background and passive adds no active work`() {
+		assertEquals(focus.copy(revision = baseline.revision), joinLocationPlans(baseline, focus))
+		assertEquals(focus, joinLocationPlans(focus, baseline.copy(mode = LocationMode.PASSIVE)))
+		assertEquals(baseline, joinLocationPlans(null, baseline))
+		assertNull(joinLocationPlans(null, null))
+		assertEquals(focus, joinLocationPlans(focus, baseline.copy(mode = LocationMode.DISABLED)))
+		assertEquals(baseline, joinLocationPlans(focus.copy(mode = LocationMode.DISABLED), baseline))
+		assertNull(joinLocationPlans(baseline.copy(adaptiveProfileVersion = null), focus)?.adaptiveProfileVersion)
+	}
+
+	@Test
+	fun `foreground UI demand never reduces a durable high accuracy plan`() {
+		val uiBalanced = baseline.copy(mode = LocationMode.BALANCED, requestedIntervalMs = 2_000L,
+			maximumBatchDelayMs = 0L)
+		val joined = joinUiLocationPlan(focus.copy(mode = LocationMode.PROBE), uiBalanced)
+		assertEquals(LocationMode.HIGH_ACCURACY, joined.mode)
+		assertEquals(0L, joined.maximumBatchDelayMs)
+		assertEquals(2_000L, joined.requestedIntervalMs)
+	}
 }

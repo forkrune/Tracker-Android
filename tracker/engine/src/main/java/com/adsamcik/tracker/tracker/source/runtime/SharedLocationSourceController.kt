@@ -437,11 +437,11 @@ class SharedLocationSourceController @Inject constructor(
 		}
 		baselinePlan = requested
 		baselinePolicyRevision = expectedPolicyRevision
-		applyAmbientJoinLocked()
+		// Both decisions describe the same durable state under this controller lock.
+		applyAmbientJoinLocked(selectDemands(currentDemands))
 	}
 
-	private suspend fun applyAmbientJoinLocked(): AmbientLocationRuntimeJoinResult {
-		val demands = selectedDemands()
+	private suspend fun applyAmbientJoinLocked(demands: List<SourceDemandEntity>): AmbientLocationRuntimeJoinResult {
 		val ambientDemand = demands.singleOrNull {
 			it.purpose == SourceBrokerPurpose.AMBIENT_PRODUCT
 		}
@@ -607,7 +607,10 @@ class SharedLocationSourceController @Inject constructor(
 	}
 
 	private suspend fun selectedDemands(): List<SourceDemandEntity> =
-		sourceBroker.authorizationDemands(source).filter { demand ->
+		selectDemands(sourceBroker.authorizationDemands(source))
+
+	private fun selectDemands(demands: List<SourceDemandEntity>): List<SourceDemandEntity> =
+		demands.filter { demand ->
 			when (demand.purpose) {
 				SourceBrokerPurpose.AMBIENT_PRODUCT -> isSelectedAmbientDemand(demand)
 				SourceBrokerPurpose.SESSION_CAPTURE -> isSelectedSessionDemand(demand)

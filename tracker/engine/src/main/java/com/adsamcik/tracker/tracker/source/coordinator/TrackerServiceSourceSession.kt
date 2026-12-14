@@ -344,8 +344,7 @@ class TrackerServiceSourceSession @Inject constructor(
 			requestedInputs,
 			requireEnabled = false,
 		)
-		val desiredInputsFingerprint = session.inputsFingerprint(requestedInputs)
-		val desiredFingerprint = session.fingerprint(requestedInputs, plan)
+		val desiredFingerprint = sourcePlanFingerprint(requestedInputsFingerprint, plan, sourcePlanCodec)
 		val desiredGeneration = session.desiredSourcePlanIdentity?.generation
 			?.takeIf {
 				session.desiredSourcePlanIdentity?.planFingerprint == desiredFingerprint
@@ -353,7 +352,7 @@ class TrackerServiceSourceSession @Inject constructor(
 			?: maxOf(plan.revision, (session.desiredSourcePlanIdentity?.generation ?: 0L) + 1L)
 		val desiredIdentity = SourcePlanIdentity(
 			generation = desiredGeneration,
-			inputsFingerprint = desiredInputsFingerprint,
+			inputsFingerprint = requestedInputsFingerprint,
 			planFingerprint = desiredFingerprint,
 		)
 		session.desiredInputs = requestedInputs

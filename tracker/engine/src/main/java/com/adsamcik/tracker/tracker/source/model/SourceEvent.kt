@@ -37,6 +37,8 @@ data class SourceEvidenceCandidate<T : SourcePayload>(
 	val payload: T,
 	/** Transient Android speed uncertainty for live motion hints; never serialized or replay authority. */
 	val locationSpeedAccuracyMetersPerSecond: Float? = null,
+	/** Transient Android bearing uncertainty for live batching decisions. */
+	val locationBearingAccuracyDegrees: Float? = null,
 ) {
 	init {
 		require(payload.source == source) { "Payload source must match candidate source" }

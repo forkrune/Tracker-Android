@@ -1,14 +1,17 @@
 package com.adsamcik.tracker.tracker.source.coordinator
 
+import com.adsamcik.tracker.shared.preferences.tracking.SourceBalanceSettings
 import com.adsamcik.tracker.tracker.source.control.CollectionAcquisitionProfile
 import com.adsamcik.tracker.tracker.source.control.CollectionMotionPolicy
 import com.adsamcik.tracker.tracker.source.control.LocationCollectionStrategy
 import com.adsamcik.tracker.tracker.source.control.acquisitionProfile
+import com.adsamcik.tracker.tracker.source.model.ADAPTIVE_PROVIDER_ITEM_MAXIMUM_AGE_MS
 import com.adsamcik.tracker.tracker.source.model.AcquisitionPlanRevision
 import com.adsamcik.tracker.tracker.source.model.ActivityMode
 import com.adsamcik.tracker.tracker.source.model.ActivityPlan
 import com.adsamcik.tracker.tracker.source.model.CellMode
 import com.adsamcik.tracker.tracker.source.model.CellPlan
+import com.adsamcik.tracker.tracker.source.model.LocationBackend
 import com.adsamcik.tracker.tracker.source.model.LocationMode
 import com.adsamcik.tracker.tracker.source.model.LocationAcquisitionFloor
 import com.adsamcik.tracker.tracker.source.model.LocationFloorMode
@@ -48,6 +51,20 @@ data class PlanResolutionContext(
 	val allDayLocation: Boolean = false,
 	val allDayUnknownMotionAccuracyLimited: Boolean = false,
 ) {
+	internal val slowLocationBatchingAllowed: Boolean
+		get() {
+			if (!motionProfile.slowStraightLocation || motionProfile.stationary || !locationLiveFocus) {
+				return false
+			}
+			if (powerSaver || doze || severeThermalPressure || batteryPressure != BatteryPressure.NONE) {
+				return false
+			}
+			if (constraints[SourceKind.LOCATION]?.allowsLocationAcquisition() == false) {
+				return false
+			}
+			return locationProfileLevel?.let { it <= SourceBalanceSettings.LIVE_LEVEL } == true
+		}
+
 	internal fun withSessionPowerPolicy(isAutomaticSession: Boolean): PlanResolutionContext =
 		if (powerSaver && isAutomaticSession) {
 			copy(
@@ -179,15 +196,18 @@ class SourcePlanResolver @Inject constructor() {
 					if (context.allDayLocation && !context.locationLiveFocus) {
 						plan.adaptiveAllDay(context.motionProfile, context.locationProfileLevel,
 						context.allDayUnknownMotionAccuracyLimited)
-					} else if (context.motionProfile.stationary) plan.adaptiveStationary() else plan
+					} else if (context.motionProfile.stationary) {
+						plan.adaptiveStationary()
+					} else if (context.slowLocationBatchingAllowed) {
+						plan.withSlowLocationBatching(sourceFloors)
+					} else {
+						plan
+					}
                 } else if (desired.balanceProfileVersion != null) {
-                    when {
-                        context.motionProfile.stationary && plan is WifiPlan &&
-                            plan.mode == WifiMode.ACTIVE_ATTEMPTS -> plan.copy(mode = WifiMode.BROADCAST_DRIVEN)
-                        context.motionProfile.stationary && plan is CellPlan &&
-                            plan.mode == CellMode.OBSERVE_AND_SPARSE_REFRESH ->
-                                plan.copy(mode = CellMode.OBSERVE_CHANGES)
-                        else -> plan
+                    if (context.motionProfile.stationary || context.motionProfile.quietRadios) {
+                        plan.withoutActiveRadioPolls()
+                    } else {
+                        plan
                     }
                 } else plan.applyMotionPolicy(context.motionProfile, activityWakeAvailable)
 			} else plan
@@ -215,6 +235,20 @@ class SourcePlanResolver @Inject constructor() {
 		is PressurePlan -> copy(enabled = false)
 		is WifiPlan -> copy(mode = WifiMode.OFF)
 		is CellPlan -> copy(mode = CellMode.OFF)
+	}
+
+	private fun LocationPlan.withSlowLocationBatching(demands: List<SourceDemand>): LocationPlan {
+		if (backend != LocationBackend.FUSED || !preciseLocationAvailable || mode != LocationMode.HIGH_ACCURACY ||
+			maximumBatchDelayMs != LIVE_LOCATION_BATCH_DELAY_MS
+		) {
+			return this
+		}
+		return if (demands.all(SourceDemand::permitsSlowLocationBatching)) {
+			// Keep every sampling and quality parameter. The provider may group more deliveries.
+			copy(maximumBatchDelayMs = SLOW_LOCATION_BATCH_DELAY_MS)
+		} else {
+			this
+		}
 	}
 
 	private fun SourcePlan.acceptReduction(
@@ -312,13 +346,16 @@ class SourcePlanResolver @Inject constructor() {
 			// Pressure has no implemented movement-triggered burst contract. A direct Pressure demand
 			// therefore keeps its honest continuous plan instead of depending on Activity to wake it.
 			is PressurePlan -> this
-			is WifiPlan -> if (!profile.expensiveNetworkScansAllowed && mode == WifiMode.ACTIVE_ATTEMPTS) {
-				copy(mode = WifiMode.BROADCAST_DRIVEN)
-			} else this
-			is CellPlan -> if (!profile.expensiveNetworkScansAllowed && mode == CellMode.OBSERVE_AND_SPARSE_REFRESH) {
-				copy(mode = CellMode.OBSERVE_CHANGES)
+			is WifiPlan, is CellPlan -> if (!profile.expensiveNetworkScansAllowed || profile.quietRadios) {
+				withoutActiveRadioPolls()
 			} else this
 		}
+	}
+
+	private fun SourcePlan.withoutActiveRadioPolls(): SourcePlan = when {
+		this is WifiPlan && mode == WifiMode.ACTIVE_ATTEMPTS -> copy(mode = WifiMode.BROADCAST_DRIVEN)
+		this is CellPlan && mode == CellMode.OBSERVE_AND_SPARSE_REFRESH -> copy(mode = CellMode.OBSERVE_CHANGES)
+		else -> this
 	}
 
 	private fun LocationPlan.lowPowerSentinel() = copy(
@@ -388,3 +425,17 @@ class SourcePlanResolver @Inject constructor() {
 		else -> false
 	}
 }
+
+private fun SourceConstraint.allowsLocationAcquisition(): Boolean {
+	val available = hardwareAvailable && providerAvailable && permissionGranted
+	return available && foregroundCapabilityLegal && backgroundStartLegal
+}
+
+internal fun SourceDemand.permitsSlowLocationBatching(): Boolean =
+	acquisitionFloor !is LocationAcquisitionFloor || (
+		adaptiveReductionAllowed && maximumAgeMs >= ADAPTIVE_PROVIDER_ITEM_MAXIMUM_AGE_MS &&
+			(requestedDeliveryLatencyMs ?: Long.MAX_VALUE) >= SLOW_LOCATION_BATCH_DELAY_MS
+		)
+
+private const val LIVE_LOCATION_BATCH_DELAY_MS = 10_000L
+private const val SLOW_LOCATION_BATCH_DELAY_MS = 15_000L

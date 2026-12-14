@@ -1935,6 +1935,9 @@ internal fun locationDeliveryCandidate(
 	)
 }
 
+private fun Float.validAccuracyOrNull(available: Boolean): Float? =
+	takeIf { available && it.isFinite() && it >= 0f }
+
 private fun locationDeliveryUnit(
 	index: Int, location: Location, observedNanos: Long, locations: List<Location>,
 	receivedElapsedNanos: Long, receivedWallTimeMs: Long, attribution: LocationDeliveryAttribution,
@@ -1969,7 +1972,9 @@ private fun locationDeliveryUnit(
 			capturedCollectedDataEpoch = attribution.collectedDataEpoch,
 			acquiredAtMs = acquiredAtMs,
 			locationSpeedAccuracyMetersPerSecond = location.speedAccuracyMetersPerSecond
-				.takeIf { location.hasSpeedAccuracy() && it.isFinite() && it >= 0f },
+				.validAccuracyOrNull(location.hasSpeedAccuracy()),
+			locationBearingAccuracyDegrees = location.bearingAccuracyDegrees
+				.validAccuracyOrNull(location.hasBearingAccuracy()),
 			quality = SourceQuality(
 				flags = buildSet {
 					if (approximate) add(SourceQualityFlag.APPROXIMATE)

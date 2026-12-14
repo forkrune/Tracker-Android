@@ -220,18 +220,8 @@ internal suspend fun TrackerServiceSourceSession.buildPlan(
 	val desired = planFactory.create(inputs.settings, revision, Time.nowMillis, inputs.environment)
 	val captureDemands = desired.plans
 		.filter { (source, plan) -> plan.enabled && rollout.isCaptureReachable(source, captureMode) }
-		.map { (source, plan) ->
-			plan.directCaptureDemand(
-				inputs.settings.captureQosCode(source),
-				inputs.settings.baselineBalanceLevel(TrackingSourceComponent.fromStableCode(source.stableCode))?.let { level ->
-					if (source in inputs.environment.liveSources) {
-						maxOf(level, SourceBalanceSettings.LIVE_LEVEL)
-					} else {
-						level
-					}
-				},
-			)
-		}
+		.keys
+		.map(inputs::captureDemand)
 	val resolved = planResolver.resolve(
 		desired,
 		inputs.demands + captureDemands,
@@ -273,7 +263,15 @@ private fun TrackingParamsState.captureQosCode(source: SourceKind): Int = when (
 	SourceKind.CELL -> sourceCollectionSettings.cell.stableCode
 }
 
-private fun SourcePlan.directCaptureDemand(qosCode: Int, balanceLevel: Int?): SourceDemand {
+internal fun SourceSessionPlanInputs.captureDemand(source: SourceKind): SourceDemand {
+	val baseline = settings.baselineBalanceLevel(TrackingSourceComponent.fromStableCode(source.stableCode))
+	val balanceLevel = baseline?.let { level ->
+		if (source in environment.liveSources) {
+			maxOf(level, SourceBalanceSettings.LIVE_LEVEL)
+		} else {
+			level
+		}
+	}
 	val contract = if (balanceLevel != null) {
 		SourceDemandContractFactory.forProfile(
 			source,
@@ -284,7 +282,7 @@ private fun SourcePlan.directCaptureDemand(qosCode: Int, balanceLevel: Int?): So
 	} else {
 		SourceDemandContractFactory.forQos(
 			source,
-			qosCode,
+			settings.captureQosCode(source),
 			DirectSourceDemandPurpose.SESSION_CAPTURE,
 		)
 	}

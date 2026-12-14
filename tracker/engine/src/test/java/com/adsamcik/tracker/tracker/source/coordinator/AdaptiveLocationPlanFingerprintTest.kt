@@ -2,7 +2,12 @@ package com.adsamcik.tracker.tracker.source.coordinator
 
 import com.adsamcik.tracker.shared.preferences.tracking.LocationBackgroundMode
 import com.adsamcik.tracker.shared.preferences.tracking.TrackingParamsState
+import com.adsamcik.tracker.tracker.source.model.DemandReason
+import com.adsamcik.tracker.tracker.source.model.EvidenceQuality
+import com.adsamcik.tracker.tracker.source.model.LocationAcquisitionFloor
 import com.adsamcik.tracker.tracker.source.model.LocationBackend
+import com.adsamcik.tracker.tracker.source.model.LocationFloorMode
+import com.adsamcik.tracker.tracker.source.model.SourceDemand
 import com.adsamcik.tracker.tracker.source.model.SourceKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -21,6 +26,14 @@ class AdaptiveLocationPlanFingerprintTest {
         assertNotEquals(original, fingerprint(initial.copy(environment = initial.environment.copy(liveSources = setOf(SourceKind.STEPS)))))
         assertEquals(original, fingerprint(inputs(settings.copy())))
     }
+
+	@Test
+	fun `legacy prepared inputs retain their persisted digest`() {
+		assertEquals(
+			"6a41931c30ef54b982ae3c10016ac856b0b9ea91ad37abba12299aae9511e738",
+			fingerprint(inputs(TrackingParamsState())),
+		)
+	}
 
 	@Test
 	fun `new metadata does not alter a legacy prepared start`() {
@@ -57,6 +70,39 @@ class AdaptiveLocationPlanFingerprintTest {
 			resolutionContext = initial.resolutionContext.copy(
 				batteryPressure = com.adsamcik.tracker.tracker.policy.BatteryPressure.STRONG),
 		)))
+	}
+
+	@Test
+	fun `slow motion changes input identity only when it can lengthen Fused batching`() {
+		val initial = inputs(TrackingParamsState(locationProfileVersion = 1, locationBalanceLevel = 4))
+		val fused = initial.copy(
+			environment = initial.environment.copy(
+				locationBackend = LocationBackend.FUSED, liveSources = setOf(SourceKind.LOCATION),
+			),
+			resolutionContext = initial.resolutionContext.copy(locationLiveFocus = true),
+		)
+		fun slow(input: SourceSessionPlanInputs) = input.copy(
+			resolutionContext = input.resolutionContext.copy(
+				motionProfile = input.resolutionContext.motionProfile.copy(slowStraightLocation = true),
+			),
+		)
+		assertNotEquals(fingerprint(fused), fingerprint(slow(fused)))
+		val tightDemand = SourceDemand(
+			source = SourceKind.LOCATION, maximumAgeMs = 120_000L, desiredLatencyMs = 5_000L,
+			quality = EvidenceQuality.HIGH, reason = DemandReason.LIVE_UI,
+			acquisitionFloor = LocationAcquisitionFloor(LocationFloorMode.HIGH_ACCURACY),
+			requestedDeliveryLatencyMs = 10_000L, adaptiveReductionAllowed = true,
+		)
+		val unavailable = fused.resolutionContext.copy(
+			constraints = mapOf(SourceKind.LOCATION to SourceConstraint(providerAvailable = false)),
+		)
+		listOf(
+			fused.copy(environment = fused.environment.copy(locationBackend = LocationBackend.FRAMEWORK)),
+			fused.copy(environment = fused.environment.copy(preciseLocationAvailable = false)),
+			fused.copy(resolutionContext = unavailable),
+			fused.copy(demands = listOf(tightDemand)),
+			fused.copy(demands = listOf(tightDemand.copy(maximumAgeMs = 30_000L, requestedDeliveryLatencyMs = null))),
+		).forEach { ineligible -> assertEquals(fingerprint(ineligible), fingerprint(slow(ineligible))) }
 	}
 
 	private fun inputs(settings: TrackingParamsState) = SourceSessionPlanInputs(

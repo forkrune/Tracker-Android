@@ -1,9 +1,16 @@
 package com.adsamcik.tracker.tracker.source.coordinator
 
+import com.adsamcik.tracker.shared.preferences.tracking.LocationAdaptiveSettings
+import com.adsamcik.tracker.shared.preferences.tracking.SourceBalanceSettings
+import com.adsamcik.tracker.shared.preferences.tracking.SourceCollectionFrequency
 import com.adsamcik.tracker.shared.preferences.tracking.TrackingParamsState
+import com.adsamcik.tracker.shared.preferences.tracking.TrackingSourceComponent
+import com.adsamcik.tracker.shared.preferences.tracking.baselineBalanceLevel
+import com.adsamcik.tracker.shared.preferences.tracking.captureParticipates
 import com.adsamcik.tracker.tracker.source.model.AcquisitionPlanRevision
 import com.adsamcik.tracker.tracker.source.model.ActivityPlan
 import com.adsamcik.tracker.tracker.source.model.CellPlan
+import com.adsamcik.tracker.tracker.source.model.LocationBackend
 import com.adsamcik.tracker.tracker.source.model.LocationPlan
 import com.adsamcik.tracker.tracker.source.model.PressurePlan
 import com.adsamcik.tracker.tracker.source.model.SourceAcquisitionFloorCodec
@@ -68,6 +75,9 @@ internal fun SourceSessionPlanInputs.planInputsFingerprint(
 		output.writeEnvironment(environment)
 		output.writeResolutionContext(resolutionContext)
 		output.writeDemands(demands)
+		if (hasEffectiveEarlyRadioReduction()) {
+			output.writeString("quiet-radios")
+		}
         settings.balanceProfileVersion?.let { balanceProfileVersion ->
             output.writeString("source-balance-v1")
             output.writeNullableLong(balanceProfileVersion.toLong())
@@ -91,9 +101,63 @@ internal fun SourceSessionPlanInputs.planInputsFingerprint(
 			output.writeNullableLong(resolutionContext.locationProfileLevel?.toLong())
 			output.writeBoolean(resolutionContext.locationLiveFocus)
 			output.writeString(resolutionContext.batteryPressure.name)
+			if (adaptsLiveLocationBatching()) {
+				output.writeString("slow-location-batching")
+			}
 		}
 	}
 	return buffer.sha256()
+}
+
+private fun SourceSessionPlanInputs.adaptsLiveLocationBatching(): Boolean {
+	if (!resolutionContext.slowLocationBatchingAllowed || environment.locationBackend != LocationBackend.FUSED ||
+		!environment.preciseLocationAvailable || SourceKind.LOCATION !in environment.liveSources
+	) {
+		return false
+	}
+	val locationAdopted = settings.locationProfileVersion == LocationAdaptiveSettings.PROFILE_VERSION
+	if (!locationAdopted || !settings.captureParticipates(TrackingSourceComponent.LOCATION) ||
+		settings.locationBalanceLevel?.let { it <= SourceBalanceSettings.LIVE_LEVEL } != true
+	) {
+		return false
+	}
+	return captureDemand(SourceKind.LOCATION).permitsSlowLocationBatching() &&
+		demands.all(SourceDemand::permitsSlowLocationBatching)
+}
+
+private fun SourceSessionPlanInputs.hasEffectiveEarlyRadioReduction(): Boolean {
+	val profile = resolutionContext.motionProfile
+	if (!profile.quietRadios || profile.stationary || resolutionContext.powerSaver) {
+		return false
+	}
+	if (settings.balanceProfileVersion == null && !profile.expensiveNetworkScansAllowed) {
+		return false
+	}
+	return canPauseActiveRadio(SourceKind.WIFI, settings.sourceCollectionSettings.wifi) ||
+		canPauseActiveRadio(SourceKind.CELL, settings.sourceCollectionSettings.cell)
+}
+
+private fun SourceSessionPlanInputs.canPauseActiveRadio(
+	source: SourceKind, frequency: SourceCollectionFrequency,
+): Boolean {
+	val component = TrackingSourceComponent.fromStableCode(source.stableCode)
+	if (!settings.captureParticipates(component)) {
+		return false
+	}
+	val baseline = settings.baselineBalanceLevel(component)
+	val active = if (baseline == null) {
+		frequency == SourceCollectionFrequency.RESPONSIVE
+	} else {
+		baseline >= SourceBalanceSettings.LIVE_LEVEL || source in environment.liveSources
+	}
+	val constraints = resolutionContext.constraints[source] ?: SourceConstraint()
+	val available = with(constraints) {
+		listOf(hardwareAvailable, providerAvailable, permissionGranted, foregroundCapabilityLegal, backgroundStartLegal)
+			.all { it }
+	}
+	return active && available && demands.none {
+		it.source == source && it.acquisitionFloor != null && !it.adaptiveReductionAllowed
+	}
 }
 
 /** Combines one planning-input identity with the exact typed source plans applied or desired. */
@@ -131,7 +195,7 @@ internal fun sourcePlanFingerprint(
 private fun ByteArrayOutputStream.sha256(): String =
 	MessageDigest.getInstance("SHA-256")
 		.digest(toByteArray())
-		.joinToString("") { byte -> "%02x".format(byte) }
+		.toHexString()
 
 private fun DataOutputStream.writeSettings(settings: TrackingParamsState) {
 	writeBoolean(settings.locationEnabled)

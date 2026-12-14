@@ -1284,7 +1284,9 @@ internal class DefaultTrackingStartRequestCoordinator @Inject internal construct
 				doze = powerManager.isDeviceIdleMode,
 				severeThermalPressure = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
 					powerManager.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE,
-				motionProfile = collectionMotionController.policy.value.acquisitionProfile,
+				motionProfile = collectionMotionController.policy.value.acquisitionProfile.copy(
+					slowStraightLocation = false,
+				),
 				locationProfileLevel = settings.locationBalanceLevel,
 				locationLiveFocus = SourceKind.LOCATION in acceptedSources,
 			).withSessionPowerPolicy(isAutomaticSession),

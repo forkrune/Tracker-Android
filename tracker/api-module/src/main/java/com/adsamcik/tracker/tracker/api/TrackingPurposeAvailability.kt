@@ -1293,7 +1293,10 @@ class AtomicTrackingPurposeAvailabilityStore :
 				) {
 					slot.state.terminalRejection()
 				}
-				ambientSlots[source] = slot.copy(state = terminal.toSlotState())
+				val state = terminal.toSlotState()
+				if (slot.state != state) {
+					ambientSlots[source] = slot.copy(state = state)
+				}
 			}
 			publishPending(
 				source,
@@ -1404,14 +1407,14 @@ class AtomicTrackingPurposeAvailabilityStore :
 		source: AmbientTrackingSource,
 		lastIdentity: TrackingPurposeLeaseIdentity?,
 	) {
-		mutableAvailability.value = mutableAvailability.value.copy(
-			ambientSources = mutableAvailability.value.ambientSources +
-				(
-					source to AmbientSourceOperationalAvailability.reconciliationPending(
-						source,
-						lastIdentity,
-					)
-				),
+		val current = mutableAvailability.value
+		val prior = current.ambientSources.getValue(source)
+		if (prior.state == AmbientSourceOperationalState.WAITING && prior.lastIdentity == lastIdentity) {
+			return
+		}
+		mutableAvailability.value = current.copy(
+			ambientSources = current.ambientSources +
+				(source to AmbientSourceOperationalAvailability.reconciliationPending(source, lastIdentity)),
 		)
 	}
 }

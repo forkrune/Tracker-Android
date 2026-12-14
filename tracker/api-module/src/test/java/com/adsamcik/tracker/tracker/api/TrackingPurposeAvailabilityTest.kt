@@ -636,6 +636,23 @@ class TrackingPurposeAvailabilityTest {
 	}
 
 	@Test
+	fun `invalidation cancels a successor even when availability is already waiting`() {
+		val store = AtomicTrackingPurposeAvailabilityStore()
+		val source = AmbientTrackingSource.STEPS
+		val first = identity(policy = 10L, consent = 3L, rollout = 4L, token = "first")
+		val successor = first.copy(ownerCasToken = "successor")
+		store.beginOrReplaceAmbientLease(first).shouldBeInstanceOf<AmbientLeaseStartResult.Started>()
+		store.invalidateAmbient(source)
+		store.beginOrReplaceAmbientLease(successor).shouldBeInstanceOf<AmbientLeaseStartResult.Started>()
+		store.availability.value.ambientSources.getValue(source).state shouldBe AmbientSourceOperationalState.WAITING
+		store.invalidateAmbient(source)
+
+		val report = AmbientSourceReconciliationReport(successor,
+			ready(source, AmbientAcquisitionMechanism.HEALTH_CONNECT_MOBILE_STEPS, successor.purposeLeaseIdentity))
+		store.tryAccept(report) shouldBe AmbientPublicationAcceptance.Rejected(AmbientPublicationRejection.CANCELLED)
+	}
+
+	@Test
 	fun `trusted retention failure is published without operational identity`() {
 		val store = AtomicTrackingPurposeAvailabilityStore()
 

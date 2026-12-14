@@ -1,5 +1,6 @@
 package com.adsamcik.tracker.tracker.source.coordinator
 
+import com.adsamcik.tracker.tracker.policy.BatteryPressure
 import com.adsamcik.tracker.tracker.source.control.CollectionMotionPolicy
 import com.adsamcik.tracker.tracker.source.control.CollectionMotionState
 import com.adsamcik.tracker.tracker.source.control.LocationCollectionStrategy
@@ -81,7 +82,7 @@ class SourcePlanResolverTest {
 	}
 
 	@Test
-	fun `adaptive Location only goes stationary then moving without an Activity wake dependency`() {
+	fun `adaptive Location can go stationary then moving without an Activity wake dependency`() {
 		val location = adaptiveLocationPlan(3, 2, LocationBackend.FUSED, true)
 		val desired = AcquisitionPlanRevision(2, "adaptive", 100, mapOf(SourceKind.LOCATION to location))
 		val demand = directDemand(SourceDemandContractFactory.forProfile(SourceKind.LOCATION, 1, 3,
@@ -101,6 +102,56 @@ class SourcePlanResolverTest {
 		SourcePlanResolver().resolve(desired, listOf(demand), context.copy(
 			motionProfile = CollectionMotionPolicy.awaitingEvidence().acquisitionProfile,
 		)).applicablePlans.getValue(SourceKind.LOCATION) shouldBe location
+	}
+
+	@Test
+	fun `slow live Fused Location lengthens only the batch window`() {
+		val demand = directDemand(SourceDemandContractFactory.forProfile(SourceKind.LOCATION, 1, 4,
+			DirectSourceDemandPurpose.SESSION_CAPTURE))
+		val slow = CollectionMotionPolicy.awaitingEvidence().acquisitionProfile.copy(slowStraightLocation = true)
+		val context = PlanResolutionContext(emptyMap(), false, false, false, slow,
+			locationProfileLevel = 4, locationLiveFocus = true)
+		val subject = SourcePlanResolver()
+		LocationBackend.entries.forEach { backend ->
+			val baseline = adaptiveLocationPlan(4, 2, backend, true)
+			val desired = AcquisitionPlanRevision(2, "adaptive", 100, mapOf(SourceKind.LOCATION to baseline))
+			val result = subject.resolve(desired, listOf(demand), context)
+			if (backend == LocationBackend.FUSED) {
+				result.applicablePlans.getValue(SourceKind.LOCATION) shouldBe baseline.copy(maximumBatchDelayMs = 15_000L)
+				result.degradedReasons.getValue(SourceKind.LOCATION) shouldBe setOf(SourceDegradedReason.MOTION_REDUCTION)
+			} else {
+				result.applicablePlans.getValue(SourceKind.LOCATION) shouldBe baseline
+				result.degradedReasons.getValue(SourceKind.LOCATION) shouldBe emptySet<SourceDegradedReason>()
+			}
+			listOf(context.copy(locationLiveFocus = false), context.copy(locationProfileLevel = 5),
+				context.copy(powerSaver = true), context.copy(doze = true),
+				context.copy(batteryPressure = BatteryPressure.MODERATE)).forEach { baseContext ->
+				subject.resolve(desired, listOf(demand), baseContext)
+					.applicablePlans.getValue(SourceKind.LOCATION) shouldBe baseline
+			}
+			subject.resolve(desired, listOf(demand.copy(adaptiveReductionAllowed = false)), context)
+				.applicablePlans.getValue(SourceKind.LOCATION) shouldBe baseline
+		}
+	}
+
+	@Test
+	fun `a tighter Fused demand keeps the original batch window`() {
+		val baseline = adaptiveLocationPlan(4, 2, LocationBackend.FUSED, true)
+		val desired = AcquisitionPlanRevision(2, "adaptive", 100, mapOf(SourceKind.LOCATION to baseline))
+		val demand = directDemand(SourceDemandContractFactory.forProfile(SourceKind.LOCATION, 1, 4,
+			DirectSourceDemandPurpose.SESSION_CAPTURE)).copy(requestedDeliveryLatencyMs = 10_000L)
+		val slow = CollectionMotionPolicy.awaitingEvidence().acquisitionProfile.copy(slowStraightLocation = true)
+		val context = PlanResolutionContext(emptyMap(), false, false, false, slow,
+			locationProfileLevel = 4, locationLiveFocus = true)
+
+		SourcePlanResolver().resolve(desired, listOf(demand), context)
+			.applicablePlans.getValue(SourceKind.LOCATION) shouldBe baseline
+
+		// Maximum evidence age is a separate contract. An unsupported age must still block the request.
+		val tooStrict = SourcePlanResolver().resolve(desired, listOf(demand.copy(maximumAgeMs = 10_000L)), context)
+		tooStrict.applicablePlans.getValue(SourceKind.LOCATION).enabled shouldBe false
+		tooStrict.degradedReasons.getValue(SourceKind.LOCATION)
+			.contains(SourceDegradedReason.DEMAND_FLOOR_UNSATISFIED) shouldBe true
 	}
 
 	@Test
