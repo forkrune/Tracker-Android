@@ -138,6 +138,30 @@ class DashboardLifecycleEffectsTest {
         job.cancelAndJoin()
     }
 
+    @Test
+    fun `idle today refreshes on resume and bounds all-day reads to the visible dashboard`() = runTest {
+        val owner = TestLifecycleOwner()
+        owner.moveTo(Lifecycle.Event.ON_CREATE)
+        var reads = 0
+        val job = launch { refreshIdleTodayWhenResumed(owner.lifecycle, true) { reads++ } }
+        runCurrent()
+        reads shouldBe 0
+        owner.moveTo(Lifecycle.Event.ON_RESUME)
+        runCurrent()
+        reads shouldBe 1
+        advanceTimeBy(60_000)
+        runCurrent()
+        reads shouldBe 2
+        owner.moveTo(Lifecycle.Event.ON_PAUSE)
+        advanceTimeBy(120_000)
+        runCurrent()
+        reads shouldBe 2
+        owner.moveTo(Lifecycle.Event.ON_RESUME)
+        runCurrent()
+        reads shouldBe 3
+        job.cancelAndJoin()
+    }
+
     private class TestLifecycleOwner : LifecycleOwner {
         private val registry = LifecycleRegistry(this)
         override val lifecycle: Lifecycle = registry

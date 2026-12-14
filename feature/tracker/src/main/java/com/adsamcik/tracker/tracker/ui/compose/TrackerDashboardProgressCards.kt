@@ -141,7 +141,7 @@ internal fun TodayProgressCard(
                 } else {
                     val summary = requireNotNull(sourceQualifiedSummary)
                     
-                    if (summary.totalDistanceM > 0f) {
+                    if (summary.hasMeasuredDistance) {
                         val distanceText = resources.formatDistance(
                             summary.totalDistanceM,
                             digits = if (summary.totalDistanceM >= 1000f) 1 else 0,
@@ -155,6 +155,13 @@ internal fun TodayProgressCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
 
+                        if (summary.distanceIsPartial) {
+                            Text(
+                                text = stringResource(R.string.tracker_measurement_partial),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Spacer(Modifier.height(8.dp))
                     }
                     

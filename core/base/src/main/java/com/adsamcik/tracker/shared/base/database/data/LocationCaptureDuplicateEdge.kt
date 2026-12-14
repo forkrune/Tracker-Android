@@ -24,7 +24,7 @@ import androidx.room.Index
 	indices = [Index(value = ["previous_sample_id", "purpose", "authority_id"],
 		name = "idx_location_capture_duplicate_previous")],
 )
-internal data class LocationCaptureDuplicateEdge(
+data class LocationCaptureDuplicateEdge(
 	@ColumnInfo(name = "sample_id") val sampleId: Long,
 	val purpose: String,
 	@ColumnInfo(name = "authority_id") val authorityId: String,

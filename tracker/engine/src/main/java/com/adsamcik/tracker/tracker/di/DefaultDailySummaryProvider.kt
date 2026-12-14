@@ -1,90 +1,64 @@
 package com.adsamcik.tracker.tracker.di
 
 import com.adsamcik.tracker.shared.base.Time
-import com.adsamcik.tracker.shared.base.database.dao.DailySummaryDao
 import com.adsamcik.tracker.shared.base.database.dao.LiveStatsDao
 import com.adsamcik.tracker.shared.base.database.dao.TripDao
 import com.adsamcik.tracker.shared.base.di.DailySummary
 import com.adsamcik.tracker.shared.base.di.DailySummaryProvider
+import com.adsamcik.tracker.stats.api.repository.DailySummaryRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
-/**
- * Default implementation of DailySummaryProvider.
- *
- * Evolution strategy:
- * 1. [fetchTodaySummary] reads from materialized [DailySummaryDao] + [LiveStatsDao] first
- * 2. Falls back to [TripDao.getTodaySummary] if no materialized data exists
- * 3. [observeTodayLive] provides reactive Flow from [LiveStatsDao] for real-time dashboard
- *
- * Lifecycle: Application-scoped singleton (wired in AppGraph)
- */
+/** On-demand saved-day measurements and a separate stream for the active tracking summary. */
 class DefaultDailySummaryProvider(
 	private val tripDao: TripDao,
-	private val dailySummaryDao: DailySummaryDao,
+	private val dailySummaries: DailySummaryRepository,
 	private val liveStatsDao: LiveStatsDao,
 	private val ioDispatcher: CoroutineDispatcher
 ) : DailySummaryProvider {
 
 	override suspend fun fetchTodaySummary(): DailySummary? = withContext(ioDispatcher) {
-		val now = Time.nowMillis
-		val startOfDay = Time.todayMillis
-		val epochDay = startOfDay / Time.DAY_IN_MILLISECONDS
-
-		// Try materialized data first (fast single-row reads)
-		val liveStats = liveStatsDao.get()
-		if (
-			liveStats != null &&
-			liveStats.dateEpochDay == epochDay &&
-			hasNonStepSummaryEvidence(
-				distanceM = liveStats.dayTotalDistanceM,
-				durationMs = liveStats.dayTotalDurationMs,
-				sessionCount = 0,
-			)
-		) {
-			return@withContext DailySummary(
-				totalDistanceM = liveStats.dayTotalDistanceM,
-				totalDurationMs = liveStats.dayTotalDurationMs,
-				sessionCount = 1 // At least one active session
-			)
-		}
-
-		// Try daily summary (covers finished sessions)
-		val dailySummary = dailySummaryDao.getByDay(epochDay)
-		if (
-			dailySummary != null &&
-			hasNonStepSummaryEvidence(
-				distanceM = dailySummary.totalDistanceM,
-				durationMs = dailySummary.totalDurationMs,
-				sessionCount = dailySummary.tripCount,
-			)
-		) {
-			return@withContext DailySummary(
-				totalDistanceM = dailySummary.totalDistanceM,
-				totalDurationMs = dailySummary.totalDurationMs,
-				sessionCount = dailySummary.tripCount
-			)
-		}
-
-		// Fallback to trip-based query
-		val summary = tripDao.getTodaySummary(startOfDay, now)
-
-		if (summary == null || summary.tripCount == 0) {
-			null
+		val now = Time.now
+		val today = now.toLocalDate()
+		val day = today.toEpochDay()
+		val savedDay = dailySummaries.getBetween(day, day)
+		val saved = savedDay.getOrNull()?.singleOrNull()
+		// A recently ended trip can already exist while its duration/count are being materialized.
+		val trips = if (saved == null || (saved.tripCount == 0 && saved.totalDuration.raw == 0L)) {
+			val startOfDay = today.atStartOfDay(now.zone).toInstant().toEpochMilli()
+			tripDao.getTodaySummary(startOfDay, now.toInstant().toEpochMilli())
 		} else {
-			DailySummary(
-				totalDistanceM = summary.totalDistanceM,
-				totalDurationMs = summary.totalDurationMs,
-				sessionCount = summary.tripCount
-			)
+			null
 		}
+		val duration = trips?.totalDurationMs ?: saved?.totalDuration?.raw ?: 0L
+		val sessionCount = trips?.tripCount ?: saved?.tripCount ?: 0
+		val measuredDistance = saved?.takeIf { it.hasMeasuredDistance }?.totalDistance?.raw
+		savedSummary(measuredDistance, duration, sessionCount, savedDay.isLeft() || saved?.distanceIsPartial == true)
+	}
+
+	private fun savedSummary(
+		measuredDistance: Float?,
+		duration: Long,
+		sessionCount: Int,
+		partial: Boolean,
+	): DailySummary? {
+		if (measuredDistance == null && !hasNonStepSummaryEvidence(0f, duration, sessionCount)) {
+			return null
+		}
+		return DailySummary(
+			totalDistanceM = measuredDistance ?: 0f,
+			totalDurationMs = duration,
+			sessionCount = sessionCount,
+			hasMeasuredDistance = measuredDistance != null,
+			distanceIsPartial = partial,
+		)
 	}
 
 	override fun observeTodayLive(): Flow<DailySummary?> {
 		return liveStatsDao.getFlow().map { liveStats ->
-			val epochDay = Time.todayMillis / Time.DAY_IN_MILLISECONDS
+			val epochDay = Time.now.toLocalDate().toEpochDay()
 			if (
 				liveStats != null &&
 				liveStats.dateEpochDay == epochDay &&

@@ -6,7 +6,9 @@ import kotlinx.coroutines.flow.StateFlow
 data class DailySummary(
     val totalDistanceM: Float,
     val totalDurationMs: Long,
-    val sessionCount: Int
+    val sessionCount: Int,
+    val hasMeasuredDistance: Boolean = totalDistanceM > 0f,
+    val distanceIsPartial: Boolean = false,
 )
 
 interface DailySummaryProvider {
@@ -50,7 +52,7 @@ fun DailySummary?.withQualifiedStepsPresence(steps: QualifiedStepCount): DailySu
 }
 
 private val DailySummary.hasNonStepData: Boolean
-    get() = totalDistanceM > 0f || totalDurationMs > 0L || sessionCount > 0
+    get() = hasMeasuredDistance || totalDurationMs > 0L || sessionCount > 0
 
 /** Stable presentation reasons that must never be collapsed into a numeric zero. */
 enum class QualifiedStepCountUnavailableReason {

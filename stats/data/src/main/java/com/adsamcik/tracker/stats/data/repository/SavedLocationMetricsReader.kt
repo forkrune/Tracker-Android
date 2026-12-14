@@ -117,7 +117,8 @@ class SavedLocationMetricsReader @Inject constructor(
             // A failed continuation can leave more of the last day unread. Completed earlier
             // days keep their own measured state; dated qualification gaps mark their own day.
             if ((read as? SavedLocationSummaryRead.Snapshot)?.problem != null) {
-                lastDay?.let { days.getValue(it).gap() }
+                val affectedDay = lastDay ?: fromDay.takeIf { fromDay == toDay }
+                affectedDay?.let { days.getOrPut(it) { SavedLocationDayAccumulator() }.gap() }
             }
             days.mapValues { it.value.snapshot() }
         }
@@ -152,7 +153,7 @@ class SavedLocationMetricsReader @Inject constructor(
     private companion object {
         val SAVED_LOCATION_TABLES = arrayOf("location_sample", "location_point_correction", "session_segment",
             "source_evidence_state", "source_deletion_fence", "location_file_archive", "location_file_archive_point",
-            "location_file_identity",
+            "location_file_identity", "location_capture_duplicate_edge",
             "location_sample_purpose_authority", "collected_data_deletion_operation", "location_accepted_receipt",
             "source_policy", "source_consent_epoch", "source_service_run", "session_manifest_version",
             "session_manifest_source", "ambient_location_retention_authority")

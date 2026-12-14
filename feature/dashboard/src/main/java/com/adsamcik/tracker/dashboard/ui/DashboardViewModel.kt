@@ -305,12 +305,10 @@ class DashboardViewModel @Inject constructor(
 	/**
 	 * Fetches today's summary via the injected [DailySummaryProvider].
 	 */
-	fun refreshTodaySummary() {
-		viewModelScope.launch {
-			_todaySummary.value = runCatchingCancellable {
-				dailySummaryProvider.get().fetchTodaySummary()
-			}.getOrNull()
-		}
+	suspend fun refreshTodaySummary() {
+		_todaySummary.value = runCatchingCancellable {
+			dailySummaryProvider.get().fetchTodaySummary()
+		}.getOrNull()
 	}
 
 	/**

@@ -10,7 +10,6 @@ import com.adsamcik.tracker.game.repository.GameRepository
 import com.adsamcik.tracker.impexp.exporter.automation.ExportAutomationController
 import com.adsamcik.tracker.impexp.exporter.automation.ExportPlanStore
 import com.adsamcik.tracker.shared.base.concurrency.DispatchersProvider
-import com.adsamcik.tracker.shared.base.database.dao.DailySummaryDao
 import com.adsamcik.tracker.shared.base.database.dao.LiveStatsDao
 import com.adsamcik.tracker.shared.base.database.dao.TripDao
 import com.adsamcik.tracker.shared.base.di.ApplicationScope
@@ -21,6 +20,7 @@ import com.adsamcik.tracker.shared.base.di.IoDispatcher
 import com.adsamcik.tracker.shared.base.time.Clock
 import com.adsamcik.tracker.shared.preferences.Preferences
 import com.adsamcik.tracker.stats.api.TrackerLiveLocationFeed
+import com.adsamcik.tracker.stats.api.repository.DailySummaryRepository
 import com.adsamcik.tracker.tracker.controller.DefaultLockManager
 import com.adsamcik.tracker.tracker.controller.DefaultTrackerServiceController
 import com.adsamcik.tracker.tracker.controller.LockManager
@@ -89,10 +89,10 @@ object AppGraphModule {
     @Singleton
     fun provideDailySummaryProvider(
         tripDao: TripDao,
-        dailySummaryDao: DailySummaryDao,
+        dailySummaries: DailySummaryRepository,
         liveStatsDao: LiveStatsDao,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
-    ): DailySummaryProvider = DefaultDailySummaryProvider(tripDao, dailySummaryDao, liveStatsDao, ioDispatcher)
+    ): DailySummaryProvider = DefaultDailySummaryProvider(tripDao, dailySummaries, liveStatsDao, ioDispatcher)
 
     @Provides
     @Singleton

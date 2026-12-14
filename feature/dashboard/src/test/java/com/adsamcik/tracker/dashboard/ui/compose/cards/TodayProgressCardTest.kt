@@ -144,6 +144,18 @@ class TodayProgressCardTest {
 	}
 
 	@Test
+	fun withMeasuredStationaryDistance_showsDistanceWithPartialCoverage() {
+		setCardContent(DashboardUiState(dashboardMode = DashboardMode.IDLE, todaySummary = DailySummary(
+			totalDistanceM = 0f, totalDurationMs = 0L, sessionCount = 0,
+			hasMeasuredDistance = true, distanceIsPartial = true,
+		)))
+
+		composeRule.onNodeWithText("Distance").assertIsDisplayed()
+		composeRule.onNodeWithText("partial", substring = true).assertIsDisplayed()
+		composeRule.onAllNodesWithText("Trips").assertCountEquals(0)
+	}
+
+	@Test
 	fun withSingleSessionAndMissingQualifiedSteps_hidesOptionalSections() {
 		setCardContent(
 			DashboardUiState(

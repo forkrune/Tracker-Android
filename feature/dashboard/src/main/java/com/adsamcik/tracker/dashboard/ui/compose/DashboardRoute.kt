@@ -352,11 +352,14 @@ fun DashboardRoute(
 	val dashboardLayout by viewModel.dashboardLayout.collectAsState()
 	var showCustomizeSheet by remember { mutableStateOf(false) }
 
-	// Fetch daily summary and historical data reactively
-	LaunchedEffect(deferredDashboardDataEnabled, isTracking) {
-		if (!deferredDashboardDataEnabled) return@LaunchedEffect
-		viewModel.refreshTodaySummary()
-		viewModel.loadHistoricalData(isTracking)
+	val idleHistoryEnabled = deferredDashboardDataEnabled && !isStarting && !isTracking
+	LaunchedEffect(idleHistoryEnabled) {
+		if (idleHistoryEnabled) viewModel.loadHistoricalData(isTracking)
+	}
+	LaunchedEffect(lifecycle, idleHistoryEnabled, trackingParams.ambientLocationEnabled) {
+		if (idleHistoryEnabled) {
+			refreshIdleTodayWhenResumed(lifecycle, trackingParams.ambientLocationEnabled, viewModel::refreshTodaySummary)
+		}
 	}
 
 	LaunchedEffect(lifecycle, isTracking, sessionInfo) {
@@ -770,6 +773,21 @@ internal fun DashboardManualStartResumeEffect(
 		}
 		lifecycleOwner.lifecycle.addObserver(observer)
 		onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+	}
+}
+
+/** Keep all-day distance current without rereading a whole day for every incoming fix. */
+internal suspend fun refreshIdleTodayWhenResumed(
+	lifecycle: Lifecycle,
+	allDayLocation: Boolean,
+	refresh: suspend () -> Unit,
+) {
+	lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+		refresh()
+		while (allDayLocation) {
+			delay(Time.MINUTE_IN_MILLISECONDS)
+			refresh()
+		}
 	}
 }
 

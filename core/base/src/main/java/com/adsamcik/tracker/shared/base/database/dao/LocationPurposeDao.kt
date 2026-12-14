@@ -10,6 +10,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.adsamcik.tracker.shared.base.database.data.AmbientLocationRetentionAuthorityEntity
 import com.adsamcik.tracker.shared.base.database.data.LocationAcceptedReceiptEntity
+import com.adsamcik.tracker.shared.base.database.data.LocationCaptureDuplicateEdge
 import com.adsamcik.tracker.shared.base.database.data.LocationSamplePurposeAuthorityEntity
 import com.adsamcik.tracker.shared.base.database.data.LocationRegistrationPlanEntity
 
@@ -54,6 +55,12 @@ interface LocationPurposeDao {
 	/** Saves a continuous capture edge only while every intervening fix has explicit duplicate evidence. */
 	@Query(SAVE_LOCATION_CAPTURE_DUPLICATE_EDGES + " AND newer.sample_id = :sampleId")
 	suspend fun saveCaptureDuplicateEdge(sampleId: Long)
+
+	/** One unambiguous continuity record per physical point, without multiplying window rows. */
+	@Query("""SELECT * FROM location_capture_duplicate_edge
+		WHERE sample_id IN (:sampleIds) AND purpose = 'SESSION_CAPTURE'
+		GROUP BY sample_id HAVING COUNT(*) = 1""")
+	suspend fun savedCaptureDuplicateEdges(sampleIds: List<Long>): List<LocationCaptureDuplicateEdge>
 
     /** Counts an existing prefix and reads the newest PK to distinguish append-only updates. */
     @Query("""SELECT COALESCE((SELECT MAX(id) FROM location_sample), 0) AS through_id,

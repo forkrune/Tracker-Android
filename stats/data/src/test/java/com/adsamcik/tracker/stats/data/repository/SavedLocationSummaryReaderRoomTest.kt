@@ -717,6 +717,46 @@ class SavedRouteDuplicateFixRoomTest {
         assertNull(retained.last().duplicatePredecessorId)
     }
 
+    @Test fun `saved day replaces the stale trip total and counts shared ambient points once`() = runBlocking {
+        val selected = session("day-duplicate-pause", endTimeMs = 150_000)
+        point(2_000, 0, 1, capture = selected, alsoBackground = true)
+        point(3_000, 10_000, 2, capture = selected, alsoBackground = true)
+        recordRejectedFix(selected, sequence = 3, time = 60_000)
+        recordRejectedFix(selected, sequence = 4, time = 144_000)
+        val end = point(145_000, 20_000, 5, capture = selected, alsoBackground = true)
+        val zone = ZoneId.systemDefault()
+        val day = java.time.Instant.ofEpochMilli(end.timeMs).atZone(zone).toLocalDate().toEpochDay()
+        val staleDistance = distance(0, 10_000).toFloat()
+        database.dailySummaryDao().upsert(day, staleDistance, 4_000, 149_000, 1, 149_000, 150_000, zone.id)
+        val metrics = SavedLocationMetricsReader(database, TestDispatchersProvider(Dispatchers.Unconfined))
+        val repository = DefaultDailySummaryRepository(database.dailySummaryDao(), metrics)
+
+        assertEquals(staleDistance, repository.getBetween(day, day).getOrNull()!!.single().totalDistance.raw)
+
+        database.locationPurposeDao().saveCaptureDuplicateEdge(end.id)
+        database.sourceEventWalDao().deleteAll()
+        database.locationObservationDecisionDao().deleteAll()
+
+        val repaired = repository.getBetween(day, day).getOrNull()!!.single()
+        assertEquals(distance(0, 20_000).toFloat(), repaired.totalDistance.raw, 0.01f)
+        assertEquals(repaired.totalDistance.raw,
+            requireNotNull(snapshot(reader.readSession(selected.id)).summary.distanceMeters).toFloat(), 0.01f)
+        assertTrue(repaired.hasMeasuredDistance)
+        assertFalse(repaired.distanceIsPartial)
+        assertEquals(149_000L, repaired.totalDuration.raw)
+        assertEquals(1, repaired.tripCount)
+
+        // Two independent all-day points add their own edge, leaving the intervening gap intact.
+        database.insertSavedSummaryPoint(300_000, 300_000, 1, ++ordinal, instance = "ambient")
+        database.insertSavedSummaryPoint(301_000, 310_000, 2, ++ordinal, instance = "ambient")
+        val withAmbient = repository.getBetween(day, day).getOrNull()!!.single()
+        assertEquals(repaired.totalDistance.raw + distance(300_000, 310_000).toFloat(),
+            withAmbient.totalDistance.raw, 0.01f)
+        assertTrue(withAmbient.distanceIsPartial)
+        assertEquals(1, withAmbient.tripCount)
+        assertEquals(staleDistance, database.dailySummaryDao().getByDay(day)?.totalDistanceM)
+    }
+
     @Test fun `a different rejection or real outage still splits the saved route`() = runBlocking {
         for ((reason, middleTime) in listOf(
             "CURATED_LOCATION_TELEPORT_CANDIDATE" to 60_000L,

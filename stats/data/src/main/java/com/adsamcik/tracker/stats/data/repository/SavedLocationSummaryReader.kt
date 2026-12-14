@@ -2,7 +2,9 @@ package com.adsamcik.tracker.stats.data.repository
 
 import com.adsamcik.tracker.shared.base.database.AppDatabase
 import com.adsamcik.tracker.shared.base.database.dao.LocationPathSampleRow
+import com.adsamcik.tracker.shared.base.database.dao.LocationPurposeDao
 import com.adsamcik.tracker.shared.base.database.data.LocationAcceptedReceiptEntity
+import com.adsamcik.tracker.shared.base.database.data.LocationCaptureDuplicateEdge
 import com.adsamcik.tracker.shared.base.database.data.SessionSegment
 import com.adsamcik.tracker.shared.base.di.IoDispatcher
 import com.adsamcik.tracker.stats.api.repository.HistoryObservationWindow
@@ -230,7 +232,12 @@ internal class SavedLocationSummaryReader @Inject constructor(
             if (!state.matchesSavedSummarySnapshot(snapshot)) {
                 return SavedLocationSummaryRead.Unavailable(HistoryProblemReason.INTEGRITY_UNAVAILABLE)
             }
-            val terminalProblem = readQualifiedSavedPages(scopeMatches, nextPage, accumulator,
+            val windowEdges = if (selection is SavedLocationSummarySelection.Window) {
+                SavedWindowCaptureEdges(database.locationPurposeDao())
+            } else {
+                null
+            }
+            val terminalProblem = readQualifiedSavedPages(scopeMatches, nextPage, accumulator, windowEdges,
                 onQualified = { gaps += it.gaps },
                 onCandidate = { candidate, row ->
                     processed = candidate.position
@@ -256,6 +263,7 @@ internal class SavedLocationSummaryReader @Inject constructor(
         scopeMatches: (RadioContextScope) -> Boolean,
         nextPage: suspend (SavedLocationPosition?) -> List<SavedLocationCandidate>,
         accumulator: SavedTripDistanceAccumulator,
+        windowEdges: SavedWindowCaptureEdges?,
         onQualified: (SavedLocationQualifiedPage) -> Unit,
         onCandidate: (SavedLocationCandidate, QualifiedRetainedLocationSample?) -> Unit,
     ): HistoryProblemReason? {
@@ -267,12 +275,17 @@ internal class SavedLocationSummaryReader @Inject constructor(
             if (page.isEmpty()) {
                 return null
             }
-            val qualified = qualifyCandidatesInTransaction(page.mapNotNull { it.receipt }, scopeMatches)
+            val qualified = qualifyCandidatesInTransaction(page.mapNotNull { it.receipt }, scopeMatches,
+                preferCapture = windowEdges != null)
             val accepted = qualified.samples
+            val captureEdges = windowEdges?.loadPage(accepted.values).orEmpty()
             onQualified(qualified)
             for (candidate in page) {
                 currentCoroutineContext().ensureActive()
-                onCandidate(candidate, accepted[candidate.position.sampleId])
+                val sampleId = candidate.position.sampleId
+                val sample = accepted[sampleId]
+                val withEdge = windowEdges?.withEdge(candidate, sample, captureEdges[sampleId]) ?: candidate
+                onCandidate(withEdge, sample)
             }
             val problem = accumulator.savedPageProblem(qualified.problem)
             if (problem != null) {
@@ -330,7 +343,8 @@ internal class SavedLocationSummaryReader @Inject constructor(
 
     /** Shared finite qualification for full reads and the temporary live continuation. */
     internal suspend fun qualifyCandidatesInTransaction(receipts: List<LocationAcceptedReceiptEntity>,
-        scopeMatches: (RadioContextScope) -> Boolean): SavedLocationQualifiedPage {
+        scopeMatches: (RadioContextScope) -> Boolean,
+        preferCapture: Boolean = false): SavedLocationQualifiedPage {
         val accepted = linkedMapOf<Long, QualifiedRetainedLocationSample>()
         val gaps = linkedSetOf<RadioLocationContextGap>()
         var problem: HistoryProblemReason? = null
@@ -343,7 +357,13 @@ internal class SavedLocationSummaryReader @Inject constructor(
                 qualify(batch.subList(middle, batch.size))
             } else {
                 gaps += read.gaps
-                read.samples.filter { scopeMatches(it.scope) }.forEach { accepted.putIfAbsent(it.sample.id, it) }
+                val matching = read.samples.filter { scopeMatches(it.scope) }
+                if (preferCapture) {
+                    matching.filter { it.scope is RadioContextScope.Session }.forEach {
+                        accepted.putIfAbsent(it.sample.id, it)
+                    }
+                }
+                matching.forEach { accepted.putIfAbsent(it.sample.id, it) }
                 if (read.historyProblem != null) {
                     problem = read.historyProblem
                 }
@@ -390,6 +410,38 @@ private data class SavedLocationCandidate(val receipt: LocationAcceptedReceiptEn
     val position: SavedLocationPosition get() = SavedLocationPosition(timeMs,
         receipt?.sampleId ?: requireNotNull(compatibility).sample.id)
 }
+
+/** A window measures each canonical point once, regardless of overlapping capture and ambient grants. */
+private class SavedWindowCaptureEdges(private val dao: LocationPurposeDao) {
+    private var previous: Pair<Long, SessionContextScope>? = null
+
+    suspend fun loadPage(
+        samples: Collection<QualifiedRetainedLocationSample>,
+    ): Map<Long, LocationCaptureDuplicateEdge> {
+        val captureIds = samples.filter { it.scope is RadioContextScope.Session }.map { it.sample.id }
+        return if (captureIds.isEmpty()) {
+            emptyMap()
+        } else {
+            dao.savedCaptureDuplicateEdges(captureIds).associateBy { it.sampleId }
+        }
+    }
+
+    fun withEdge(candidate: SavedLocationCandidate, sample: QualifiedRetainedLocationSample?,
+        edge: LocationCaptureDuplicateEdge?): SavedLocationCandidate {
+        val owner = (sample?.scope as? RadioContextScope.Session)?.owner
+        val before = previous
+        previous = owner?.let { candidate.position.sampleId to it }
+        val point = candidate.compatibility ?: return candidate
+        return if (edge != null && edge.authorityId == owner?.serviceRunId &&
+            before == (edge.previousSampleId to owner)) {
+            candidate.copy(compatibility = point.copy(duplicatePredecessorId = edge.previousSampleId,
+                lastDuplicateElapsedNanos = edge.lastDuplicateElapsedNanos))
+        } else {
+            candidate
+        }
+    }
+}
+
 internal data class SavedLocationPosition(val timeMs: Long, val sampleId: Long) : Comparable<SavedLocationPosition> {
     override fun compareTo(other: SavedLocationPosition): Int = timeMs.compareTo(other.timeMs).takeIf { it != 0 }
         ?: sampleId.compareTo(other.sampleId)
