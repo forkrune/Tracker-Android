@@ -256,7 +256,12 @@ class DurableSignalBuffer @Inject constructor(
 			val admitted = candidates.filter { candidate ->
 				guard.accepts(candidate.capturedEpoch, candidate.acquiredAtMs)
 			}
-			val existing = admitted.map { it.stagedSignal.signalId }
+			// Only writer-owned sources need existing metadata before admission. The WAL insert
+			// still verifies stable identities and returns the original row on every retry.
+			val existing = admitted.filter { candidate ->
+				val signal = candidate.stagedSignal.signal
+				signal.steps != null || signal.pressure != null
+			}.map { it.stagedSignal.signalId }
 				.chunked(PENDING_IDENTITY_LOOKUP_CHUNK)
 				.flatMap { ids -> pendingSignalDao.getBySignalIds(ids) }
 				.associateBy(PendingSignalEntity::signalId)
@@ -393,8 +398,10 @@ class DurableSignalBuffer @Inject constructor(
 		external: CollectedDataLifecycleSnapshot?,
 		now: Long,
 	): SourceEvidenceState {
-		stateDao.ensure()
-		val current = requireNotNull(stateDao.get())
+		val current = stateDao.get() ?: run {
+			stateDao.ensure()
+			requireNotNull(stateDao.get())
+		}
 		val desiredEpoch = maxOf(current.collectedDataEpoch, external?.epoch ?: current.collectedDataEpoch)
 		val externalRetainedFrom = external?.retainedFromMs
 		val desiredRetainedFrom = listOfNotNull(current.retainedFromMs, externalRetainedFrom)
@@ -404,8 +411,9 @@ class DurableSignalBuffer @Inject constructor(
 			desiredRetainedFrom != current.retainedFromMs
 		) {
 			check(stateDao.updateLifecycle(desiredEpoch, desiredRetainedFrom, now) == 1)
+			return requireNotNull(stateDao.get())
 		}
-		return requireNotNull(stateDao.get())
+		return current
 	}
 
 	private fun SourceEvidenceState.accepts(capturedEpoch: Long, acquiredAtMs: Long): Boolean {

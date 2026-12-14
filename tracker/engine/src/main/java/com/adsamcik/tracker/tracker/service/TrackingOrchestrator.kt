@@ -38,6 +38,7 @@ import com.adsamcik.tracker.tracker.control.TrackingControlShadow
 import com.adsamcik.tracker.tracker.control.TrackingDecisionFeatureFlags
 import com.adsamcik.tracker.tracker.data.TrackingClockDomain
 import com.adsamcik.tracker.tracker.data.collection.LocationCanonicalCurationContext
+import com.adsamcik.tracker.tracker.data.collection.LocationCanonicalCurationState
 import com.adsamcik.tracker.tracker.data.collection.TrackingCycle
 import com.adsamcik.tracker.tracker.data.collection.isLocationObservationOnly
 import com.adsamcik.tracker.tracker.data.session.toSnapshot
@@ -67,6 +68,7 @@ import com.adsamcik.tracker.tracker.source.location.LocationWalAcquisitionMetada
 import com.adsamcik.tracker.tracker.source.location.ProtectedLocationCanonicalReceipt
 import com.adsamcik.tracker.tracker.source.location.ProtectedLocationCanonicalWriteResult
 import com.adsamcik.tracker.tracker.source.location.ProtectedLocationCanonicalWriter
+import com.adsamcik.tracker.tracker.source.location.ProtectedLocationCommittedCurationState
 import com.adsamcik.tracker.tracker.source.location.ProtectedLocationPreparedCanonicalOutput
 import com.adsamcik.tracker.tracker.source.location.prepareProtectedLocationCanonicalCurationState
 import com.adsamcik.tracker.tracker.source.location.loadPreparedProtectedLocationCanonicalCurationState
@@ -592,9 +594,19 @@ internal class TrackingOrchestrator(
 				"LOCATION_CANONICAL_PENDING_COMMIT",
 			)
 		}
-		when (val receipt = appDatabase.withTransaction {
-			appDatabase.readProtectedLocationCanonicalReceipt(command, acquisitionMetadata)
-		}) {
+		val preflight = try {
+			readCanonicalLocationPreflight(command, acquisitionMetadata, historical)
+		} catch (cancelled: CancellationException) {
+			throw cancelled
+		} catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+			return ProtectedLocationCanonicalWriteResult.Failed(
+				failure::class.java.simpleName.ifBlank {
+					"LOCATION_CANONICAL_PREPARED_STATE_FAILED"
+				},
+				terminal = false,
+			)
+		}
+		return when (val receipt = preflight.receipt) {
 			is ProtectedLocationCanonicalReceipt.Complete -> {
 				if (!historical) {
 					applyCommittedProtectedLocationCuration(
@@ -603,21 +615,54 @@ internal class TrackingOrchestrator(
 						receipt.curationState,
 					)
 				}
-				return ProtectedLocationCanonicalWriteResult.Committed
+				ProtectedLocationCanonicalWriteResult.Committed
 			}
 			is ProtectedLocationCanonicalReceipt.Invalid ->
-				return ProtectedLocationCanonicalWriteResult.Failed(
+				ProtectedLocationCanonicalWriteResult.Failed(
 					receipt.reason,
 					terminal = true,
 				)
-			is ProtectedLocationCanonicalReceipt.Incomplete -> Unit
+			is ProtectedLocationCanonicalReceipt.Incomplete -> {
+				preflight.liveCheckpoint?.let { checkpoint ->
+					seedCommittedProtectedLocationCurationIfNeeded(locationComponent, checkpoint)
+				}
+				prepareCanonicalLocationDecision(
+					context, command, acquisitionMetadata, pipeline, persistence, locationComponent,
+					preflight.preparedStateBefore ?: locationComponent.snapshotCanonicalState(), historical,
+				)
+			}
 		}
-		if (!historical) {
-			seedCommittedProtectedLocationCurationIfNeeded()
+	}
+
+	private data class CanonicalLocationPreflight(
+		val receipt: ProtectedLocationCanonicalReceipt,
+		val preparedStateBefore: LocationCanonicalCurationState? = null,
+		val liveCheckpoint: ProtectedLocationCommittedCurationState? = null,
+	)
+
+	/** Read the receipt and, when needed, the replay/curation inputs from one Room snapshot. */
+	private suspend fun readCanonicalLocationPreflight(
+		command: LocationCapturedFactCommand,
+		acquisitionMetadata: LocationWalAcquisitionMetadata,
+		historical: Boolean,
+	): CanonicalLocationPreflight = appDatabase.withTransaction {
+		val receipt = appDatabase.readProtectedLocationCanonicalReceipt(command, acquisitionMetadata)
+		if (receipt !is ProtectedLocationCanonicalReceipt.Incomplete) {
+			return@withTransaction CanonicalLocationPreflight(receipt)
 		}
-		return prepareCanonicalLocationDecision(
-			context, command, acquisitionMetadata, pipeline, persistence, locationComponent, historical,
-		)
+		val liveCheckpoint = if (historical) null else {
+			appDatabase.loadProtectedLocationCommittedCurationState(
+				command.authority.logicalTrackingId.value,
+				command.authority.serviceRunId.value,
+			)
+		}
+		val stateBefore = appDatabase.loadPreparedProtectedLocationCanonicalCurationState(command)
+			?.stateBefore ?: if (historical) {
+				appDatabase.loadProtectedLocationCanonicalCurationState(command)
+			} else {
+				null
+			}
+		CanonicalLocationPreflight(receipt, stateBefore, liveCheckpoint)
 	}
 
 	@Suppress("LongParameterList")
@@ -628,29 +673,9 @@ internal class TrackingOrchestrator(
 		pipeline: ProcessorPipeline,
 		persistence: PersistenceProcessor,
 		locationComponent: LocationTrackerComponent,
+		curationStateBefore: LocationCanonicalCurationState,
 		historical: Boolean,
 	): ProtectedLocationCanonicalWriteResult {
-		val curationStateBefore = try {
-			appDatabase.withTransaction {
-				appDatabase.loadPreparedProtectedLocationCanonicalCurationState(command)
-					?.stateBefore
-					?: if (historical) {
-						appDatabase.loadProtectedLocationCanonicalCurationState(command)
-					} else {
-						null
-					}
-			} ?: locationComponent.snapshotCanonicalState()
-		} catch (cancelled: CancellationException) {
-			throw cancelled
-		} catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-			// Report unavailable saved curation state through the canonical writer result; cancellation escapes.
-			return ProtectedLocationCanonicalWriteResult.Failed(
-				failure::class.java.simpleName.ifBlank {
-					"LOCATION_CANONICAL_PREPARED_STATE_FAILED"
-				},
-				terminal = false,
-			)
-		}
 		val curationContext = try {
 			acquisitionMetadata.toCanonicalCurationContext(
 				curationStateBefore,
@@ -833,12 +858,17 @@ internal class TrackingOrchestrator(
 		val binding = pendingPresentationBinding ?: return
 		val component = dataComponentList.filterIsInstance<LocationTrackerComponent>()
 			.singleOrNull() ?: return
-		val checkpoint = appDatabase.withTransaction {
-			appDatabase.loadProtectedLocationCommittedCurationState(
-				binding.logicalTrackingId,
-				binding.serviceRunId,
-			)
-		} ?: return
+		val checkpoint = appDatabase.loadProtectedLocationCommittedCurationState(
+			binding.logicalTrackingId,
+			binding.serviceRunId,
+		) ?: return
+		seedCommittedProtectedLocationCurationIfNeeded(component, checkpoint)
+	}
+
+	private fun seedCommittedProtectedLocationCurationIfNeeded(
+		component: LocationTrackerComponent,
+		checkpoint: ProtectedLocationCommittedCurationState,
+	) {
 		val seededThrough = protectedLocationCurationSeededThroughOrdinal
 		if (seededThrough != null && seededThrough >= checkpoint.committedThroughOrdinal) return
 		applyCommittedProtectedLocationCuration(
@@ -851,7 +881,7 @@ internal class TrackingOrchestrator(
 	private fun applyCommittedProtectedLocationCuration(
 		component: LocationTrackerComponent,
 		committedThroughOrdinal: Long,
-		state: com.adsamcik.tracker.tracker.data.collection.LocationCanonicalCurationState,
+		state: LocationCanonicalCurationState,
 	) {
 		val current = component.snapshotCanonicalState()
 		if (!current.isAheadOf(state)) {

@@ -844,6 +844,25 @@ class PersistenceProcessorTest {
 	inner class TransactionalPersist {
 
 		@Test
+		fun `protected Location flush skips empty checkpoint work and retries mixed pending writes`() = runTest {
+			processor.onStart(ProcessorContext(startTimestamp = EpochMs(0L)))
+			processor.flushProtectedLocationCanonicalHandoff() shouldBe true
+			coVerify(exactly = 0) { durableBuffer.checkpointWithAdmission(any()) }
+
+			processor.onSignal(signalWithCells(location = signalWithLocation().location))
+			processor.checkpointStagedSignals() shouldBe true
+			coEvery { cellDao.insert(any<Collection<CellSample>>()) } throws RuntimeException("write failed")
+			processor.flushProtectedLocationCanonicalHandoff() shouldBe false
+			coVerify(exactly = 0) { pendingSignalDao.deleteByIds(any()) }
+
+			coEvery { cellDao.insert(any<Collection<CellSample>>()) } returns emptyList()
+			processor.flushProtectedLocationCanonicalHandoff() shouldBe true
+			coVerify(exactly = 1) { pendingSignalDao.deleteByIds(listOf(1L)) }
+			processor.flushProtectedLocationCanonicalHandoff() shouldBe true
+			coVerify(exactly = 1) { pendingSignalDao.deleteByIds(any()) }
+		}
+
+		@Test
 		fun `successful flush acknowledges exactly the checkpointed WAL ids`() = runTest {
 		coEvery { durableBuffer.checkpointWithAdmission(any()) } coAnswers {
 				completeCheckpoint(listOf(10L, 11L), firstArg())

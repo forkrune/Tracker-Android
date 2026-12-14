@@ -273,7 +273,8 @@ class PersistenceProcessor @Inject internal constructor(
 	}
 
 	/** Caller must hold the live orchestrator's component mutex. */
-	internal suspend fun flushProtectedLocationCanonicalHandoff(): Boolean = flushAll()
+	internal suspend fun flushProtectedLocationCanonicalHandoff(): Boolean =
+		(!commitStatusUnknown && !hasRetainedInMemoryState()) || flushAll()
 
 	/**
 	 * Runs the Steps writer authority change only after the legacy producer has fully stopped.
@@ -1034,9 +1035,11 @@ class PersistenceProcessor @Inject internal constructor(
 		authoritativeLifecycle: CollectedDataLifecycleSnapshot?,
 	): SourceEvidenceState? {
 		val stateDao = sourceEvidenceStateDao ?: return null
-		stateDao.ensure()
-		val current = requireNotNull(stateDao.get()) {
-			"Source-evidence lifecycle guard disappeared inside transaction"
+		val current = stateDao.get() ?: run {
+			stateDao.ensure()
+			requireNotNull(stateDao.get()) {
+				"Source-evidence lifecycle guard disappeared inside transaction"
+			}
 		}
 		val desiredEpoch = maxOf(
 			current.collectedDataEpoch,
@@ -1057,10 +1060,11 @@ class PersistenceProcessor @Inject internal constructor(
 			) == 1) {
 				"Unable to synchronize source-evidence lifecycle guard"
 			}
+			return requireNotNull(stateDao.get()) {
+				"Source-evidence lifecycle guard disappeared after synchronization"
+			}
 		}
-		return requireNotNull(stateDao.get()) {
-			"Source-evidence lifecycle guard disappeared after synchronization"
-		}
+		return current
 	}
 
 	/** Captures DataStore state before acquiring the Room transaction that consumes it. */

@@ -2566,21 +2566,80 @@ class RoomDurableSourceIngressTest {
 	}
 
 	@Test
-	fun `delivery persists fresh units while omitting stale units`() = runTest {
+	fun `delivery narrows each unit by age and by its observed authorization members`() = runTest {
 		database.openHelper.writableDatabase.execSQL(
-			"UPDATE source_demand SET maximum_age_ms = 0 " +
-				"WHERE demand_id IN ('control-sibling-demand', 'session-demand')",
+			"UPDATE source_demand SET maximum_age_ms = 1 WHERE demand_id = 'session-demand'",
 		)
+		database.openHelper.writableDatabase.execSQL(
+			"UPDATE source_demand SET maximum_age_ms = 2 WHERE demand_id = 'control-sibling-demand'",
+		)
+		val brokerDao = database.sourceBrokerDao()
+		val prior = brokerDao.latestAuthorization(SourceKind.ACTIVITY.stableCode, 1L)
+		brokerDao.insertAuthorizations(prior.map { member ->
+			member.copy(
+				authorizationRevision = 2L,
+				effectiveElapsedRealtimeNanos = 1_000_102L,
+				effectiveWallTimeMs = 101L,
+				consumerId = if (member.purpose == SourceBrokerPurpose.SESSION_CAPTURE) {
+					"foreign"
+				} else {
+					member.consumerId
+				},
+			)
+		})
+		val receipt = 2_000_101L
 		val delivery = delivery(
-			candidate(sequence = 1L, observedElapsedNanos = 100L, receivedElapsedNanos = 101L),
-			candidate(sequence = 2L, observedElapsedNanos = 101L, receivedElapsedNanos = 101L),
+			candidate(sequence = 1L, observedElapsedNanos = 100L, receivedElapsedNanos = receipt),
+			candidate(sequence = 2L, observedElapsedNanos = 101L, receivedElapsedNanos = receipt),
+			candidate(sequence = 3L, observedElapsedNanos = 1_000_101L, receivedElapsedNanos = receipt),
+			candidate(sequence = 4L, observedElapsedNanos = 1_000_102L, receivedElapsedNanos = receipt),
 		)
 
 		val admitted = subject.admit(delivery).shouldBeInstanceOf<DeliveryAdmissionResult.Admitted>()
 
-		admitted.units.map { unit -> unit.unitIndex } shouldBe listOf(1)
-		val stored = subject.committedBatch(0L, 10).single().evidence
-		stored.observedElapsedRealtimeNanos shouldBe 101L
+		admitted.units.map { it.unitIndex } shouldBe listOf(1, 2, 3)
+		val stored = database.sourceEventWalDao().eventsAfter(0L, 10)
+		stored.map { it.authorizationRevision } shouldBe listOf(1L, 1L, 2L)
+		stored.map { it.authorizationPurposeEligibilityMask } shouldBe listOf(
+			SourceBrokerPurpose.MASK_CONTROL_AUTOSTART,
+			TEST_ELIGIBILITY_MASK,
+			SourceBrokerPurpose.MASK_CONTROL_AUTOSTART,
+		)
+		stored.map { it.logicalTrackingId } shouldBe listOf(null, TEST_SESSION_ID, null)
+	}
+
+	@Test
+	fun `new delivery observes a committed capture fence and changed freshness terms`() = runTest {
+		val first = subject.admit(delivery(
+			candidate(sequence = 1L),
+			candidate(sequence = 2L, observedElapsedNanos = 101L),
+		)).shouldBeInstanceOf<DeliveryAdmissionResult.Admitted>()
+		database.sourceProjectionStateDao().fenceProductLaneCaptureAdmission(
+			sourceKind = SourceKind.ACTIVITY.stableCode,
+			bindingGeneration = 1L,
+			projectionId = SourceDestinationOwnerEntity.ACTIVITY_FACT_PROJECTION_ID,
+			projectionVersion = 1,
+			cutoffOrdinal = first.units.last().admissionOrdinal,
+			updatedAtMs = 150L,
+		) shouldBe 1
+		val next = delivery(
+			candidate(sequence = 3L, observedElapsedNanos = 102L),
+			candidate(sequence = 4L, observedElapsedNanos = 103L),
+		).copy(identity = sourceDeliveryIdentity("provider-delivery-2".encodeToByteArray()))
+
+		subject.admit(next) shouldBe DeliveryAdmissionResult.PermanentFailure(
+			AdmissionFailureCode.CAPTURE_ADMISSION_CLOSED,
+		)
+		database.openHelper.writableDatabase.execSQL(
+			"UPDATE source_demand SET maximum_age_ms = 0 WHERE demand_id = 'session-demand'",
+		)
+		val admitted = subject.admit(next).shouldBeInstanceOf<DeliveryAdmissionResult.Admitted>()
+
+		admitted.units.map { it.sourceSequence } shouldBe listOf(2L, 3L)
+		val stored = database.sourceEventWalDao().eventsAfter(first.units.last().admissionOrdinal, 10)
+		stored.map { it.authorizationPurposeEligibilityMask } shouldBe
+			List(2) { SourceBrokerPurpose.MASK_CONTROL_AUTOSTART }
+		stored.map { it.logicalTrackingId } shouldBe listOf(null, null)
 	}
 
 	@Test

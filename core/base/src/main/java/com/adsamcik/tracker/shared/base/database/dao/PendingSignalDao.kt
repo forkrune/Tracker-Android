@@ -64,14 +64,18 @@ interface PendingSignalDao {
 			"A pending-signal admission batch cannot contain duplicate signalIds"
 		}
 
-		insertAllIgnoringSignalIdConflicts(signals)
-		val resolvedRows = mutableListOf<PendingSignalEntity>()
-		for (signalIdChunk in signalIds.chunked(MAX_SIGNAL_IDS_PER_LOOKUP)) {
-			resolvedRows += getBySignalIds(signalIdChunk)
-		}
-		val resolvedBySignalId = resolvedRows.associateBy(PendingSignalEntity::signalId)
+		val insertedIds = insertAllIgnoringSignalIdConflicts(signals)
+		check(insertedIds.size == signals.size) { "Pending signal insert returned an unexpected row count" }
+		val conflictedSignalIds = signalIds.filterIndexed { index, _ -> insertedIds[index] == -1L }
+		val resolvedBySignalId = conflictedSignalIds.chunked(MAX_SIGNAL_IDS_PER_LOOKUP)
+			.flatMap { getBySignalIds(it) }
+			.associateBy(PendingSignalEntity::signalId)
 
-		return signals.map { candidate ->
+		return signals.mapIndexed { index, candidate ->
+			val insertedId = insertedIds[index]
+			// Room binds every column, and the pending-row triggers only validate writer ownership.
+			// The generated ID is the only value a successful insert adds to the candidate.
+			if (insertedId != -1L) return@mapIndexed candidate.copy(id = insertedId)
 			val resolved = requireNotNull(resolvedBySignalId[candidate.signalId]) {
 				"Unable to resolve admitted pending signal ${candidate.signalId}"
 			}

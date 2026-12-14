@@ -17,6 +17,7 @@ import com.adsamcik.tracker.shared.base.database.data.SourceBrokerPurpose
 import com.adsamcik.tracker.shared.base.database.data.SourceDestinationOwnerEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceEventWalEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceProductProjectionLaneEntity
+import com.adsamcik.tracker.shared.base.database.data.SourceProjectionFailureEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceServiceRunEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceSessionCompletenessEntity
 import com.adsamcik.tracker.shared.base.database.dao.recordFullDeletion
@@ -691,6 +692,48 @@ class ProtectedLocationCanonicalHandoffTest {
 		assertEquals(ADMISSION_ORDINAL + 2L, complete.lastCommittedOrdinal)
 		assertEquals(2, complete.acceptedSamplesCommitted)
 		assertEquals(2, writer.writeCount)
+	}
+
+	@Test
+	fun `terminal failure arriving during a candidate page stops before its later Location`() = runTest {
+		val first = command()
+		val failedOrdinal = ADMISSION_ORDINAL + 1L
+		val laterOrdinal = failedOrdinal + 1L
+		val later = command(eventId = "location-after-failure", admissionOrdinal = laterOrdinal, sourceSequence = 1L)
+		insertWal(first)
+		insertOtherSourceEvent(failedOrdinal)
+		insertWal(later)
+		installDrainEndpointAuthority(laterOrdinal)
+		updateDrainCompleteness(laterOrdinal, 1L)
+		val writer = ReceiptWriter(database, accepted = true, afterCommit = {
+			database.sourceProjectionStateDao().saveFailure(
+				SourceProjectionFailureEntity(
+					projectionId = ProtectedLocationCanonicalHandoff.WRITER_ID,
+					projectionVersion = ProtectedLocationCanonicalHandoff.WRITER_VERSION,
+					admissionOrdinal = failedOrdinal,
+					attemptCount = 1,
+					failureCode = "TEST_INTERIOR_TERMINAL_FAILURE",
+					terminal = true,
+					lastAttemptAtMs = WALL_TIME_MS,
+				),
+			)
+		})
+		val known = listOf(first, later).associateBy { it.mutation.identity.sourceEventId }
+		val handoff = ProtectedLocationCanonicalHandoff(database, ProtectedLocationWalQualifier { eventId ->
+			LocationWalAdapterResult.Evaluated(
+				LocationObservationQualification.Qualified(known.getValue(eventId)), TEST_ACQUISITION_METADATA,
+			)
+		}, writer)
+
+		val result = assertIs<ProtectedLocationCanonicalDrainResult.Failed>(
+			handoff.drainThrough(LOGICAL_ID, RUN_ID, laterOrdinal),
+		)
+		assertEquals(ADMISSION_ORDINAL, result.lastCommittedOrdinal)
+		assertEquals(failedOrdinal, result.failedOrdinal)
+		assertEquals("TEST_INTERIOR_TERMINAL_FAILURE", result.failureCode)
+		assertTrue(result.terminal)
+		assertEquals(1, writer.writeCount)
+		assertNull(database.locationObservationDao().getBySourceEventId(later.mutation.identity.sourceEventId.value))
 	}
 
 	@Test

@@ -331,7 +331,7 @@ internal class LocationWalQualificationAdapter @Inject constructor(
 private data class LocationDeliveryKey(val epoch: Long, val clock: String, val identity: String)
 private class LocationDeliverySnapshot {
 	var key: LocationDeliveryKey? = null
-	var units: List<LocationPhysicalEvidence> = emptyList()
+	var unitsByEventId: Map<String, LocationPhysicalEvidence> = emptyMap()
 }
 
 internal fun rejectLocation(reason: LocationWalAdapterRejection): Nothing =
@@ -357,6 +357,12 @@ private class LocationWalPhysicalEvidenceReader {
 		eventId: SourceEventId,
 		snapshot: LocationDeliverySnapshot,
 	): LocationPhysicalEvidence {
+		// Siblings in this Room transaction were already read and authenticated together.
+		// Sequence identity is still checked when a sibling is selected for qualification.
+		snapshot.unitsByEventId[eventId.value]?.let { sibling ->
+			authenticateSelectedSequence(database.sourceEventWalDao(), sibling.wal)
+			return sibling
+		}
 		val wal = loadSelected(database, eventId)
 		val deliveryIdentity = authenticatedDeliveryIdentity(wal)
 		val deliveryUnitIndex = wal.deliveryUnitIndex
@@ -375,10 +381,12 @@ private class LocationWalPhysicalEvidenceReader {
 			val decodedDelivery = decodeAndAuthenticateDelivery(payloadCodec, delivery, wal)
 				?: reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
 			authenticateCompleteDeliveryIdentity(decodedDelivery, deliveryUnitCount, deliveryIdentity)
-			snapshot.units = decodedDelivery.map { LocationPhysicalEvidence(it.wal, it.payload, deliveryIdentity) }
+			snapshot.unitsByEventId = decodedDelivery.associate { unit ->
+				unit.wal.eventId to LocationPhysicalEvidence(unit.wal, unit.payload, deliveryIdentity)
+			}
 			snapshot.key = key
 		}
-		val selected = snapshot.units.singleOrNull { it.wal.deliveryUnitIndex == deliveryUnitIndex }
+		val selected = snapshot.unitsByEventId[eventId.value]
 			?: reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
 		if (!selected.wal.hasSamePersistedValueAs(wal)) {
 			reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
@@ -479,6 +487,9 @@ private class LocationWalPhysicalEvidenceReader {
 		val deliveryPreflight = loadDeliveryPreflight(
 			walDao, wal, deliveryIdentity, deliveryUnitIndex, deliveryUnitCount,
 		)
+		if (deliveryPreflight.size == 1 && deliveryPreflight.single().payloadBytes == wal.payload.size.toLong()) {
+			return listOf(wal)
+		}
 		val delivery = walDao.deliveryEventsWithBoundedPayload(
 			sourceKind = LOCATION_SOURCE,
 			collectedDataEpoch = wal.capturedCollectedDataEpoch,

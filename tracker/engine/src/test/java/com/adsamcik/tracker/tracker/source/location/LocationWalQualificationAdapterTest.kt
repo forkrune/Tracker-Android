@@ -229,7 +229,7 @@ class LocationWalQualificationAdapterTest {
 		assertIs<ProtectedLocationCanonicalDrainResult.Complete>(
 			ProtectedLocationCanonicalHandoff(database, subject, writer).drainThrough(LOGICAL_ID, RUN_ID, ordinal))
 		assertEquals(1, preliminaryDecodes)
-		assertEquals(2, preliminaryBlobQueries)
+		assertEquals(1, preliminaryBlobQueries)
 		assertEquals(1, counting.decodes, "Only immutable parsing may survive between snapshots")
 		assertTrue(counting.encodes > preliminaryEncodes, "The writer must still revalidate fresh WAL bytes")
 		assertEquals(1L, database.locationSampleDao().countAll())
@@ -252,7 +252,7 @@ class LocationWalQualificationAdapterTest {
 		}
 		assertEquals(rows.map { it.eventId }.toSet(), qualified.keys)
 		assertEquals(3, counting.decodes)
-		assertEquals(4, walPayloadQueries.size, "Three selected rows and one bounded sibling delivery")
+		assertEquals(2, walPayloadQueries.size, "One selected row and one bounded sibling delivery")
 		assertEquals(2, manifestQueries.size, "One timeline header read and one source-membership read")
 		val dispatchers = TestDispatchersProvider(Dispatchers.Unconfined)
 		val writer = ProtectedLocationOfflineCanonicalWriter(context, database, dispatchers,
@@ -308,12 +308,16 @@ class LocationWalQualificationAdapterTest {
 			val observedWriter = ProtectedLocationCanonicalWriter { command, metadata ->
 				writer.write(command, metadata).also(writes::add)
 			}
+			walCoveringQueries.clear()
 			val drained = ProtectedLocationCanonicalHandoff(database, subject, observedWriter)
 				.drainThrough(LOGICAL_ID, RUN_ID, rows.last().admissionOrdinal)
 			val result = assertIs<ProtectedLocationCanonicalDrainResult.Complete>(drained,
 				"Real live handoff: $drained; writer results: $writes")
 			assertEquals(3, result.observationsCommitted)
 			assertEquals(rows.last().admissionOrdinal, result.lastCommittedOrdinal)
+			assertEquals(1, walCoveringQueries.count {
+				it.startsWith("SELECT event_id, admission_ordinal FROM source_event_wal WHERE source_kind")
+			}, "One payload-free candidate page for the admitted delivery")
 			assertTrue(rows.all { database.locationObservationDao().getBySourceEventId(it.eventId) != null })
 			assertTrue(rows.all { database.locationObservationDecisionDao().getBySourceEventId(it.eventId) != null })
 			assertEquals(0, database.pendingSignalDao().countAll())
@@ -1802,7 +1806,7 @@ class LocationWalQualificationAdapterTest {
 
 		val evaluated = assertIs<LocationWalAdapterResult.Evaluated>(subject.qualify(EVENT_ID))
 		assertIs<LocationObservationQualification.Qualified>(evaluated.qualification)
-		assertEquals(2, walPayloadQueries.size)
+		assertEquals(1, walPayloadQueries.size)
 		assertTrue(walPayloadQueries.all { "LENGTH(payload) <=" in it })
 		assertPayloadFreeCoveringReads()
 	}

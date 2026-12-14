@@ -628,6 +628,9 @@ class TrackingOrchestratorIntegrationTest {
 				chain.write(live, PROTECTED_LOCATION_ACQUISITION) shouldBe ProtectedLocationCanonicalWriteResult.Committed
 				chain.write(old, PROTECTED_LOCATION_ACQUISITION) shouldBe ProtectedLocationCanonicalWriteResult.Committed
 				chain.write(old, PROTECTED_LOCATION_ACQUISITION) shouldBe ProtectedLocationCanonicalWriteResult.Committed
+				assertIs<ProtectedLocationCanonicalWriteResult.Failed>(
+					chain.write(live, PROTECTED_LOCATION_ACQUISITION.copy(policyName = "mismatched-policy")),
+				).terminal shouldBe true
 				chain.write(next, PROTECTED_LOCATION_ACQUISITION) shouldBe ProtectedLocationCanonicalWriteResult.Committed
 			}
 			for (command in listOf(old, live, next)) {

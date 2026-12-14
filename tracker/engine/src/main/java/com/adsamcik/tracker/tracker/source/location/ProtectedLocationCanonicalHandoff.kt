@@ -6,9 +6,9 @@ import android.location.Location
 import androidx.room.withTransaction
 import com.adsamcik.tracker.shared.base.Time
 import com.adsamcik.tracker.shared.base.database.AppDatabase
-import com.adsamcik.tracker.shared.base.database.dao.SourceEventWalPayloadPreflightRow
 import com.adsamcik.tracker.shared.base.database.dao.SourceEventContinuityRow
 import com.adsamcik.tracker.shared.base.database.dao.SourceEventProjectionEligibilityRow
+import com.adsamcik.tracker.shared.base.database.dao.SourceProjectionEventIdentityRow
 import com.adsamcik.tracker.shared.base.database.data.SourceEventWalEntity
 import com.adsamcik.tracker.shared.base.database.data.LocationObservation
 import com.adsamcik.tracker.shared.base.database.data.LocationObservationDecision
@@ -750,6 +750,9 @@ internal class ProtectedLocationCanonicalHandoff(
 		var accepted = 0
 		var rejected = 0
 		var lifecycleSettled = 0
+		// Only scheduling identities survive a commit. Each ordinal still rechecks failure and lane
+		// authority, qualifies its own evidence, and advances the cursor after its own receipt.
+		val candidates = ArrayDeque<SourceProjectionEventIdentityRow>()
 		while (cursor < targetAdmissionOrdinal) {
 			val next = try {
 				database.withTransaction {
@@ -761,14 +764,15 @@ internal class ProtectedLocationCanonicalHandoff(
 							cursor,
 							targetAdmissionOrdinal,
 						)
-					val candidate = database.sourceEventWalDao()
-						.sourceProjectionEventsAfterThrough(
+					if (candidates.isEmpty()) {
+						candidates.addAll(database.sourceEventWalDao().sourceProjectionEventsAfterThrough(
 							sourceKind = SOURCE_LOCATION,
 							afterOrdinal = cursor,
 							throughOrdinal = targetAdmissionOrdinal,
-							limit = 1,
-						)
-						.singleOrNull()
+							limit = CANDIDATE_PAGE_SIZE,
+						))
+					}
+					val candidate = candidates.firstOrNull()
 					if (terminal != null &&
 						(candidate == null || terminal.admissionOrdinal < candidate.admissionOrdinal)
 					) {
@@ -802,12 +806,15 @@ internal class ProtectedLocationCanonicalHandoff(
 							lifecycleSettled,
 						)
 					} else {
+						candidates.removeFirst()
 						ProtectedLocationNext.Candidate(
 							eventId = candidate.eventId,
 							admissionOrdinal = candidate.admissionOrdinal,
 						)
 					}
 				}
+			} catch (cancelled: CancellationException) {
+				throw cancelled
 			} catch (changed: ProtectedLocationAuthorityChangedException) {
 				return ProtectedLocationCanonicalDrainResult.AuthorityChanged(cursor, changed.reason)
 			} catch (failure: Exception) {
@@ -911,7 +918,6 @@ internal class ProtectedLocationCanonicalHandoff(
 		expectedLogicalTrackingId: String?,
 		expectedServiceRunId: String?,
 	): ProtectedLocationCandidateEffect {
-		val preflight = database.sourceEventWalDao().payloadPreflightByEventId(candidate.eventId)
 		val purposes = qualifyWithBoundaryRecovery(SourceEventId(candidate.eventId))
 		val ambient = purposes.ambient
 		if (ambient is LocationAmbientQualification.Qualified &&
@@ -930,7 +936,7 @@ internal class ProtectedLocationCanonicalHandoff(
 		}
 		return when (adapted) {
 			is LocationWalAdapterResult.Rejected ->
-				processRejectedAdapter(initialLane, expectedCursor, candidate, preflight, adapted, ambient)
+				processRejectedAdapter(initialLane, expectedCursor, candidate, adapted, ambient)
 			is LocationWalAdapterResult.Evaluated -> processEvaluatedCandidate(
 				initialLane, expectedCursor, candidate, adapted, ambient, expectedLogicalTrackingId, expectedServiceRunId,
 			)
@@ -954,7 +960,6 @@ internal class ProtectedLocationCanonicalHandoff(
 		initialLane: SourceProductProjectionLaneEntity,
 		expectedCursor: Long,
 		candidate: ProtectedLocationNext.Candidate,
-		preflight: SourceEventWalPayloadPreflightRow?,
 		adapted: LocationWalAdapterResult.Rejected,
 		ambient: LocationAmbientQualification,
 	): ProtectedLocationCandidateEffect {
@@ -967,7 +972,7 @@ internal class ProtectedLocationCanonicalHandoff(
 			return processAmbientCandidate(initialLane, expectedCursor, candidate, ambient.command)
 		}
 		if (adapted.reason.isLifecycleSettlement() &&
-			settleLifecycleRejection(initialLane, expectedCursor, candidate, preflight, adapted.reason)
+			settleLifecycleRejection(initialLane, expectedCursor, candidate, adapted.reason)
 		) {
 			return ProtectedLocationCandidateEffect.LifecycleSettled(candidate.admissionOrdinal)
 		}
@@ -1318,7 +1323,15 @@ internal class ProtectedLocationCanonicalHandoff(
 		canonicalReceipt: ProtectedLocationCanonicalReceipt.Complete,
 	): Long? {
 		database.recordLocationCapturePurposeInCurrentTransaction(command, canonicalReceipt)
-		val ambient = qualifier.qualifyAmbient(command.mutation.identity.sourceEventId)
+		// A fresh covering read rules out a sibling purpose without rematerializing the delivery.
+		val eligibility = database.sourceEventWalDao().projectionEligibilityByAdmissionOrdinal(throughOrdinal)
+		val ambient = if (eligibility != null &&
+			eligibility.authorizationPurposeEligibilityMask and SourceBrokerPurpose.MASK_AMBIENT_PRODUCT != 0L
+		) {
+			qualifier.qualifyAmbient(command.mutation.identity.sourceEventId)
+		} else {
+			LocationAmbientQualification.NotEligible
+		}
 		if (ambient is LocationAmbientQualification.Qualified && canonicalReceipt.acceptedSample != null) {
 			database.recordLocationAmbientPurpose(ambient.command, canonicalReceipt.acceptedSample)
 		}
@@ -1350,7 +1363,6 @@ internal class ProtectedLocationCanonicalHandoff(
 		initialLane: SourceProductProjectionLaneEntity,
 		expectedCursor: Long,
 		candidate: ProtectedLocationNext.Candidate,
-		preflight: SourceEventWalPayloadPreflightRow?,
 		reason: LocationWalAdapterRejection,
 	): Boolean = database.withTransaction {
 		requireExactLane(initialLane, expectedCursor)
@@ -1358,7 +1370,7 @@ internal class ProtectedLocationCanonicalHandoff(
 		val settled = when (reason) {
 			LocationWalAdapterRejection.DELETED_EVIDENCE ->
 				candidate.admissionOrdinal <= state.deletedSourceEventHighWaterOrdinal ||
-					preflight?.let {
+					database.sourceEventWalDao().payloadPreflightByEventId(candidate.eventId)?.let {
 						it.capturedCollectedDataEpoch != state.collectedDataEpoch
 					} == true
 			LocationWalAdapterRejection.RETAINED_EVIDENCE -> state.retainedFromMs != null
@@ -1528,6 +1540,7 @@ internal class ProtectedLocationCanonicalHandoff(
 			SourceDestinationOwnerEntity.LOCATION_CANONICAL_HANDOFF_BINDING_GENERATION
 		const val MANUAL_CAPTURE_MODE_MASK = 1L
 		private const val SOURCE_LOCATION = SourceDestinationOwnerEntity.SOURCE_LOCATION
+		private const val CANDIDATE_PAGE_SIZE = 32
 		private const val CONTINUITY_PAGE_SIZE = 256
 		private const val BACKGROUND_PASS_ORDINALS = 128L
 	}

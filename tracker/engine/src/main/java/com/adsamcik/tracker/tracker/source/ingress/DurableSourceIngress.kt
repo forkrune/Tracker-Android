@@ -870,6 +870,10 @@ class RoomDurableSourceIngress @Inject constructor(
 
 				val authorized = mutableListOf<AuthorizedDeliveryUnit>()
 				val captureAuthorities = mutableMapOf<CaptureSessionKey, CaptureSessionAuthority>()
+				// These rows and the product lane stay stable in this transaction. Each unit still
+				// resolves its own observed-time authorization, freshness, and capture eligibility.
+				val cachedDemandRows = if (encodedUnits.size > 1) mutableMapOf<String, SourceDemandEntity?>() else null
+				var captureAdmissionExecutable: Boolean? = null
 				var emptyDeliveryFailure = AdmissionFailureCode.STALE_SOURCE_POLICY
 				for (unit in encodedUnits) {
 					val evidence = unit.sourceUnit.evidence
@@ -1056,10 +1060,11 @@ class RoomDurableSourceIngress @Inject constructor(
 						qualifiedTimeAuthorization.takeIf { radioItems?.items?.unionIndexes?.isNotEmpty() == true }
 					} else {
 						qualifiedTimeAuthorization.qualifiedForFreshness(
-						brokerDao = brokerDao,
-						observedElapsedRealtimeNanos = evidence.observedElapsedRealtimeNanos,
-						receivedElapsedRealtimeNanos = evidence.receivedElapsedRealtimeNanos,
-					)
+							brokerDao = brokerDao,
+							observedElapsedRealtimeNanos = evidence.observedElapsedRealtimeNanos,
+							receivedElapsedRealtimeNanos = evidence.receivedElapsedRealtimeNanos,
+							cachedDemandRows = cachedDemandRows,
+						)
 					}
 					if (authorization == null) {
 						emptyDeliveryFailure = AdmissionFailureCode.STALE_OBSERVATION
@@ -1080,12 +1085,14 @@ class RoomDurableSourceIngress @Inject constructor(
 						}
 					val requiresCaptureAdmission = !independentAmbient &&
 						(!perItemRadio || radioItems?.hasAmbientItems != true)
-					if (requiresCaptureAdmission && hasQualifiedCaptureItems &&
-						!isCaptureAdmissionExecutable(evidence.source.stableCode)
-					) {
-						return@transaction DeliveryAdmissionResult.PermanentFailure(
-							AdmissionFailureCode.CAPTURE_ADMISSION_CLOSED,
-						)
+					if (requiresCaptureAdmission && hasQualifiedCaptureItems) {
+						val executable = captureAdmissionExecutable ?: isCaptureAdmissionExecutable(delivery.source.stableCode)
+							.also { captureAdmissionExecutable = it }
+						if (!executable) {
+							return@transaction DeliveryAdmissionResult.PermanentFailure(
+								AdmissionFailureCode.CAPTURE_ADMISSION_CLOSED,
+							)
+						}
 					}
 					val captureMembers = authorization.authorizedMembers.filter { member ->
 						member.purpose == SourceBrokerPurpose.SESSION_CAPTURE
@@ -2053,11 +2060,13 @@ private fun SourceAuthorizationSnapshot.hasCapturePurpose(): Boolean =
  * the referenced demand row without consulting that demand's current reconciliation status. This
  * lets a delayed callback remain auditable while preventing a stale capture member from borrowing
  * a more permissive control member's maximum age.
+ * [cachedDemandRows], when provided, belongs to the current delivery transaction only.
  */
 private suspend fun SourceAuthorizationSnapshot.qualifiedForFreshness(
 	brokerDao: SourceBrokerDao,
 	observedElapsedRealtimeNanos: Long,
 	receivedElapsedRealtimeNanos: Long,
+	cachedDemandRows: MutableMap<String, SourceDemandEntity?>? = null,
 ): SourceAuthorizationSnapshot? {
 	val ageNanos = receivedElapsedRealtimeNanos - observedElapsedRealtimeNanos
 	if (ageNanos < 0L) {
@@ -2067,7 +2076,16 @@ private suspend fun SourceAuthorizationSnapshot.qualifiedForFreshness(
 	if (memberDemandIds.isEmpty()) {
 		return null
 	}
-	val demandsById = brokerDao.demandsByIds(memberDemandIds).associateBy { demand -> demand.demandId }
+	val demandsById = if (cachedDemandRows == null) {
+		brokerDao.demandsByIds(memberDemandIds).associateBy(SourceDemandEntity::demandId)
+	} else {
+		val unreadDemandIds = memberDemandIds.filterNot(cachedDemandRows::containsKey)
+		if (unreadDemandIds.isNotEmpty()) {
+			val loaded = brokerDao.demandsByIds(unreadDemandIds).associateBy(SourceDemandEntity::demandId)
+			unreadDemandIds.forEach { id -> cachedDemandRows[id] = loaded[id] }
+		}
+		cachedDemandRows
+	}
 	val qualifiedMembers = authorizedMembers.mapNotNull { member ->
 		val demandId = member.demandId ?: return@mapNotNull null
 		val demand = demandsById[demandId] ?: return@mapNotNull null

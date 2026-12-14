@@ -157,12 +157,13 @@ class PendingSignalClaimDaoTest {
 	}
 
 	@Test
-	fun `admission resolves an already committed stable signal identity`() = runTest {
+	fun `mixed admission returns fresh and retried durable rows in input order`() = runTest {
 		val initial = pending("signal-ambiguous-retry", 1_000L).copy(
 			capturedEpoch = 3L,
 			acquiredAtMs = 900L,
 		)
 		val original = pendingDao.insertOrResolveEntities(listOf(initial)).single()
+		val fresh = pending("signal-fresh", 2_000L).copy(capturedEpoch = 4L, acquiredAtMs = 1_900L)
 
 		// This models a retry after the original SQLite commit succeeded but the caller did not
 		// receive the insert result. The retry may observe a newer lifecycle epoch, but it must use
@@ -175,13 +176,26 @@ class PendingSignalClaimDaoTest {
 					capturedEpoch = 4L,
 					acquiredAtMs = 2_000L,
 				),
+				fresh,
 			),
-		).single()
+		)
 
-		resolved.id shouldBe original.id
-		resolved.capturedEpoch shouldBe 3L
-		resolved.acquiredAtMs shouldBe 900L
-		pendingDao.countAll() shouldBe 1
+		val durableFresh = pendingDao.getBySignalIds(listOf(fresh.signalId)).single()
+		durableFresh shouldBe fresh.copy(id = durableFresh.id)
+		resolved shouldBe listOf(original, durableFresh)
+		pendingDao.getBySignalIds(listOf(initial.signalId)).single() shouldBe original
+		pendingDao.countAll() shouldBe 2
+	}
+
+	@Test
+	fun `reused signal identity with a different payload rolls back a mixed admission`() = runTest {
+		val original = pending("signal-reused", 1_000L)
+		val saved = pendingDao.insertOrResolveEntities(listOf(original)).single()
+		val fresh = pending("signal-fresh", 2_000L)
+		shouldThrow<IllegalStateException> {
+			pendingDao.insertOrResolveEntities(listOf(fresh, original.copy(signalJson = "{}")))
+		}
+		pendingDao.getOldestAcrossSessions() shouldBe listOf(saved)
 	}
 
 	@Test

@@ -938,31 +938,39 @@ class DurableSignalBufferTest {
 	}
 
 	@Test
-	fun `idempotent retry reports lifecycle metadata from the committed pending row`() = runTest {
-		val testDispatcher = StandardTestDispatcher(testScheduler)
-		val lifecycle = MutableLifecycleStore(CollectedDataLifecycleSnapshot(epoch = 3L, retainedFromMs = null))
-		buffer = DurableSignalBuffer(
-			pendingSignalDao = fakeDao,
-			dispatchers = TestDispatchersProvider(testDispatcher),
-			collectedDataLifecycleStore = lifecycle,
-		).also { it.setSessionId(sessionId) }
-		val signal = createSignal(timestamp = 1_700_000_000_000L)
+	fun `idempotent Location retry reports lifecycle metadata from the committed pending row`() = runTest {
+		val context: Application = ApplicationProvider.getApplicationContext()
+		val database = AppDatabase.testDatabase(context)
+		try {
+			val lifecycle = MutableLifecycleStore(CollectedDataLifecycleSnapshot(epoch = 3L, retainedFromMs = null))
+			val pending = database.pendingSignalDao()
+			val databaseBuffer = DurableSignalBuffer(
+				pendingSignalDao = pending,
+				dispatchers = TestDispatchersProvider(StandardTestDispatcher(testScheduler)),
+				appDatabase = database,
+				collectedDataLifecycleStore = lifecycle,
+			).also { it.setSessionId(sessionId) }
+			val signal = DurableSignalBuffer.StagedSignal("stable-retry-id", createSignal())
 
-		buffer.stage(DurableSignalBuffer.StagedSignal("stable-retry-id", signal))
-		buffer.checkpoint()
-		val committedRow = fakeDao.store.single()
-		committedRow.capturedEpoch shouldBe 3L
+			databaseBuffer.stage(signal)
+			databaseBuffer.checkpoint()
+			val committedRow = pending.getOldestAcrossSessions().single()
+			committedRow.capturedEpoch shouldBe 3L
 
-		// A retry after an ambiguous acknowledgement sees a new lifecycle snapshot. It resolves the
-		// old row, so the callback must carry that row's metadata rather than the retry's epoch.
-		lifecycle.current = CollectedDataLifecycleSnapshot(epoch = 4L, retainedFromMs = null)
-		buffer.stage(DurableSignalBuffer.StagedSignal("stable-retry-id", signal))
-		var checkpointed = emptyList<DurableSignalBuffer.CheckpointedSignal>()
-		buffer.checkpoint { checkpointed = it }
+			// A retry can see a newer lifecycle epoch. Keep the durable row's original epoch
+			// so a subsequent destination write still rejects an erased observation.
+			lifecycle.current = CollectedDataLifecycleSnapshot(epoch = 4L, retainedFromMs = null)
+			databaseBuffer.stage(signal)
+			var checkpointed = emptyList<DurableSignalBuffer.CheckpointedSignal>()
+			databaseBuffer.checkpoint { checkpointed = it }
 
-		checkpointed.single().id shouldBe committedRow.id
-		checkpointed.single().capturedEpoch shouldBe committedRow.capturedEpoch
-		checkpointed.single().acquiredAtMs shouldBe committedRow.acquiredAtMs
+			checkpointed.single().id shouldBe committedRow.id
+			checkpointed.single().capturedEpoch shouldBe committedRow.capturedEpoch
+			checkpointed.single().acquiredAtMs shouldBe committedRow.acquiredAtMs
+			pending.getOldestAcrossSessions() shouldBe listOf(committedRow)
+		} finally {
+			database.close()
+		}
 	}
 
 	@Test
