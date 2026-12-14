@@ -33,7 +33,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.adsamcik.tracker.shared.base.di.DailySummary
 import com.adsamcik.tracker.shared.base.di.DailySummaryProvider
 import com.adsamcik.tracker.shared.base.di.GoalProgressProvider
@@ -85,7 +85,7 @@ internal fun TodayProgressCard(
     // StatusAndQuickStatsCard owns the active-tracking surface.
     if (isTracking) return
 
-    val goalProgress by goalProgressProvider.goalProgressFlow.collectAsState()
+    val goalProgress by goalProgressProvider.goalProgressFlow.collectAsStateWithLifecycle()
     val readySteps = goalProgress.stepsToday as? QualifiedStepCount.Ready
     
     var todaySummary by remember { mutableStateOf<DailySummary?>(null) }
@@ -228,7 +228,7 @@ internal fun GoalProgressRing(
     goalProgressProvider: GoalProgressProvider,
     modifier: Modifier = Modifier
 ) {
-    val goalProgress by goalProgressProvider.goalProgressFlow.collectAsState()
+    val goalProgress by goalProgressProvider.goalProgressFlow.collectAsStateWithLifecycle()
     
     if (!goalProgress.gamificationEnabled || goalProgress.goalSteps <= 0) return
     if (goalProgress.stepsToday !is QualifiedStepCount.Ready) return

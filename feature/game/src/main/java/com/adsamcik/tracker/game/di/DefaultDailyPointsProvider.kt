@@ -22,5 +22,5 @@ class DefaultDailyPointsProvider(
     
     override val pointsTodayFlow: StateFlow<Int> = gameRepository
         .getPointsToday()
-        .stateIn(scope, SharingStarted.Lazily, 0)
+        .stateIn(scope, SharingStarted.WhileSubscribed(), 0)
 }

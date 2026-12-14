@@ -61,7 +61,6 @@ import com.adsamcik.tracker.shared.utils.compose.TrackingActionsMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -81,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.adsamcik.tracker.shared.base.Time
 import com.adsamcik.tracker.shared.base.concurrency.DefaultDispatchersProvider
@@ -279,7 +279,7 @@ internal fun TrackerTopBar(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val pointsToday by dailyPointsProvider.pointsTodayFlow.collectAsState()
+    val pointsToday by dailyPointsProvider.pointsTodayFlow.collectAsStateWithLifecycle()
     
     Surface(modifier = modifier, color = MaterialTheme.colorScheme.surface) {
         Column {

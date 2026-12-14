@@ -7,10 +7,15 @@ import io.mockk.mockk
 import io.mockk.unmockkAll
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -104,6 +109,31 @@ class DefaultDailyPointsProviderTest {
 			pointsFlow.emit(25)
 			provider.pointsTodayFlow.first { it == 25 } shouldBe 25
 		}
+	}
+
+	@Test
+	fun `observes points only while subscribed and catches up on return`() = runTest {
+		val points = MutableStateFlow(42)
+		var observedValues = 0
+		every { gameRepository.getPointsToday() } returns points.onEach { observedValues++ }
+		val provider = DefaultDailyPointsProvider(gameRepository, backgroundScope)
+
+		val visibleCollector = backgroundScope.launch { provider.pointsTodayFlow.collect() }
+		runCurrent()
+		provider.pointsTodayFlow.value shouldBe 42
+		observedValues shouldBe 1
+		visibleCollector.cancel()
+		runCurrent()
+
+		// Simulate 120 points invalidations while the display has no subscriber.
+		repeat(120) { index ->
+			points.value = 43 + index
+			runCurrent()
+		}
+		(observedValues - 1) shouldBe 0
+
+		provider.pointsTodayFlow.first { it == points.value } shouldBe 162
+		observedValues shouldBe 2
 	}
 
 	@Nested

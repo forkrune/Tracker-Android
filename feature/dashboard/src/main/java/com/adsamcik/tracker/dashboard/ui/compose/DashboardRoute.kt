@@ -14,7 +14,6 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,7 +94,7 @@ fun DashboardRoute(
 	val lockManager = viewModel.lockManager
 
 	// Permission state from ViewModel
-	val hasLocationPermission by viewModel.hasLocationPermission.collectAsState()
+	val hasLocationPermission by viewModel.hasLocationPermission.collectAsStateWithLifecycle()
 	val snackbarHostState = remember { SnackbarHostState() }
 	val coroutineScope = rememberCoroutineScope()
 	var userRequestedStop by remember { mutableStateOf(false) }
@@ -156,21 +155,23 @@ fun DashboardRoute(
 	}
 
 	// Observe tracking state
-	val isTracking by trackerState.hasLiveCaptureFlow.collectAsState(initial = trackerState.hasLiveCapture)
-	val enqueuedStartGeneration by trackerState.startingSessionGenerationFlow.collectAsState(initial = null)
+	val isTracking by trackerState.hasLiveCaptureFlow
+		.collectAsStateWithLifecycle(initialValue = trackerState.hasLiveCapture)
+	val enqueuedStartGeneration by trackerState.startingSessionGenerationFlow
+		.collectAsStateWithLifecycle(initialValue = null)
 	val isStarting = !isTracking && (manualStartInFlight || pendingManualStartSetup || enqueuedStartGeneration != null)
-	val sessionInfo by trackerState.sessionInfoFlow.collectAsState()
-	val isLocked by lockManager.isLockedFlow.collectAsState()
-	val policyTier by trackerState.policyTierFlow.collectAsState()
-	val sessionData by trackerState.sessionFlow.collectAsState()
-	val collectionSnapshot by trackerState.collectionDataFlow.collectAsState()
+	val sessionInfo by trackerState.sessionInfoFlow.collectAsStateWithLifecycle()
+	val isLocked by lockManager.isLockedFlow.collectAsStateWithLifecycle()
+	val policyTier by trackerState.policyTierFlow.collectAsStateWithLifecycle()
+	val sessionData by trackerState.sessionFlow.collectAsStateWithLifecycle()
+	val collectionSnapshot by trackerState.collectionDataFlow.collectAsStateWithLifecycle()
 	val savedLocation by trackerState.savedLocationSummaryFlow.collectAsStateWithLifecycle()
-	val pathPoints by trackerState.pathPointsFlow.collectAsState()
-	val lastSessionData by trackerState.lastSessionFlow.collectAsState()
-	val lastPathPoints by trackerState.lastPathPointsFlow.collectAsState()
+	val pathPoints by trackerState.pathPointsFlow.collectAsStateWithLifecycle()
+	val lastSessionData by trackerState.lastSessionFlow.collectAsStateWithLifecycle()
+	val lastPathPoints by trackerState.lastPathPointsFlow.collectAsStateWithLifecycle()
 	val liveSessionPresentation by viewModel.liveSessionPresentation.collectAsStateWithLifecycle()
 	val stepsToday by viewModel.stepsToday.collectAsStateWithLifecycle()
-	val trackingParams by viewModel.trackingParams.collectAsState()
+	val trackingParams by viewModel.trackingParams.collectAsStateWithLifecycle()
 	val trackingUnavailableMessage = stringResource(
 		com.adsamcik.tracker.tracker.R.string.notification_tracking_start_failed_title,
 	)
@@ -334,22 +335,22 @@ fun DashboardRoute(
 	val goalProgressFlow = remember(viewModel, deferredDashboardDataEnabled) {
 		if (deferredDashboardDataEnabled) viewModel.goalProgressFlow else flowOf(defaultGoalProgress)
 	}
-	val pointsToday by pointsTodayFlow.collectAsState(initial = 0)
-	val goalProgress by goalProgressFlow.collectAsState(initial = defaultGoalProgress)
+	val pointsToday by pointsTodayFlow.collectAsStateWithLifecycle(initialValue = 0)
+	val goalProgress by goalProgressFlow.collectAsStateWithLifecycle(initialValue = defaultGoalProgress)
 
 	// Historical data from ViewModel
-	val todaySummary by viewModel.todaySummary.collectAsState()
+	val todaySummary by viewModel.todaySummary.collectAsStateWithLifecycle()
 	// Preflight precedes the shared Start generation; idle history yields from the first tap.
 	val recentHistory = if (isStarting) DashboardRecentHistoryState.Loading else {
 		viewModel.recentHistory.collectAsStateWithLifecycle().value
 	}
-	val explorationState by viewModel.explorationState.collectAsState()
-	val streakState by viewModel.streakState.collectAsState()
-	val sessionInsights by viewModel.sessionInsights.collectAsState()
-	val latestAchievement by viewModel.latestAchievement.collectAsState()
+	val explorationState by viewModel.explorationState.collectAsStateWithLifecycle()
+	val streakState by viewModel.streakState.collectAsStateWithLifecycle()
+	val sessionInsights by viewModel.sessionInsights.collectAsStateWithLifecycle()
+	val latestAchievement by viewModel.latestAchievement.collectAsStateWithLifecycle()
 
 	// Dashboard layout and customize sheet state
-	val dashboardLayout by viewModel.dashboardLayout.collectAsState()
+	val dashboardLayout by viewModel.dashboardLayout.collectAsStateWithLifecycle()
 	var showCustomizeSheet by remember { mutableStateOf(false) }
 
 	val idleHistoryEnabled = deferredDashboardDataEnabled && !isStarting && !isTracking

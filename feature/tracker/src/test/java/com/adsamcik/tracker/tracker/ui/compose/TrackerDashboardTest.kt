@@ -1,11 +1,16 @@
 package com.adsamcik.tracker.tracker.ui.compose
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import com.adsamcik.tracker.shared.base.di.DailyPointsProvider
 import com.adsamcik.tracker.shared.base.di.GoalProgress
 import com.adsamcik.tracker.shared.base.di.GoalProgressProvider
@@ -14,6 +19,7 @@ import com.adsamcik.tracker.shared.preferences.tracking.TrackingPreset
 import com.adsamcik.tracker.shared.utils.style.compose.AppTheme
 import com.adsamcik.tracker.stats.api.PolicyTier
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -282,6 +288,47 @@ class TrackerDashboardTest {
 		}
 
 		composeRule.onNodeWithText("42").assertIsDisplayed()
+	}
+
+	@Test
+	fun pointsChip_pausesCollectionWhileStoppedAndDisplaysLatestOnReturn() {
+		val points = MutableStateFlow(42)
+		val provider = object : DailyPointsProvider {
+			override val pointsTodayFlow = points
+		}
+		val owner = object : LifecycleOwner {
+			override val lifecycle: LifecycleRegistry = LifecycleRegistry(this)
+		}
+		composeRule.setContent {
+			CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+				AppTheme {
+					TrackerTopBar(
+						isTracking = true,
+						isLocked = false,
+						precisionModePreset = TrackingPreset.BALANCED,
+						dailyPointsProvider = provider,
+						onSettingsClick = {},
+						onGameClick = {},
+						onPrecisionModeToggle = {},
+					)
+				}
+			}
+		}
+
+		composeRule.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.STARTED }
+		composeRule.onNodeWithText("42").assertIsDisplayed()
+		composeRule.runOnIdle {
+			assertEquals(1, points.subscriptionCount.value)
+			owner.lifecycle.currentState = Lifecycle.State.CREATED
+		}
+		composeRule.runOnIdle {
+			assertEquals(0, points.subscriptionCount.value)
+			points.value = 84
+		}
+		composeRule.onNodeWithText("84").assertDoesNotExist()
+
+		composeRule.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.STARTED }
+		composeRule.onNodeWithText("84").assertIsDisplayed()
 	}
 
 	@Test
