@@ -11,13 +11,11 @@ import com.adsamcik.tracker.shared.base.database.data.SessionManifestIntegrity
 import com.adsamcik.tracker.shared.base.database.data.SourceAuthorizationEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceAuthorizationSnapshot
 import com.adsamcik.tracker.shared.base.database.data.SourceBrokerPurpose
-import com.adsamcik.tracker.shared.base.database.data.LocationRegistrationPlanEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceEventWalEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceDemandEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceServiceRunEntity
 import com.adsamcik.tracker.shared.base.time.BootClockDomainProvider
 import com.adsamcik.tracker.shared.preferences.tracking.SourceQos
-import com.adsamcik.tracker.tracker.source.coordinator.EncodedSourcePlan
 import com.adsamcik.tracker.tracker.source.coordinator.SourcePlanCodec
 import com.adsamcik.tracker.tracker.source.ingress.SourcePayloadCodec
 import com.adsamcik.tracker.tracker.source.model.ADAPTIVE_PROVIDER_ITEM_MAXIMUM_AGE_MS
@@ -31,12 +29,12 @@ import com.adsamcik.tracker.tracker.source.model.PlanAttribution
 import com.adsamcik.tracker.tracker.source.model.SourceDeliveryIdentity
 import com.adsamcik.tracker.tracker.source.model.SourceEventId
 import com.adsamcik.tracker.tracker.source.model.SourceKind
-import com.adsamcik.tracker.tracker.source.model.physicalConfigurationFingerprint
 import com.adsamcik.tracker.tracker.source.model.sourceDeliveryIdentity
 import com.adsamcik.tracker.stats.api.PolicyTier
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 
 internal enum class LocationWalAdapterRejection {
 	MISSING_EVENT,
@@ -194,8 +192,7 @@ internal class LocationWalQualificationAdapter @Inject constructor(
 	private inner class QualificationSnapshot {
 		private var lastPhysical: LocationPhysicalEvidence? = null
 		private val delivery = LocationDeliverySnapshot()
-		private var lastPlanKey: Triple<Long, Long, Long>? = null
-		private var lastPlan: LocationPlan? = null
+		private val plans = LocationPlanSnapshot(database, planCodec)
 		private var lastTimeline: Pair<SourceServiceRunEntity, LocationManifestTimeline>? = null
 
 		suspend fun physical(eventId: SourceEventId): LocationPhysicalEvidence {
@@ -204,28 +201,17 @@ internal class LocationWalQualificationAdapter @Inject constructor(
 				.also { lastPhysical = it }
 		}
 
-		suspend fun registrationPlan(wal: SourceEventWalEntity): LocationPlan? {
-			val revision = wal.configRevision ?: return null
-			val authorization = wal.authorizationRevision ?: return null
-			val key = Triple(wal.registrationGeneration, revision, authorization)
-			if (lastPlanKey != key) {
-				lastPlan = actualRegistrationPlan(wal)
-				lastPlanKey = key
-			}
-			return lastPlan
-		}
-
 		suspend fun qualify(eventId: SourceEventId): LocationWalAdapterResult = try {
 			val physical = physical(eventId)
-			LocationCaptureQualification(database, planCodec, bootClockDomainProvider, ::hasExactQualifiedMembership)
-				.qualify(physical, ::registrationPlan, ::manifestTimeline)
+			LocationCaptureQualification(database, plans, bootClockDomainProvider, ::hasExactQualifiedMembership)
+				.qualify(physical, ::manifestTimeline)
 		} catch (failure: LocationPhysicalEvidenceRejected) {
 			rejected(failure.reason)
 		}
 
 		suspend fun qualifyAmbient(eventId: SourceEventId): LocationAmbientQualification = try {
 			database.qualifyAmbientLocationPhysical(
-					physical(eventId), ::registrationPlan, ::hasExactQualifiedAmbientMembership, bootClockDomainProvider,
+					physical(eventId), plans::registration, ::hasExactQualifiedAmbientMembership, bootClockDomainProvider,
 			)
 		} catch (failure: LocationPhysicalEvidenceRejected) {
 			LocationAmbientQualification.Rejected(failure.reason)
@@ -300,27 +286,8 @@ internal class LocationWalQualificationAdapter @Inject constructor(
 				PlanAttribution.CAPTURED_REGISTRATION
 			}).ordinal
 
-	private suspend fun actualRegistrationPlan(wal: SourceEventWalEntity): LocationPlan? {
-		val revision = wal.configRevision ?: return null
-		val authorizationRevision = wal.authorizationRevision ?: return null
-		val stored = database.locationPurposeDao().registrationPlan(wal.registrationGeneration, revision,
-            authorizationRevision)
-			?: return null
-		val plan = runCatching { planCodec.decode(stored.payload) as? LocationPlan }.getOrNull()
-		val encoded = plan?.let { runCatching { planCodec.encode(it) }.getOrNull() }
-		if (!stored.hasActualLocationPlanIdentity(wal, plan, PLAN_PAYLOAD_VERSION) || plan == null) {
-			throw LocationPhysicalEvidenceRejected(LocationWalAdapterRejection.HISTORICAL_PLAN_MISMATCH)
-		}
-		if (!plan.hasCanonicalRegistrationPayload(stored, encoded, revision)) {
-			throw LocationPhysicalEvidenceRejected(LocationWalAdapterRejection.HISTORICAL_PLAN_MISMATCH)
-		}
-		return plan
-	}
-
-
 	companion object {
 		private const val LOCATION_SOURCE = 1
-		private const val PLAN_PAYLOAD_VERSION = 1
 		// DataOutputStream.writeUTF permits 65,535 provider bytes; nullable accuracy adds one flag.
 		internal const val MAX_LOCATION_PAYLOAD_BYTES = 65_535 + 52
 		private const val MAX_MANIFESTS_PER_RUN = 256
@@ -330,7 +297,6 @@ internal class LocationWalQualificationAdapter @Inject constructor(
 
 private data class LocationDeliveryKey(val epoch: Long, val clock: String, val identity: String)
 private class LocationDeliverySnapshot {
-	var key: LocationDeliveryKey? = null
 	var unitsByEventId: Map<String, LocationPhysicalEvidence> = emptyMap()
 }
 
@@ -349,7 +315,7 @@ internal class LocationPhysicalEvidenceRejected(val reason: LocationWalAdapterRe
 // One canonical Location delivery reader owns its bounded queries, protocol checks and codec phases.
 @Suppress("TooManyFunctions")
 private class LocationWalPhysicalEvidenceReader {
-	private val decodedPayloads = LocationDeliveryPayloadMemo()
+	private val canonicalPayloads = LocationDeliveryPayloadMemo()
 
 	suspend fun authenticate(
 		database: AppDatabase,
@@ -363,42 +329,17 @@ private class LocationWalPhysicalEvidenceReader {
 			authenticateSelectedSequence(database.sourceEventWalDao(), sibling.wal)
 			return sibling
 		}
-		val wal = loadSelected(database, eventId)
-		val deliveryIdentity = authenticatedDeliveryIdentity(wal)
-		val deliveryUnitIndex = wal.deliveryUnitIndex
-		val deliveryUnitCount = wal.deliveryUnitCount
-		if (deliveryUnitIndex == null || deliveryUnitCount == null ||
-			deliveryUnitIndex !in 0 until deliveryUnitCount
-		) {
-			reject(LocationWalAdapterRejection.INCOMPLETE_CAPTURE_BINDING)
-		}
-		if (deliveryUnitCount > MAX_LOCATION_DELIVERY_UNITS) {
-			reject(LocationWalAdapterRejection.DELIVERY_TOO_LARGE)
-		}
-		val key = LocationDeliveryKey(wal.capturedCollectedDataEpoch, wal.clockDomainId, deliveryIdentity.value)
-		if (snapshot.key != key) {
-			val delivery = loadDelivery(database, wal, deliveryIdentity, deliveryUnitIndex, deliveryUnitCount)
-			val decodedDelivery = decodeAndAuthenticateDelivery(payloadCodec, delivery, wal)
-				?: reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
-			authenticateCompleteDeliveryIdentity(decodedDelivery, deliveryUnitCount, deliveryIdentity)
-			snapshot.unitsByEventId = decodedDelivery.associate { unit ->
-				unit.wal.eventId to LocationPhysicalEvidence(unit.wal, unit.payload, deliveryIdentity)
-			}
-			snapshot.key = key
-		}
-		val selected = snapshot.unitsByEventId[eventId.value]
+		val loaded = loadDelivery(database.sourceEventWalDao(), eventId)
+		val decodedDelivery = decodeAndAuthenticateDelivery(payloadCodec, loaded.members, loaded.selected)
 			?: reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
-		if (!selected.wal.hasSamePersistedValueAs(wal)) {
-			reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
+		authenticateCompleteDeliveryIdentity(
+			decodedDelivery, requireNotNull(loaded.selected.deliveryUnitCount), loaded.identity,
+		)
+		snapshot.unitsByEventId = decodedDelivery.associate { unit ->
+			unit.wal.eventId to LocationPhysicalEvidence(unit.wal, unit.payload, loaded.identity)
 		}
-		return selected
-	}
-
-	private fun authenticatedDeliveryIdentity(wal: SourceEventWalEntity): SourceDeliveryIdentity {
-		val deliveryIdentity = wal.deliveryIdentity?.let { value ->
-			runCatching { SourceDeliveryIdentity(value) }.getOrNull()
-		} ?: reject(LocationWalAdapterRejection.INCOMPLETE_CAPTURE_BINDING)
-		return deliveryIdentity
+		return snapshot.unitsByEventId[eventId.value]
+			?: reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
 	}
 
 	private fun authenticateCompleteDeliveryIdentity(
@@ -414,22 +355,36 @@ private class LocationWalPhysicalEvidenceReader {
 		}
 	}
 
-	private suspend fun loadSelected(database: AppDatabase, eventId: SourceEventId): SourceEventWalEntity {
-		val walDao = database.sourceEventWalDao()
-		val selectedPreflight = walDao.payloadPreflightByEventId(eventId.value)
+	private suspend fun loadSelectedPreflight(
+		walDao: SourceEventWalDao,
+		eventId: SourceEventId,
+	): SourceEventWalPayloadPreflightRow {
+		val selected = walDao.payloadPreflightByEventId(eventId.value)
 			?: reject(LocationWalAdapterRejection.MISSING_EVENT)
-		if (selectedPreflight.sourceKind != LOCATION_SOURCE) {
+		if (selected.sourceKind != LOCATION_SOURCE) {
 			reject(LocationWalAdapterRejection.WRONG_SOURCE)
 		}
-		if (selectedPreflight.payloadBytes > MAX_LOCATION_PAYLOAD_BYTES) {
+		if (selected.payloadBytes > MAX_LOCATION_PAYLOAD_BYTES) {
 			reject(LocationWalAdapterRejection.DELIVERY_TOO_LARGE)
 		}
-		if (selectedPreflight.payloadBytes <= 0L) {
+		if (selected.payloadBytes <= 0L) {
 			reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
 		}
-		val wal = walDao.boundedPayloadByEventId(eventId.value, MAX_LOCATION_PAYLOAD_BYTES)
+		return selected
+	}
+
+	private suspend fun loadSelected(
+		walDao: SourceEventWalDao,
+		preflight: SourceEventWalPayloadPreflightRow,
+	): SourceEventWalEntity {
+		val wal = walDao.boundedPayloadByEventId(preflight.eventId, MAX_LOCATION_PAYLOAD_BYTES)
 			?: reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
-		if (!wal.matchesSelectedPreflight(selectedPreflight)) {
+		authenticateSelected(wal, preflight)
+		return wal
+	}
+
+	private fun authenticateSelected(wal: SourceEventWalEntity, preflight: SourceEventWalPayloadPreflightRow) {
+		if (!wal.matchesSelectedPreflight(preflight)) {
 			reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
 		}
 		if (!wal.hasQualifiedIntegrity()) {
@@ -438,112 +393,153 @@ private class LocationWalPhysicalEvidenceReader {
 		if (wal.payloadVersion !in SUPPORTED_LOCATION_PAYLOAD_VERSIONS) {
 			reject(LocationWalAdapterRejection.UNSUPPORTED_PAYLOAD)
 		}
-		authenticateSelectedSequence(walDao, wal)
-
-		return wal
 	}
 
-	// The loaded row must match the complete payload-free preflight before it is authenticated.
 	@Suppress("ComplexCondition")
-	private fun SourceEventWalEntity.matchesSelectedPreflight(
-		selectedPreflight: SourceEventWalPayloadPreflightRow,
-	): Boolean = !(
-		eventId != selectedPreflight.eventId || sourceKind != selectedPreflight.sourceKind ||
-		capturedCollectedDataEpoch != selectedPreflight.capturedCollectedDataEpoch ||
-		clockDomainId != selectedPreflight.clockDomainId ||
-		deliveryIdentity != selectedPreflight.deliveryIdentity ||
-		deliveryUnitIndex != selectedPreflight.deliveryUnitIndex ||
-		deliveryUnitCount != selectedPreflight.deliveryUnitCount ||
-		payload.size.toLong() != selectedPreflight.payloadBytes
-	)
+	private fun SourceEventWalEntity.matchesSelectedPreflight(preflight: SourceEventWalPayloadPreflightRow): Boolean =
+		eventId == preflight.eventId && sourceKind == preflight.sourceKind &&
+			capturedCollectedDataEpoch == preflight.capturedCollectedDataEpoch && clockDomainId == preflight.clockDomainId &&
+			deliveryIdentity == preflight.deliveryIdentity && deliveryUnitIndex == preflight.deliveryUnitIndex &&
+			deliveryUnitCount == preflight.deliveryUnitCount && payload.size.toLong() == preflight.payloadBytes &&
+			matchesSequencePreflight(preflight)
 
-	private suspend fun authenticateSelectedSequence(
-		walDao: SourceEventWalDao,
-		wal: SourceEventWalEntity,
+	private fun SourceEventWalEntity.matchesSequencePreflight(preflight: SourceEventWalPayloadPreflightRow): Boolean =
+		sourceInstanceId == preflight.sourceInstanceId && sourceSequence == preflight.sourceSequence &&
+			admissionOrdinal == preflight.admissionOrdinal && integrityIdentity == preflight.integrityIdentity
+
+	private suspend fun authenticateSelectedSequence(walDao: SourceEventWalDao, wal: SourceEventWalEntity) =
+		walDao.authenticateSelectedSequence(
+			wal.sourceInstanceId, wal.sourceSequence, wal.eventId, wal.admissionOrdinal, wal.integrityIdentity,
+		)
+
+	private suspend fun SourceEventWalDao.authenticateSelectedSequence(
+		sourceInstanceId: String,
+		sourceSequence: Long,
+		eventId: String,
+		admissionOrdinal: Long,
+		integrityIdentity: String,
 	) {
-		if (wal.sourceSequence < 0L || wal.sourceSequence > MAX_DURABLE_SOURCE_SEQUENCE) {
+		if (sourceSequence !in 0L..MAX_DURABLE_SOURCE_SEQUENCE) {
 			reject(LocationWalAdapterRejection.SOURCE_SEQUENCE_MISMATCH)
 		}
-		val sequenceRow = walDao.identityBySourceSequence(
-			LOCATION_SOURCE,
-			wal.sourceInstanceId,
-			wal.sourceSequence,
-		)
-		if (sequenceRow?.eventId != wal.eventId || sequenceRow.admissionOrdinal != wal.admissionOrdinal ||
-			sequenceRow.integrityIdentity != wal.integrityIdentity
+		val sequenceRow = identityBySourceSequence(LOCATION_SOURCE, sourceInstanceId, sourceSequence)
+		if (sequenceRow?.eventId != eventId || sequenceRow.admissionOrdinal != admissionOrdinal ||
+			sequenceRow.integrityIdentity != integrityIdentity
 		) {
 			reject(LocationWalAdapterRejection.SOURCE_SEQUENCE_MISMATCH)
 		}
 	}
 
-	private suspend fun loadDelivery(
-		database: AppDatabase,
-		wal: SourceEventWalEntity,
-		deliveryIdentity: SourceDeliveryIdentity,
-		deliveryUnitIndex: Int,
-		deliveryUnitCount: Int,
-	): List<SourceEventWalEntity> {
-		val walDao = database.sourceEventWalDao()
-		val deliveryPreflight = loadDeliveryPreflight(
-			walDao, wal, deliveryIdentity, deliveryUnitIndex, deliveryUnitCount,
-		)
-		if (deliveryPreflight.size == 1 && deliveryPreflight.single().payloadBytes == wal.payload.size.toLong()) {
-			return listOf(wal)
+	private suspend fun loadDelivery(walDao: SourceEventWalDao, eventId: SourceEventId): LoadedDelivery {
+		val selected = loadSelectedPreflight(walDao, eventId)
+		val singleton = if (selected.deliveryUnitCount == 1) {
+			loadSelected(walDao, selected)
+		} else {
+			null
 		}
-		val delivery = walDao.deliveryEventsWithBoundedPayload(
-			sourceKind = LOCATION_SOURCE,
-			collectedDataEpoch = wal.capturedCollectedDataEpoch,
-			clockDomainId = wal.clockDomainId,
-			deliveryIdentity = deliveryIdentity.value,
-			maximumPayloadBytes = MAX_LOCATION_PAYLOAD_BYTES,
-			limit = MAX_LOCATION_DELIVERY_UNITS + 1,
-		)
-		if (delivery.size != deliveryPreflight.size) {
+		val (identity, preflight) = try {
+			walDao.authenticateSelectedSequence(
+				selected.sourceInstanceId, selected.sourceSequence, selected.eventId,
+				selected.admissionOrdinal, selected.integrityIdentity,
+			)
+			loadDeliveryPreflight(walDao, selected)
+		} catch (failure: LocationPhysicalEvidenceRejected) {
+			// Selected integrity and version take precedence over a sequence or sibling failure.
+			if (singleton == null) {
+				loadSelected(walDao, selected)
+			}
+			throw failure
+		}
+
+		val delivery = if (preflight.size == 1) {
+			listOf(singleton ?: loadSelected(walDao, selected))
+		} else {
+			walDao.deliveryEventsWithBoundedPayload(
+				sourceKind = LOCATION_SOURCE,
+				collectedDataEpoch = selected.capturedCollectedDataEpoch,
+				clockDomainId = selected.clockDomainId,
+				deliveryIdentity = identity.value,
+				maximumPayloadBytes = MAX_LOCATION_PAYLOAD_BYTES,
+				limit = MAX_LOCATION_DELIVERY_UNITS + 1,
+			)
+		}
+		val wal = delivery.singleOrNull { it.eventId == eventId.value }
+			?: reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
+		if (delivery.size > 1) {
+			authenticateSelected(wal, selected)
+		}
+		authenticateDeliveryPreflight(delivery, preflight)
+		return LoadedDelivery(identity, wal, delivery)
+	}
+
+	private fun authenticateDeliveryPreflight(
+		delivery: List<SourceEventWalEntity>,
+		preflight: List<SourceEventWalDeliveryPayloadPreflightRow>,
+	) {
+		if (delivery.size != preflight.size) {
 			reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
 		}
 		if (delivery.indices.any { index ->
 			val row = delivery[index]
-			val preflight = deliveryPreflight[index]
-			row.eventId != preflight.eventId || row.deliveryUnitIndex != preflight.deliveryUnitIndex ||
-				row.deliveryUnitCount != preflight.deliveryUnitCount ||
-				row.payload.size.toLong() != preflight.payloadBytes
+			val expected = preflight[index]
+			row.eventId != expected.eventId || row.deliveryUnitIndex != expected.deliveryUnitIndex ||
+				row.deliveryUnitCount != expected.deliveryUnitCount ||
+				row.payload.size.toLong() != expected.payloadBytes
 		}) {
 			reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
 		}
-		return delivery
 	}
 
 	private suspend fun loadDeliveryPreflight(
 		walDao: SourceEventWalDao,
-		wal: SourceEventWalEntity,
-		deliveryIdentity: SourceDeliveryIdentity,
-		deliveryUnitIndex: Int,
-		deliveryUnitCount: Int,
-	): List<SourceEventWalDeliveryPayloadPreflightRow> {
-		val deliveryPreflight = walDao.deliveryPayloadPreflight(
+		selected: SourceEventWalPayloadPreflightRow,
+	): Pair<SourceDeliveryIdentity, List<SourceEventWalDeliveryPayloadPreflightRow>> {
+		val identity = selected.deliveryIdentity?.let { value ->
+			runCatching { SourceDeliveryIdentity(value) }.getOrNull()
+		} ?: reject(LocationWalAdapterRejection.INCOMPLETE_CAPTURE_BINDING)
+		val unitCount = validatedDeliveryUnitCount(selected)
+		val preflight = walDao.deliveryPayloadPreflight(
 			sourceKind = LOCATION_SOURCE,
-			collectedDataEpoch = wal.capturedCollectedDataEpoch,
-			clockDomainId = wal.clockDomainId,
-			deliveryIdentity = deliveryIdentity.value,
+			collectedDataEpoch = selected.capturedCollectedDataEpoch,
+			clockDomainId = selected.clockDomainId,
+			deliveryIdentity = identity.value,
 			limit = MAX_LOCATION_DELIVERY_UNITS + 1,
 		)
-		if (deliveryPreflight.size > MAX_LOCATION_DELIVERY_UNITS ||
-			deliveryPreflight.any { it.payloadBytes > MAX_LOCATION_PAYLOAD_BYTES }
+		if (preflight.size > MAX_LOCATION_DELIVERY_UNITS ||
+			preflight.any { it.payloadBytes > MAX_LOCATION_PAYLOAD_BYTES }
 		) {
 			reject(LocationWalAdapterRejection.DELIVERY_TOO_LARGE)
 		}
-		if (deliveryPreflight.size !in 1..deliveryUnitCount ||
-			deliveryPreflight.any { it.payloadBytes <= 0L || it.deliveryUnitCount != deliveryUnitCount }
+		if (preflight.size !in 1..unitCount ||
+			preflight.any { it.payloadBytes <= 0L || it.deliveryUnitCount != unitCount }
 		) {
 			reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
 		}
-		if (!hasOrderedDeliveryIndexes(deliveryPreflight.map { it.deliveryUnitIndex }, deliveryUnitCount) ||
-			deliveryPreflight.singleOrNull { it.deliveryUnitIndex == deliveryUnitIndex }?.eventId != wal.eventId
+		if (!hasOrderedDeliveryIndexes(preflight.map { it.deliveryUnitIndex }, unitCount) ||
+			preflight.singleOrNull { it.deliveryUnitIndex == selected.deliveryUnitIndex }?.eventId != selected.eventId
 		) {
 			reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
 		}
-		return deliveryPreflight
+		return identity to preflight
 	}
+
+	private fun validatedDeliveryUnitCount(selected: SourceEventWalPayloadPreflightRow): Int {
+		val unitIndex = selected.deliveryUnitIndex
+		val unitCount = selected.deliveryUnitCount
+		if (unitIndex == null || unitCount == null || unitIndex !in 0 until unitCount) {
+			reject(LocationWalAdapterRejection.INCOMPLETE_CAPTURE_BINDING)
+		}
+		if (unitCount > MAX_LOCATION_DELIVERY_UNITS) {
+			reject(LocationWalAdapterRejection.DELIVERY_TOO_LARGE)
+		}
+		return unitCount
+	}
+
+	private data class LoadedDelivery(
+		val identity: SourceDeliveryIdentity,
+		val selected: SourceEventWalEntity,
+		val members: List<SourceEventWalEntity>,
+	)
 
 	private fun decodeAndAuthenticateDelivery(
 		payloadCodec: SourcePayloadCodec,
@@ -554,15 +550,12 @@ private class LocationWalPhysicalEvidenceReader {
 			return null
 		}
 		val declaredCount = requireNotNull(target.deliveryUnitCount)
-		val targetIndex = requireNotNull(target.deliveryUnitIndex)
-		val decoded = delivery.map { row ->
+		return delivery.map { row ->
 			if (!row.matchesDeliveryBinding(target, declaredCount)) {
 				return null
 			}
-			decodeDeliveryUnit(payloadCodec, row) ?: return null
-		}
-		return decoded.takeIf { units ->
-			units.singleOrNull { it.wal.deliveryUnitIndex == targetIndex }?.wal?.hasSamePersistedValueAs(target) == true
+			val payload = canonicalPayloads.authenticate(payloadCodec, row) ?: return null
+			DecodedLocationDeliveryUnit(row, payload)
 		}
 	}
 
@@ -628,26 +621,6 @@ private class LocationWalPhysicalEvidenceReader {
 		wallTimeMs == null || wallTimeUncertaintyMs == null ||
 		wallTimeUncertaintyMs !in 0L..1L
 	)
-
-	private fun decodeDeliveryUnit(
-		payloadCodec: SourcePayloadCodec,
-		row: SourceEventWalEntity,
-	): DecodedLocationDeliveryUnit? {
-		val payload = decodedPayloads.decode(payloadCodec, row) ?: return null
-		val canonicalPayload = runCatching { payloadCodec.encode(payload, row.payloadVersion) }.getOrNull()
-			?: return null
-		if (!canonicalPayload.bytes.contentEquals(row.payload) ||
-			canonicalPayload.checksum != row.payloadChecksum
-		) {
-			return null
-		}
-		return DecodedLocationDeliveryUnit(row, payload)
-	}
-
-	private fun SourceEventWalEntity.hasSamePersistedValueAs(other: SourceEventWalEntity): Boolean =
-		qualityConfidence == other.qualityConfidence &&
-			this == other.copy(payload = payload, qualityConfidence = qualityConfidence) &&
-			payload.contentEquals(other.payload)
 
 	private fun canonicalDeliveryBytes(units: List<DecodedLocationDeliveryUnit>): ByteArray =
 		ByteArrayOutputStream().use { bytes ->
@@ -735,8 +708,8 @@ private class LocationWalPhysicalEvidenceReader {
 }
 
 /**
- * One adapter-local pure decode hint; no qualification or WAL row is cached. The byte budget limits
- * reuse only: larger valid deliveries keep using the original decoder.
+ * Reuses only successful canonical payload comparisons for one delivery. Current WAL integrity,
+ * delivery identity and authority are authenticated separately. The byte budget limits reuse only.
  */
 private class LocationDeliveryPayloadMemo {
 	private var delivery: LocationDeliveryKey? = null
@@ -744,11 +717,11 @@ private class LocationDeliveryPayloadMemo {
 	private val payloads = mutableMapOf<Int, DecodedPayload>()
 
 	@Synchronized
-	fun decode(codec: SourcePayloadCodec, row: SourceEventWalEntity): LocationFixPayload? {
+	fun authenticate(codec: SourcePayloadCodec, row: SourceEventWalEntity): LocationFixPayload? {
 		val identity = row.deliveryIdentity
 		val unit = row.deliveryUnitIndex
 		if (identity == null || unit == null) {
-			return decodePayload(codec, row)
+			return compareCanonicalPayload(codec, row)
 		}
 		val key = LocationDeliveryKey(row.capturedCollectedDataEpoch, row.clockDomainId, identity)
 		if (delivery != key) {
@@ -760,7 +733,7 @@ private class LocationDeliveryPayloadMemo {
 		if (existing != null && existing.matches(row)) {
 			return existing.payload
 		}
-		val payload = decodePayload(codec, row) ?: return null
+		val payload = compareCanonicalPayload(codec, row) ?: return null
 		retain(unit, row, payload)
 		return payload
 	}
@@ -770,22 +743,33 @@ private class LocationDeliveryPayloadMemo {
 		if (unit !in 0 until MAX_CACHED_UNITS || row.payload.size - previousBytes > MAX_CACHED_BYTES - retainedBytes) {
 			return
 		}
-		payloads[unit] = DecodedPayload(row.payloadVersion, row.deliveryUnitCount, row.payload.copyOf(), payload)
+		payloads[unit] = DecodedPayload(
+			row.payloadVersion, row.deliveryUnitCount, row.payloadChecksum, row.payload.copyOf(), payload,
+		)
 		retainedBytes += row.payload.size - previousBytes
 	}
 
-	private fun decodePayload(codec: SourcePayloadCodec, row: SourceEventWalEntity): LocationFixPayload? = runCatching {
-		codec.decode(SourceKind.LOCATION, row.payloadVersion, row.payload) as? LocationFixPayload
-	}.getOrNull()
+	private fun compareCanonicalPayload(codec: SourcePayloadCodec, row: SourceEventWalEntity): LocationFixPayload? =
+		runCatching {
+			val payload = codec.decode(SourceKind.LOCATION, row.payloadVersion, row.payload) as? LocationFixPayload
+				?: return null
+			val canonical = codec.encode(payload, row.payloadVersion)
+			payload.takeIf { canonical.checksum == row.payloadChecksum && canonical.bytes.contentEquals(row.payload) }
+		}.onFailure { failure ->
+			if (failure is CancellationException) {
+				throw failure
+			}
+		}.getOrNull()
 
 	private class DecodedPayload(
 		val version: Int,
 		val unitCount: Int?,
+		val checksum: String,
 		val bytes: ByteArray,
 		val payload: LocationFixPayload,
 	) {
 		fun matches(row: SourceEventWalEntity): Boolean = version == row.payloadVersion &&
-			unitCount == row.deliveryUnitCount && bytes.contentEquals(row.payload)
+			unitCount == row.deliveryUnitCount && checksum == row.payloadChecksum && bytes.contentEquals(row.payload)
 	}
 
 	private companion object {
@@ -793,24 +777,6 @@ private class LocationDeliveryPayloadMemo {
 		const val MAX_CACHED_BYTES = 1_048_576
 	}
 }
-
-private fun LocationRegistrationPlanEntity.hasActualLocationPlanIdentity(
-	wal: SourceEventWalEntity,
-	plan: LocationPlan?,
-	basePayloadVersion: Int,
-): Boolean = sourceInstanceId == wal.sourceInstanceId && payloadVersion == when {
-	plan?.passiveSystemDelivery == true -> SourcePlanCodec.PASSIVE_LOCATION_FORMAT_VERSION
-	plan?.adaptiveProfileVersion != null -> SourcePlanCodec.ADAPTIVE_LOCATION_FORMAT_VERSION
-	else -> basePayloadVersion
-} && physicalConfigurationFingerprint == wal.physicalConfigurationFingerprint
-
-private fun LocationPlan.hasCanonicalRegistrationPayload(
-	stored: LocationRegistrationPlanEntity,
-	encoded: EncodedSourcePlan?,
-	expectedRevision: Long,
-): Boolean = enabled && hasSupportedHistoricalShape() && revision == expectedRevision && encoded != null &&
-	encoded.bytes.contentEquals(stored.payload) && encoded.checksum == stored.payloadChecksum &&
-	physicalConfigurationFingerprint() == stored.physicalConfigurationFingerprint
 
 internal fun LocationPlan.maximumLocationEvidenceAgeNanos(): Long {
 	val maximumAgeMs = if (adaptiveProfileVersion == 1) {

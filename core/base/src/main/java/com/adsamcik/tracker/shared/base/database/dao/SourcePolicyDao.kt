@@ -1,6 +1,8 @@
 package com.adsamcik.tracker.shared.base.database.dao
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -51,6 +53,29 @@ interface SourcePolicyDao {
 		"SELECT * FROM source_policy WHERE policy_revision = :revision AND source_kind = :sourceKind LIMIT 1",
 	)
 	suspend fun policyAtRevision(revision: Long, sourceKind: Int): SourcePolicyEntity?
+
+	/** The policy is historical. Capture consent belongs to the WAL epoch, with a separate latest-epoch check. */
+	@Query("""
+		SELECT policy.*, authority.id AS authority_id, authority.bootstrap_state AS authority_bootstrap_state,
+			authority.current_policy_revision AS authority_current_policy_revision,
+			authority.legacy_settings_fingerprint AS authority_legacy_settings_fingerprint,
+			authority.updated_at_ms AS authority_updated_at_ms,
+			consent.source_kind AS selected_source_kind, consent.purpose AS selected_purpose,
+			consent.epoch AS selected_epoch, consent.eligible AS selected_eligible,
+			consent.persistence_eligible AS selected_persistence_eligible,
+			consent.policy_revision AS selected_policy_revision, consent.effective_boot_id AS selected_effective_boot_id,
+			consent.effective_elapsed_realtime_nanos AS selected_effective_elapsed_realtime_nanos,
+			consent.effective_wall_time_ms AS selected_effective_wall_time_ms,
+			consent.change_reason AS selected_change_reason,
+			(SELECT epoch FROM source_consent_epoch WHERE source_kind = :sourceKind AND purpose = :purpose
+				ORDER BY epoch DESC LIMIT 1) AS latest_consent_epoch
+		FROM source_policy policy
+		LEFT JOIN source_policy_authority authority ON authority.id = 1
+		LEFT JOIN source_consent_epoch consent
+			ON consent.source_kind = policy.source_kind AND consent.purpose = :purpose AND consent.epoch = :epoch
+		WHERE policy.policy_revision = :revision AND policy.source_kind = :sourceKind
+	""")
+	suspend fun capturePolicy(revision: Long, sourceKind: Int, purpose: String, epoch: Long): SourceCapturePolicyRow?
 
 	/** Exact fixed-count historical policy lookup for bounded source-product composition. */
 	@Query(
@@ -149,3 +174,11 @@ interface SourcePolicyDao {
 		updatedAtMs: Long,
 	): Int
 }
+
+/** Capture can distinguish a missing policy, authority or selected consent. */
+data class SourceCapturePolicyRow(
+	@Embedded val policy: SourcePolicyEntity,
+	@Embedded(prefix = "authority_") val authority: SourcePolicyAuthorityEntity?,
+	@Embedded(prefix = "selected_") val selectedConsent: SourceConsentEpochEntity?,
+	@ColumnInfo(name = "latest_consent_epoch") val latestConsentEpoch: Long?,
+)

@@ -230,8 +230,9 @@ class LocationWalQualificationAdapterTest {
 			ProtectedLocationCanonicalHandoff(database, subject, writer).drainThrough(LOGICAL_ID, RUN_ID, ordinal))
 		assertEquals(1, preliminaryDecodes)
 		assertEquals(1, preliminaryBlobQueries)
-		assertEquals(1, counting.decodes, "Only immutable parsing may survive between snapshots")
-		assertTrue(counting.encodes > preliminaryEncodes, "The writer must still revalidate fresh WAL bytes")
+		assertEquals(1, counting.decodes)
+		assertEquals(1, preliminaryEncodes)
+		assertEquals(preliminaryEncodes, counting.encodes, "Exact canonical bytes are reused across fresh snapshots")
 		assertEquals(1L, database.locationSampleDao().countAll())
 		assertNotNull(database.locationPurposeDao().receiptByEvent(EVENT_ID.value))
 	}
@@ -248,11 +249,11 @@ class LocationWalQualificationAdapterTest {
 		walPayloadQueries.clear()
 		manifestQueries.clear()
 		val qualified = database.withTransaction {
-			guard.qualifyBatchInCurrentWriterTransaction(rows.map { it.eventId })
+			guard.qualifyWalBatchInCurrentWriterTransaction(rows.map { it.eventId })
 		}
 		assertEquals(rows.map { it.eventId }.toSet(), qualified.keys)
 		assertEquals(3, counting.decodes)
-		assertEquals(2, walPayloadQueries.size, "One selected row and one bounded sibling delivery")
+		assertEquals(1, walPayloadQueries.size, "One bounded delivery includes the selected row")
 		assertEquals(2, manifestQueries.size, "One timeline header read and one source-membership read")
 		val dispatchers = TestDispatchersProvider(Dispatchers.Unconfined)
 		val writer = ProtectedLocationOfflineCanonicalWriter(context, database, dispatchers,
@@ -263,7 +264,7 @@ class LocationWalQualificationAdapterTest {
 		}
 		assertTrue(rows.all { database.locationObservationDao().getBySourceEventId(it.eventId) != null })
 		assertEquals(3, counting.decodes)
-		assertTrue(counting.encodes > 3, "Independent writer transactions still revalidate every payload")
+		assertEquals(3, counting.encodes, "Independent writer transactions reuse exact canonical payloads")
 	}
 
 	@Test
@@ -322,7 +323,7 @@ class LocationWalQualificationAdapterTest {
 			assertTrue(rows.all { database.locationObservationDecisionDao().getBySourceEventId(it.eventId) != null })
 			assertEquals(0, database.pendingSignalDao().countAll())
 			assertEquals(6, counting.decodes, "Three units parsed once by each independent qualifier")
-			assertTrue(counting.encodes > counting.decodes, "Every per-point writer snapshot revalidates payload bytes")
+			assertEquals(6, counting.encodes, "Each independent qualifier compares canonical bytes once per unit")
 		} finally {
 			registry.detach(orchestrator)
 			restoreFixture()
@@ -331,7 +332,7 @@ class LocationWalQualificationAdapterTest {
 	}
 
 	@Test
-	fun `pure decode memo cannot hide changed sibling payload bytes`() = roomTest {
+	fun `canonical payload memo cannot hide changed sibling payload bytes`() = roomTest {
 		installValidFixture(payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
 			deliveryPayloads = listOf(locationPayload(false), locationPayload(false)))
 		val counting = CountingLocationCodec(payloadCodec)
@@ -349,14 +350,58 @@ class LocationWalQualificationAdapterTest {
 	}
 
 	@Test
-	fun `large valid deliveries remain usable when pure decode memo reaches its byte budget`() = roomTest {
+	fun `canonical payload memo still authenticates current sibling timing`() = roomTest {
+		installValidFixture(payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
+			deliveryPayloads = List(2) { locationPayload(false) })
+		val counting = CountingLocationCodec(payloadCodec)
+		subject = LocationWalQualificationAdapter(database, counting, planCodec, BootClockDomainProvider { BOOT_ID })
+		assertIs<LocationWalAdapterResult.Evaluated>(subject.qualify(EVENT_ID))
+		val sibling = requireNotNull(database.sourceEventWalDao().getByEventId("location-event-sibling-1"))
+		val changedTime = sibling.observedElapsedNanos - 1L
+		val changed = sibling.copy(observedElapsedNanos = changedTime, observedIntervalStartNanos = changedTime)
+		database.openHelper.writableDatabase.execSQL(
+			"UPDATE source_event_wal SET observed_elapsed_nanos = ?, observed_interval_start_nanos = ?, " +
+				"integrity_identity = ? WHERE event_id = ?",
+			arrayOf<Any>(changedTime, changedTime, changed.calculatedIntegrityIdentity(), changed.eventId),
+		)
+
+		assertEquals(LocationWalAdapterResult.Rejected(LocationWalAdapterRejection.DELIVERY_IDENTITY_MISMATCH),
+			subject.qualify(EVENT_ID))
+		assertEquals(2, counting.encodes, "Unchanged canonical payloads do not validate changed delivery metadata")
+	}
+
+	@Test
+	fun `failed canonical comparison is never retained`() = roomTest {
+		installValidFixture()
+		val original = requireNotNull(database.sourceEventWalDao().getByEventId(EVENT_ID.value))
+		val changed = original.copy(payload = original.payload + byteArrayOf(0))
+		val noncanonical = changed.copy(payloadChecksum = changed.calculatedPayloadChecksum())
+		database.openHelper.writableDatabase.execSQL(
+			"UPDATE source_event_wal SET payload = ?, payload_checksum = ?, integrity_identity = ? WHERE event_id = ?",
+			arrayOf(noncanonical.payload, noncanonical.payloadChecksum, noncanonical.calculatedIntegrityIdentity(),
+				noncanonical.eventId),
+		)
+		val counting = CountingLocationCodec(payloadCodec)
+		subject = LocationWalQualificationAdapter(database, counting, planCodec, BootClockDomainProvider { BOOT_ID })
+
+		repeat(2) {
+			assertEquals(LocationWalAdapterResult.Rejected(LocationWalAdapterRejection.MALFORMED_DELIVERY),
+				subject.qualify(EVENT_ID))
+		}
+		assertEquals(2, counting.decodes, "The legacy decoder accepts trailing data before the comparison rejects it")
+		assertEquals(2, counting.encodes)
+	}
+
+	@Test
+	fun `large valid deliveries remain usable when canonical payload memo reaches its byte budget`() = roomTest {
 		installValidFixture(payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
 			deliveryPayloads = List(17) { locationPayload(false).copy(provider = "p".repeat(65_500)) })
 		val counting = CountingLocationCodec(payloadCodec)
 		subject = LocationWalQualificationAdapter(database, counting, planCodec, BootClockDomainProvider { BOOT_ID })
 		assertIs<LocationWalAdapterResult.Evaluated>(subject.qualify(EVENT_ID))
 		assertIs<LocationWalAdapterResult.Evaluated>(subject.qualify(EVENT_ID))
-		assertTrue(counting.decodes > 17, "Uncached units use the original decoder without restricting valid data")
+		assertTrue(counting.encodes > 17, "Uncached units repeat the canonical comparison without restricting valid data")
+		assertEquals(counting.decodes, counting.encodes)
 	}
 
 	private suspend fun activateLocationFixture(): suspend () -> Unit {
@@ -1855,6 +1900,43 @@ class LocationWalQualificationAdapterTest {
 	}
 
 	@Test
+	fun `selected integrity version and sequence outrank oversized sibling`() = roomTest {
+		installValidFixture(payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
+			deliveryPayloads = List(2) { locationPayload(false) })
+		val original = requireNotNull(database.sourceEventWalDao().getByEventId(EVENT_ID.value))
+		replacePayloadWithZeroBlob("location-event-sibling-1", MAX_OPTIONAL_LOCATION_PAYLOAD_BYTES + 1)
+		walPayloadQueries.clear()
+		val unsupported = original.copy(payloadVersion = Int.MAX_VALUE)
+		for ((row, integrity, rejection) in listOf(
+			Triple(unsupported, "corrupt", LocationWalAdapterRejection.WAL_INTEGRITY_MISMATCH),
+			Triple(unsupported, unsupported.calculatedIntegrityIdentity(), LocationWalAdapterRejection.UNSUPPORTED_PAYLOAD),
+			original.copy(sourceSequence = Long.MAX_VALUE).let { exhausted ->
+				Triple(exhausted, exhausted.calculatedIntegrityIdentity(), LocationWalAdapterRejection.SOURCE_SEQUENCE_MISMATCH)
+			},
+		)) {
+			database.openHelper.writableDatabase.execSQL(
+				"UPDATE source_event_wal SET payload_version = ?, source_sequence = ?, integrity_identity = ? WHERE event_id = ?",
+				arrayOf<Any>(row.payloadVersion, row.sourceSequence, integrity, row.eventId),
+			)
+			assertEquals(LocationWalAdapterResult.Rejected(rejection), subject.qualify(EVENT_ID))
+			assertOnlySelectedPayloadWasRead()
+			walPayloadQueries.clear()
+		}
+	}
+
+	@Test
+	fun `a retained singleton still uses a keyed bounded payload read`() = roomTest {
+		installValidFixture(payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
+			deliveryPayloads = List(2) { locationPayload(false) }, selectedUnitIndex = 1)
+		database.openHelper.writableDatabase.execSQL("DELETE FROM source_event_wal WHERE delivery_unit_index = 0")
+		walPayloadQueries.clear()
+
+		val evaluated = assertIs<LocationWalAdapterResult.Evaluated>(subject.qualify(EVENT_ID))
+		assertIs<LocationObservationQualification.Qualified>(evaluated.qualification)
+		assertOnlySelectedPayloadWasRead()
+	}
+
+	@Test
 	fun `empty selected payload is malformed without loading a blob`() = roomTest {
 		installValidFixture()
 		replacePayloadWithZeroBlob(EVENT_ID.value, 0)
@@ -1894,8 +1976,9 @@ class LocationWalQualificationAdapterTest {
 
 		val evaluated = assertIs<LocationWalAdapterResult.Evaluated>(subject.qualify(EVENT_ID))
 		assertIs<LocationObservationQualification.Qualified>(evaluated.qualification)
-		assertEquals(2, walPayloadQueries.size)
-		assertTrue(walPayloadQueries.all { "LENGTH(payload) <=" in it })
+		val query = walPayloadQueries.single()
+		assertTrue("AND delivery_identity = ?" in query)
+		assertTrue("LENGTH(payload) <=" in query)
 	}
 
 	@Test
@@ -2236,6 +2319,23 @@ class LocationWalQualificationAdapterTest {
 	}
 
 	@Test
+	fun `capture checks the manifest before reporting a missing segment`() = roomTest {
+		installValidFixture()
+		val sqlite = database.openHelper.writableDatabase
+		val dao = database.sourceSessionDao()
+		dao.updateServiceRun(requireNotNull(dao.serviceRun(RUN_ID)).copy(sessionSegmentId = null,
+			presentationAcknowledgement = SourceServiceRunEntity.PRESENTATION_PENDING, presentationAcknowledgedAtMs = null))
+		assertEquals(LocationWalAdapterResult.Rejected(LocationWalAdapterRejection.MISSING_SEGMENT),
+			subject.qualify(EVENT_ID))
+
+		sqlite.execSQL("UPDATE session_manifest_source SET qos_code = ? WHERE logical_tracking_id = ? " +
+			"AND manifest_revision = ? AND source_kind = ?",
+			arrayOf<Any?>(QOS_CODE - 1, LOGICAL_ID, MANIFEST_REVISION, LOCATION_SOURCE))
+		assertEquals(LocationWalAdapterResult.Rejected(LocationWalAdapterRejection.MANIFEST_TIMELINE_UNVERIFIABLE),
+			subject.qualify(EVENT_ID))
+	}
+
+	@Test
 	fun `service run and segment must preserve exact reverse binding`() = roomTest {
 		installValidFixture(segmentRunId = "different-run")
 
@@ -2298,7 +2398,8 @@ class LocationWalQualificationAdapterTest {
 		assertEquals(
 			listOf(
 				"SELECT event_id, source_kind, captured_collected_data_epoch, clock_domain_id, " +
-					"delivery_identity, delivery_unit_index, delivery_unit_count, LENGTH(payload) AS payload_bytes",
+					"delivery_identity, delivery_unit_index, delivery_unit_count, LENGTH(payload) AS payload_bytes, " +
+					"source_instance_id, source_sequence, admission_ordinal, integrity_identity",
 				"SELECT event_id, admission_ordinal, provider_dedup_key, source_instance_id, " +
 					"registration_generation, physical_configuration_fingerprint, authorization_revision, " +
 					"authorization_purpose_eligibility_mask, authorization_fingerprint, " +
@@ -2309,6 +2410,19 @@ class LocationWalQualificationAdapterTest {
 			),
 			walCoveringQueries.map { it.substringBefore(" FROM source_event_wal") },
 		)
+	}
+
+	@Test
+	fun `capture falls back to the desired plan when only a different grant has an actual request`() = roomTest {
+		installValidFixture(payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
+			deliveryPayloads = listOf(locationPayload(false)))
+		val otherPlan = locationPlan(PLAN_REVISION).copy(mode = LocationMode.BALANCED)
+		val encoded = planCodec.encode(otherPlan)
+		database.locationPurposeDao().insertRegistrationPlanIfAbsent(LocationRegistrationPlanIntegrity.create(
+			REGISTRATION_GENERATION, SOURCE_INSTANCE, PLAN_REVISION, AUTHORIZATION_REVISION + 1,
+			otherPlan.physicalConfigurationFingerprint(), 1, encoded.checksum, encoded.bytes))
+		val historical = assertIs<LocationWalAdapterResult.Evaluated>(subject.qualify(EVENT_ID))
+		assertIs<LocationObservationQualification.Qualified>(historical.qualification)
 	}
 
 	@Test
@@ -2332,6 +2446,28 @@ class LocationWalQualificationAdapterTest {
 		assertEquals(null, command.wal.serviceRunId)
 		assertEquals(null, database.sourceSessionDao().session(LOGICAL_ID))
 		assertEquals(CONSENT_EPOCH, command.authority.consentEpoch)
+	}
+
+	@Test
+	fun `capture requires its selected consent and checks policy first`() = roomTest {
+		installValidFixture(payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
+			deliveryPayloads = listOf(locationPayload(false)))
+		val policy = database.sourcePolicyDao()
+		val selected = requireNotNull(policy.consentEpoch(LOCATION_SOURCE, SourceBrokerPurpose.SESSION_CAPTURE, CONSENT_EPOCH))
+		policy.insertConsentEpochs(listOf(selected.copy(epoch = CONSENT_EPOCH + 1,
+			eligible = false, persistenceEligible = false, effectiveElapsedRealtimeNanos = OBSERVED_NANOS + 1)))
+		val historical = assertIs<LocationWalAdapterResult.Evaluated>(subject.qualify(EVENT_ID))
+		assertIs<LocationObservationQualification.Qualified>(historical.qualification)
+
+		val sqlite = database.openHelper.writableDatabase
+		sqlite.execSQL("DELETE FROM source_consent_epoch WHERE source_kind = ? AND purpose = ? AND epoch = ?",
+			arrayOf<Any?>(LOCATION_SOURCE, SourceBrokerPurpose.SESSION_CAPTURE, CONSENT_EPOCH))
+		assertEquals(LocationWalAdapterResult.Rejected(LocationWalAdapterRejection.MISSING_CONSENT),
+			subject.qualify(EVENT_ID))
+
+		sqlite.execSQL("DELETE FROM source_policy_authority WHERE id = 1")
+		assertEquals(LocationWalAdapterResult.Rejected(LocationWalAdapterRejection.POLICY_MISMATCH),
+			subject.qualify(EVENT_ID))
 	}
 
 	@Test

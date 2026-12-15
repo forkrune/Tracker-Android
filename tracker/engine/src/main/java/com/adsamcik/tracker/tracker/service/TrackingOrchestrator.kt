@@ -777,17 +777,15 @@ internal class TrackingOrchestrator(
 				policyTier = acquisitionMetadata.policyTier,
 				policyName = acquisitionMetadata.policyName,
 			)
-			appDatabase.withTransaction {
-				appDatabase.prepareProtectedLocationCanonicalCurationState(
+			appDatabase.prepareProtectedLocationCanonicalCurationState(
+				command,
+				curationContext.stateBefore,
+				curationContext.stateBefore,
+				ProtectedLocationPreparedCanonicalOutput.fromSignal(
 					command,
-					curationContext.stateBefore,
-					curationContext.stateBefore,
-					ProtectedLocationPreparedCanonicalOutput.fromSignal(
-						command,
-						decisionSignal,
-					),
-				)
-			}
+					decisionSignal,
+				),
+			)
 			val admitted = if (historicalComponent != null) {
 				pipeline.checkpointDurableSignals(listOf(decisionSignal), command.authority.sessionSegmentId)
 			} else {
@@ -831,17 +829,15 @@ internal class TrackingOrchestrator(
 						) {
 							"Protected Location curation produced no terminal outcome"
 						}
-						appDatabase.withTransaction {
-							appDatabase.prepareProtectedLocationCanonicalCurationState(
+						appDatabase.prepareProtectedLocationCanonicalCurationState(
+							command,
+							curationContext.stateBefore,
+							curationContext.outcome.stateAfter,
+							ProtectedLocationPreparedCanonicalOutput.fromSignal(
 								command,
-								curationContext.stateBefore,
-								curationContext.outcome.stateAfter,
-								ProtectedLocationPreparedCanonicalOutput.fromSignal(
-									command,
-									signal,
-								),
-							)
-						}
+								signal,
+							),
+						)
 					},
 				),
 			),

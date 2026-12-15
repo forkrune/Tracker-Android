@@ -369,17 +369,15 @@ internal class ProtectedLocationOfflineCanonicalWriter private constructor(
 			policyTier = acquisitionMetadata.policyTier,
 			policyName = acquisitionMetadata.policyName,
 		)
-		database.withTransaction {
-			database.prepareProtectedLocationCanonicalCurationState(
+		database.prepareProtectedLocationCanonicalCurationState(
+			command,
+			stateBefore,
+			stateBefore,
+			ProtectedLocationPreparedCanonicalOutput.fromSignal(
 				command,
-				stateBefore,
-				stateBefore,
-				ProtectedLocationPreparedCanonicalOutput.fromSignal(
-					command,
-					decisionSignal,
-				),
-			)
-		}
+				decisionSignal,
+			),
+		)
 		if (!pipeline.onSignal(decisionSignal)) {
 			return ProtectedLocationCanonicalWriteResult.Deferred(
 				"LOCATION_CANONICAL_DECISION_ADMISSION_DEFERRED",
@@ -413,17 +411,15 @@ internal class ProtectedLocationOfflineCanonicalWriter private constructor(
 						) {
 							"Protected Location curation produced no terminal outcome"
 						}
-						database.withTransaction {
-							database.prepareProtectedLocationCanonicalCurationState(
+						database.prepareProtectedLocationCanonicalCurationState(
+							command,
+							curationContext.stateBefore,
+							curationContext.outcome.stateAfter,
+							ProtectedLocationPreparedCanonicalOutput.fromSignal(
 								command,
-								curationContext.stateBefore,
-								curationContext.outcome.stateAfter,
-								ProtectedLocationPreparedCanonicalOutput.fromSignal(
-									command,
-									signal,
-								),
-							)
-						}
+								signal,
+							),
+						)
 					},
 				),
 			),

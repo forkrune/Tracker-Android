@@ -109,7 +109,8 @@ interface SourceEventWalDao {
 	/** Payload-free size and delivery identity checked before a source adapter may read one BLOB. */
 	@Query(
 		"SELECT event_id, source_kind, captured_collected_data_epoch, clock_domain_id, " +
-			"delivery_identity, delivery_unit_index, delivery_unit_count, LENGTH(payload) AS payload_bytes " +
+			"delivery_identity, delivery_unit_index, delivery_unit_count, LENGTH(payload) AS payload_bytes, " +
+			"source_instance_id, source_sequence, admission_ordinal, integrity_identity " +
 			"FROM source_event_wal WHERE event_id = :eventId LIMIT 1",
 	)
 	suspend fun payloadPreflightByEventId(eventId: String): SourceEventWalPayloadPreflightRow?
@@ -1203,6 +1204,10 @@ data class SourceEventWalPayloadPreflightRow(
 	@ColumnInfo(name = "delivery_unit_index") val deliveryUnitIndex: Int?,
 	@ColumnInfo(name = "delivery_unit_count") val deliveryUnitCount: Int?,
 	@ColumnInfo(name = "payload_bytes") val payloadBytes: Long,
+	@ColumnInfo(name = "source_instance_id") val sourceInstanceId: String,
+	@ColumnInfo(name = "source_sequence") val sourceSequence: Long,
+	@ColumnInfo(name = "admission_ordinal") val admissionOrdinal: Long,
+	@ColumnInfo(name = "integrity_identity") val integrityIdentity: String,
 )
 
 /** Bounded payload-free delivery member used to reject oversized siblings before BLOB reads. */

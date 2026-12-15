@@ -6,6 +6,7 @@ import android.location.Location
 import androidx.room.withTransaction
 import com.adsamcik.tracker.shared.base.Time
 import com.adsamcik.tracker.shared.base.database.AppDatabase
+import com.adsamcik.tracker.shared.base.database.dao.LocationCanonicalOutcome
 import com.adsamcik.tracker.shared.base.database.dao.SourceEventContinuityRow
 import com.adsamcik.tracker.shared.base.database.dao.SourceEventProjectionEligibilityRow
 import com.adsamcik.tracker.shared.base.database.dao.SourceProjectionEventIdentityRow
@@ -1340,15 +1341,20 @@ internal class ProtectedLocationCanonicalHandoff(
 		database.saveLocationContinuityAnchor(command = command)
 		advanceCursor(initialLane, expectedCursor, throughOrdinal)
 		val eventId = command.mutation.identity.sourceEventId.value
-		val receipt = requireNotNull(stateDao.joinState(
-			WRITER_ID,
-			WRITER_VERSION,
-			protectedLocationCanonicalReceiptStateKey(eventId),
-		))
-		stateDao.saveJoinState(receipt.copy(
-			minimumRequiredOrdinal = Long.MAX_VALUE,
+		val verifiedState = canonicalReceipt.verifiedState
+		// Earlier settlement writes can invalidate the receipt within this transaction.
+		check(stateDao.releaseJoinStatePruningFloor(
+			projectionId = WRITER_ID,
+			projectionVersion = WRITER_VERSION,
+			stateKey = protectedLocationCanonicalReceiptStateKey(eventId),
+			logicalTrackingId = command.authority.logicalTrackingId.value,
+			expectedMinimumRequiredOrdinal = verifiedState.minimumRequiredOrdinal,
+			expectedPayloadVersion = verifiedState.payloadVersion,
+			expectedPayload = verifiedState.payload,
 			updatedAtMs = nowMs(),
-		))
+		) == 1) {
+			"Protected Location canonical receipt changed before pruning floor release"
+		}
 		return canonicalReceipt.acceptedSample?.id
 			?: if (database.hasAcceptedAmbientSibling(ambient)) {
 				database.locationPurposeDao().receiptByEvent(eventId)?.sampleId
@@ -1434,8 +1440,7 @@ internal class ProtectedLocationCanonicalHandoff(
 	}
 
 	private suspend fun resolveLane(): ProtectedLocationLaneResolution {
-		val active = database.sourceProjectionStateDao().allActiveProductLanes()
-			.filter { it.sourceKind == SOURCE_LOCATION }
+		val active = database.sourceProjectionStateDao().activeProtectedLocationWriterLanes()
 		if (active.isEmpty()) {
 			return ProtectedLocationLaneResolution.Inactive(
 				lastCommittedOrdinal = database.sourceProjectionStateDao()
@@ -1446,24 +1451,18 @@ internal class ProtectedLocationCanonicalHandoff(
 		}
 		if (active.size != 1) {
 			return ProtectedLocationLaneResolution.Inactive(
-				lastCommittedOrdinal = active.minOf { it.contiguousAdmissionOrdinal },
+				lastCommittedOrdinal = active.minOf { it.lane.contiguousAdmissionOrdinal },
 				reason = ProtectedLocationCanonicalInactiveReason.AMBIGUOUS_ACTIVE_LANE,
 			)
 		}
-		val lane = active.single()
+		val (lane, hasGlobalRegistration, hasExactOwner) = active.single()
 		val inactiveReason = when {
 			!lane.hasExecutableProtectedLocationBinding() ->
 				ProtectedLocationCanonicalInactiveReason.BINDING_NOT_EXECUTABLE
 			lane.productStage != SourceProductProjectionLaneEntity.STAGE_EVENT_CANONICAL ->
 				ProtectedLocationCanonicalInactiveReason.LANE_NOT_CANONICAL
-			database.sourceProjectionStateDao().registration(WRITER_ID, WRITER_VERSION) != null ->
-				ProtectedLocationCanonicalInactiveReason.GLOBAL_WRITER_CONFLICT
-			!database.sourceDestinationOwnerDao().isExactOwner(
-				SourceDestinationOwnerEntity.SOURCE_LOCATION,
-				SourceDestinationOwnerEntity.DESTINATION_SESSION_LOCATION,
-				SourceDestinationOwnerEntity.OWNER_EXISTING_LOCATION_CANONICAL_PIPELINE,
-				SourceDestinationOwnerEntity.INITIAL_EXISTING_LOCATION_GENERATION,
-			) -> ProtectedLocationCanonicalInactiveReason.DESTINATION_NOT_OWNED
+			hasGlobalRegistration -> ProtectedLocationCanonicalInactiveReason.GLOBAL_WRITER_CONFLICT
+			!hasExactOwner -> ProtectedLocationCanonicalInactiveReason.DESTINATION_NOT_OWNED
 			else -> null
 		}
 		return if (inactiveReason == null) {
@@ -1594,12 +1593,8 @@ internal class ProtectedLocationCanonicalPersistenceGuard private constructor(
 		@Suppress("UNUSED_PARAMETER") testMarker: Unit,
 	) : this(database, qualifier)
 
-	/** Reused only within the caller's current Room destination transaction. */
-	suspend fun qualifyInCurrentWriterTransaction(sourceEventId: String): ProtectedLocationQualifiedCandidate =
-		qualifyBatchInCurrentWriterTransaction(listOf(sourceEventId)).getValue(sourceEventId)
-
-	/** The writer starts a fresh snapshot, never reuses the handoff's preliminary authority. */
-	suspend fun qualifyBatchInCurrentWriterTransaction(
+	/** Authenticates WAL evidence in the writer snapshot. Destination authority is checked by verification. */
+	suspend fun qualifyWalBatchInCurrentWriterTransaction(
 		sourceEventIds: List<String>,
 	): Map<String, ProtectedLocationQualifiedCandidate> {
 		if (sourceEventIds.isEmpty()) {
@@ -1612,11 +1607,10 @@ internal class ProtectedLocationCanonicalPersistenceGuard private constructor(
 		}
 	}
 
-	private suspend fun requireQualified(
+	private fun requireQualified(
 		sourceEventId: String,
 		adapted: LocationWalAdapterResult,
 	): ProtectedLocationQualifiedCandidate {
-		val db = database ?: error("Protected Location persistence guard is not configured")
 		val qualified = when (adapted) {
 			is LocationWalAdapterResult.Rejected ->
 				error("Protected Location WAL authority rejected: ${adapted.reason.name}")
@@ -1645,22 +1639,18 @@ internal class ProtectedLocationCanonicalPersistenceGuard private constructor(
 			"Protected Location historical acquisition metadata is unavailable"
 		}
 		require(command.mutation.identity.sourceEventId.value == sourceEventId)
-		db.requireProtectedLocationWriterAuthority(command.authority.writerBindingGeneration)
 		return qualified
 	}
 
+	/** Any supplied qualification must come from this same destination transaction. */
 	suspend fun verifyInCurrentWriterTransaction(
 		write: ProtectedLocationCanonicalPendingWrite,
-	): ProtectedLocationVerifiedWrite = verifyInCurrentWriterTransaction(write,
-		qualifyInCurrentWriterTransaction(write.sourceEventId))
-
-	suspend fun verifyInCurrentWriterTransaction(
-		write: ProtectedLocationCanonicalPendingWrite,
-		qualified: ProtectedLocationQualifiedCandidate,
+		qualified: ProtectedLocationQualifiedCandidate? = null,
 	): ProtectedLocationVerifiedWrite {
 		val db = database ?: error("Protected Location persistence guard is not configured")
-		val command = qualified.command
-		val acquisitionMetadata = qualified.acquisitionMetadata
+		val candidate = qualified ?: qualifyWalInCurrentWriterTransaction(write.sourceEventId)
+		val command = candidate.command
+		val acquisitionMetadata = candidate.acquisitionMetadata
 		check(acquisitionMetadata.isQualified)
 		require(command.mutation.identity.sourceEventId.value == write.sourceEventId)
 		db.requireProtectedLocationWriterAuthority(command.authority.writerBindingGeneration)
@@ -1693,7 +1683,6 @@ internal class ProtectedLocationCanonicalPersistenceGuard private constructor(
 				"Protected Location buffered destination differs from prepared canonical output"
 			}
 		}
-		db.requireProtectedLocationWriterAuthority(command.authority.writerBindingGeneration)
 		return ProtectedLocationVerifiedWrite(
 			command,
 			acquisitionMetadata,
@@ -1713,8 +1702,10 @@ internal class ProtectedLocationCanonicalPersistenceGuard private constructor(
 
 	/** Reuse only a complete rejected capture receipt; an unfinished or accepted write is a conflict. */
 	suspend fun rejectedCaptureInCurrentWriterTransaction(eventId: String): ProtectedLocationCanonicalReceipt.Complete {
-		val qualified = qualifyInCurrentWriterTransaction(eventId)
-		val receipt = requireNotNull(database).readProtectedLocationCanonicalReceipt(
+		val qualified = qualifyWalInCurrentWriterTransaction(eventId)
+		val db = requireNotNull(database)
+		db.requireProtectedLocationWriterAuthority(qualified.command.authority.writerBindingGeneration)
+		val receipt = db.readProtectedLocationCanonicalReceipt(
 			qualified.command, qualified.acquisitionMetadata,
 		)
 		check(receipt is ProtectedLocationCanonicalReceipt.Complete && receipt.acceptedSample == null) {
@@ -1722,6 +1713,11 @@ internal class ProtectedLocationCanonicalPersistenceGuard private constructor(
 		}
 		return receipt
 	}
+
+	private suspend fun qualifyWalInCurrentWriterTransaction(
+		sourceEventId: String,
+	): ProtectedLocationQualifiedCandidate =
+		qualifyWalBatchInCurrentWriterTransaction(listOf(sourceEventId)).getValue(sourceEventId)
 
 	companion object {
 		fun unavailable() = ProtectedLocationCanonicalPersistenceGuard(null, null)
@@ -1734,6 +1730,7 @@ internal sealed interface ProtectedLocationCanonicalReceipt {
 		val decision: LocationObservationDecision,
 		val acceptedSample: StoredLocationSample?,
 		val curationState: LocationCanonicalCurationState,
+		val verifiedState: SourceProjectionJoinStateEntity,
 	) : ProtectedLocationCanonicalReceipt
 
 	data class Incomplete(val reason: String) : ProtectedLocationCanonicalReceipt
@@ -1832,75 +1829,67 @@ internal suspend fun AppDatabase.readProtectedLocationCanonicalReceipt(
 	acquisitionMetadata: LocationWalAcquisitionMetadata,
 ): ProtectedLocationCanonicalReceipt {
 	val eventId = command.mutation.identity.sourceEventId.value
-	val observation = locationObservationDao().getBySourceEventId(eventId)
-		?: return ProtectedLocationCanonicalReceipt.Incomplete(
-			"LOCATION_CANONICAL_OBSERVATION_PENDING",
-		)
-	if (!observation.matchesQualifiedEvidence(command, acquisitionMetadata)) {
-		return ProtectedLocationCanonicalReceipt.Invalid(
-			"LOCATION_CANONICAL_OBSERVATION_MISMATCH",
-		)
-	}
-	val decision = locationObservationDecisionDao().getBySourceEventId(eventId)
-		?: return ProtectedLocationCanonicalReceipt.Incomplete(
-			"LOCATION_CANONICAL_DECISION_PENDING",
-		)
 	val canonicalSignalId = ProtectedLocationCanonicalSignalIdentity.canonicalProduct(eventId)
+	val outcome = locationObservationDao().readCanonicalOutcome(
+		sourceEventId = eventId,
+		canonicalSignalId = canonicalSignalId,
+		projectionId = ProtectedLocationCanonicalHandoff.WRITER_ID,
+		projectionVersion = ProtectedLocationCanonicalHandoff.WRITER_VERSION,
+		stateKey = protectedLocationCanonicalReceiptStateKey(eventId),
+	) ?: return ProtectedLocationCanonicalReceipt.Incomplete("LOCATION_CANONICAL_OBSERVATION_PENDING")
+	if (!outcome.observation.matchesQualifiedEvidence(command, acquisitionMetadata)) {
+		return ProtectedLocationCanonicalReceipt.Invalid("LOCATION_CANONICAL_OBSERVATION_MISMATCH")
+	}
+	val decision = outcome.decision
+		?: return ProtectedLocationCanonicalReceipt.Incomplete("LOCATION_CANONICAL_DECISION_PENDING")
 	return when (decision.decision) {
 		LocationObservationDecision.ACCEPTED ->
-			readAcceptedLocationCanonicalReceipt(command, acquisitionMetadata, observation, decision, canonicalSignalId)
+			verifyAcceptedLocationCanonicalReceipt(command, acquisitionMetadata, outcome, decision, canonicalSignalId)
 		LocationObservationDecision.REJECTED ->
-			readRejectedLocationCanonicalReceipt(command, acquisitionMetadata, observation, decision, canonicalSignalId)
+			verifyRejectedLocationCanonicalReceipt(command, acquisitionMetadata, outcome, decision)
 		else -> ProtectedLocationCanonicalReceipt.Invalid("LOCATION_CANONICAL_DECISION_UNSUPPORTED")
 	}
 }
 
-private suspend fun AppDatabase.readAcceptedLocationCanonicalReceipt(
+private fun verifyAcceptedLocationCanonicalReceipt(
 	command: LocationCapturedFactCommand,
 	acquisitionMetadata: LocationWalAcquisitionMetadata,
-	observation: LocationObservation,
+	outcome: LocationCanonicalOutcome,
 	decision: LocationObservationDecision,
 	canonicalSignalId: String,
 ): ProtectedLocationCanonicalReceipt {
 	if (decision.acceptedSampleSourceSignalId != canonicalSignalId) {
 		return ProtectedLocationCanonicalReceipt.Invalid("LOCATION_CANONICAL_ACCEPTED_SAMPLE_IDENTITY_MISMATCH")
 	}
-	val sample = locationSampleDao().getBySourceSignalId(canonicalSignalId)
+	val sample = outcome.sample
 		?: return ProtectedLocationCanonicalReceipt.Incomplete("LOCATION_CANONICAL_SAMPLE_PENDING")
-	return readLocationCanonicalContentReceipt(command, acquisitionMetadata, observation, decision, sample)
+	return verifyLocationCanonicalContentReceipt(command, acquisitionMetadata, outcome, decision, sample)
 }
 
-private suspend fun AppDatabase.readRejectedLocationCanonicalReceipt(
+private suspend fun AppDatabase.verifyRejectedLocationCanonicalReceipt(
 	command: LocationCapturedFactCommand,
 	acquisitionMetadata: LocationWalAcquisitionMetadata,
-	observation: LocationObservation,
+	outcome: LocationCanonicalOutcome,
 	decision: LocationObservationDecision,
-	canonicalSignalId: String,
 ): ProtectedLocationCanonicalReceipt {
 	if (decision.acceptedSampleSourceSignalId != null ||
-		(locationSampleDao().getBySourceSignalId(canonicalSignalId) != null &&
-			!hasAcceptedAmbientSiblingReceipt(command.mutation.identity.sourceEventId.value))
+		(outcome.sample != null && !hasAcceptedAmbientSiblingReceipt(command.mutation.identity.sourceEventId.value))
 	) {
 		return ProtectedLocationCanonicalReceipt.Invalid("LOCATION_CANONICAL_REJECTED_SAMPLE_PRESENT")
 	}
-	return readLocationCanonicalContentReceipt(command, acquisitionMetadata, observation, decision, null)
+	return verifyLocationCanonicalContentReceipt(command, acquisitionMetadata, outcome, decision, null)
 }
 
-private suspend fun AppDatabase.readLocationCanonicalContentReceipt(
+private fun verifyLocationCanonicalContentReceipt(
 	command: LocationCapturedFactCommand,
 	acquisitionMetadata: LocationWalAcquisitionMetadata,
-	observation: LocationObservation,
+	outcome: LocationCanonicalOutcome,
 	decision: LocationObservationDecision,
 	sample: StoredLocationSample?,
 ): ProtectedLocationCanonicalReceipt {
-	val eventId = command.mutation.identity.sourceEventId.value
-	val stored = sourceProjectionStateDao().joinState(
-		projectionId = ProtectedLocationCanonicalHandoff.WRITER_ID,
-		projectionVersion = ProtectedLocationCanonicalHandoff.WRITER_VERSION,
-		stateKey = protectedLocationCanonicalReceiptStateKey(eventId),
-	) ?: return ProtectedLocationCanonicalReceipt.Incomplete(
-		"LOCATION_CANONICAL_CONTENT_RECEIPT_PENDING",
-	)
+	val observation = outcome.observation
+	val stored = outcome.state
+		?: return ProtectedLocationCanonicalReceipt.Incomplete("LOCATION_CANONICAL_CONTENT_RECEIPT_PENDING")
 	val decoded = runCatching {
 		ProtectedLocationCanonicalReceiptCodec.decode(stored.payload)
 	}.getOrElse {
@@ -1921,7 +1910,13 @@ private suspend fun AppDatabase.readLocationCanonicalContentReceipt(
 	return if (curationState.isFailure) {
 		ProtectedLocationCanonicalReceipt.Invalid("LOCATION_CANONICAL_CONTENT_RECEIPT_MISMATCH")
 	} else {
-		ProtectedLocationCanonicalReceipt.Complete(observation, decision, sample, curationState.getOrThrow())
+		ProtectedLocationCanonicalReceipt.Complete(
+			observation = observation,
+			decision = decision,
+			acceptedSample = sample,
+			curationState = curationState.getOrThrow(),
+			verifiedState = stored,
+		)
 	}
 }
 
@@ -1947,20 +1942,27 @@ internal suspend fun AppDatabase.recordProtectedLocationCanonicalReceiptInCurren
 ) {
 	val command = verified.command
 	val eventId = command.mutation.identity.sourceEventId.value
-	val observation = requireNotNull(locationObservationDao().getBySourceEventId(eventId)) {
+	val preparedKey = protectedLocationPreparedCurationStateKey(eventId)
+	val outcome = requireNotNull(locationObservationDao().readCanonicalOutcome(
+		sourceEventId = eventId,
+		canonicalSignalId = ProtectedLocationCanonicalSignalIdentity.canonicalProduct(eventId),
+		projectionId = ProtectedLocationCanonicalHandoff.WRITER_ID,
+		projectionVersion = ProtectedLocationCanonicalHandoff.WRITER_VERSION,
+		stateKey = preparedKey,
+	)) {
 		"Protected Location receipt requires the committed raw observation"
 	}
-	val decision = requireNotNull(locationObservationDecisionDao().getBySourceEventId(eventId)) {
+	val observation = outcome.observation
+	val decision = requireNotNull(outcome.decision) {
 		"Protected Location receipt requires a terminal curation decision"
 	}
-	val canonicalSignalId = ProtectedLocationCanonicalSignalIdentity.canonicalProduct(eventId)
 	val sample = when (decision.decision) {
 		LocationObservationDecision.ACCEPTED ->
-			requireNotNull(locationSampleDao().getBySourceSignalId(canonicalSignalId)) {
+			requireNotNull(outcome.sample) {
 				"Protected Location accepted receipt requires its committed sample"
 			}
 		LocationObservationDecision.REJECTED -> {
-			check(locationSampleDao().getBySourceSignalId(canonicalSignalId) == null) {
+			check(outcome.sample == null) {
 				"Protected Location rejected receipt cannot include a sample"
 			}
 			null
@@ -1982,26 +1984,21 @@ internal suspend fun AppDatabase.recordProtectedLocationCanonicalReceiptInCurren
 	}.matches(decision, sample)) {
 		"Protected Location stored destination differs from writer-transaction expectation"
 	}
-	val preparedKey = protectedLocationPreparedCurationStateKey(eventId)
-	val preparedState = readPreparedLocationCurationState(verified, decision, sample, preparedKey)
+	val preparedState = verifyPreparedLocationCurationState(verified, decision, sample, outcome.state)
 	val committedCurationState = ProtectedLocationCanonicalCurationStateCodec.encode(
 		preparedState.stateAfter,
 	)
 	saveCommittedLocationReceipt(verified, observation, decision, sample, committedCurationState, preparedKey)
 }
 
-private suspend fun AppDatabase.readPreparedLocationCurationState(
+private fun verifyPreparedLocationCurationState(
 	verified: ProtectedLocationVerifiedWrite,
 	decision: LocationObservationDecision,
 	sample: StoredLocationSample?,
-	preparedKey: String,
+	state: SourceProjectionJoinStateEntity?,
 ): ProtectedLocationPreparedCurationState {
 	val command = verified.command
-	val prepared = requireNotNull(sourceProjectionStateDao().joinState(
-		ProtectedLocationCanonicalHandoff.WRITER_ID,
-		ProtectedLocationCanonicalHandoff.WRITER_VERSION,
-		preparedKey,
-	)) {
+	val prepared = requireNotNull(state) {
 		"Protected Location terminal write has no prepared curation state"
 	}
 	check(prepared.logicalTrackingId == command.authority.logicalTrackingId.value &&
@@ -2465,8 +2462,7 @@ internal suspend fun AppDatabase.prepareProtectedLocationCanonicalCurationState(
 	stateBefore: LocationCanonicalCurationState,
 	stateAfter: LocationCanonicalCurationState,
 	expectedOutput: ProtectedLocationPreparedCanonicalOutput,
-) {
-	requireProtectedLocationWriterAuthority(command.authority.writerBindingGeneration)
+): Unit = withTransaction {
 	val entity = SourceProjectionJoinStateEntity(
 		projectionId = ProtectedLocationCanonicalHandoff.WRITER_ID,
 		projectionVersion = ProtectedLocationCanonicalHandoff.WRITER_VERSION,
@@ -2486,6 +2482,8 @@ internal suspend fun AppDatabase.prepareProtectedLocationCanonicalCurationState(
 		updatedAtMs = System.currentTimeMillis().coerceAtLeast(0L),
 	)
 	val inserted = sourceProjectionStateDao().insertJoinStateIfAbsent(entity)
+	// Check the authority of the resulting transaction before its prepared output becomes durable.
+	requireProtectedLocationWriterAuthority(command.authority.writerBindingGeneration)
 	if (inserted == -1L) {
 		val existing = requireNotNull(sourceProjectionStateDao().joinState(
 			entity.projectionId,
@@ -2505,7 +2503,6 @@ internal suspend fun AppDatabase.prepareProtectedLocationCanonicalCurationState(
 			"Protected Location prepared event cannot be replaced with different output"
 		}
 	}
-	requireProtectedLocationWriterAuthority(command.authority.writerBindingGeneration)
 }
 
 internal suspend fun AppDatabase.loadPreparedProtectedLocationCanonicalCurationState(
@@ -2982,10 +2979,9 @@ internal fun LocationCapturedFactCommand.toProtectedLocationMockRejectionSignal(
 }
 
 internal suspend fun AppDatabase.requireProtectedLocationWriterAuthority(expectedBindingGeneration: Long? = null) {
-	val lanes = sourceProjectionStateDao().allActiveProductLanes()
-		.filter { it.sourceKind == SourceDestinationOwnerEntity.SOURCE_LOCATION }
+	val lanes = sourceProjectionStateDao().activeProtectedLocationWriterLanes()
 	check(lanes.size == 1) { "Protected Location requires exactly one active product lane" }
-	val lane = lanes.single()
+	val (lane, hasGlobalRegistration, hasExactOwner) = lanes.single()
 	check(
 		lane.hasExecutableProtectedLocationBinding() &&
 			(expectedBindingGeneration == null || lane.bindingGeneration == expectedBindingGeneration) &&
@@ -2993,22 +2989,10 @@ internal suspend fun AppDatabase.requireProtectedLocationWriterAuthority(expecte
 	) {
 		"Protected Location product lane authority changed"
 	}
-	check(
-		sourceProjectionStateDao().registration(
-			SourceDestinationOwnerEntity.LOCATION_CANONICAL_HANDOFF_PROJECTION_ID,
-			SourceDestinationOwnerEntity.LOCATION_CANONICAL_HANDOFF_PROJECTION_VERSION,
-		) == null
-	) {
+	check(!hasGlobalRegistration) {
 		"Protected Location writer conflicts with a global projection registration"
 	}
-	check(
-		sourceDestinationOwnerDao().isExactOwner(
-			SourceDestinationOwnerEntity.SOURCE_LOCATION,
-			SourceDestinationOwnerEntity.DESTINATION_SESSION_LOCATION,
-			SourceDestinationOwnerEntity.OWNER_EXISTING_LOCATION_CANONICAL_PIPELINE,
-			SourceDestinationOwnerEntity.INITIAL_EXISTING_LOCATION_GENERATION,
-		),
-	) {
+	check(hasExactOwner) {
 		"Existing canonical Location writer no longer owns the permanent destination"
 	}
 }

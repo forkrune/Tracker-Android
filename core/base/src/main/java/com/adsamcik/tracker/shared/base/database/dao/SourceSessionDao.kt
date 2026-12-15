@@ -1,6 +1,8 @@
 package com.adsamcik.tracker.shared.base.database.dao
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -22,6 +24,21 @@ import com.adsamcik.tracker.shared.base.database.data.SourceServiceRunEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceSessionCompletenessEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceRunRetirementEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceRunRetirementEntity.RawSourceRunRetirement
+
+/** A capture read has both identity rows, even if the run has no presentation segment. */
+data class SourceCaptureSessionRow(
+	@Embedded val run: SourceServiceRunEntity,
+	@Embedded(prefix = "session_") val session: LogicalTrackingSessionEntity,
+	@Embedded(prefix = "segment_") val segment: CaptureSessionSegmentRow?,
+)
+
+/** Exact segment identity and the stored source code, decoded after manifest validation. */
+data class CaptureSessionSegmentRow(
+	val id: Long,
+	@ColumnInfo(name = "logical_tracking_id") val logicalTrackingId: String?,
+	@ColumnInfo(name = "service_run_id") val serviceRunId: String?,
+	val source: String,
+)
 
 // Keep the SourceSessionDao SQL contract together; query text accounts for this declaration's size.
 @Suppress("LargeClass")
@@ -616,6 +633,33 @@ interface SourceSessionDao {
 
 	@Query("SELECT * FROM source_service_run WHERE service_run_id = :serviceRunId")
 	suspend fun serviceRun(serviceRunId: String): SourceServiceRunEntity?
+
+	/**
+	 * Read both WAL-bound identities independently so qualification can distinguish a missing row
+	 * from a run linked to the wrong session. The run's presentation segment is optional.
+	 */
+	@Query("""
+		SELECT run.*, session.logical_tracking_id AS session_logical_tracking_id,
+			session.state AS session_state, session.lifecycle_revision AS session_lifecycle_revision,
+			session.desired_plan_revision AS session_desired_plan_revision,
+			session.rollout_revision AS session_rollout_revision, session.start_origin AS session_start_origin,
+			session.clock_domain_id AS session_clock_domain_id, session.started_at_ms AS session_started_at_ms,
+			session.started_elapsed_nanos AS session_started_elapsed_nanos, session.cutoff_at_ms AS session_cutoff_at_ms,
+			session.cutoff_elapsed_nanos AS session_cutoff_elapsed_nanos, session.completed_at_ms AS session_completed_at_ms,
+			session.final_admission_ordinal AS session_final_admission_ordinal, session.failure_code AS session_failure_code,
+			session.session_mode AS session_session_mode, session.current_manifest_revision AS session_current_manifest_revision,
+			session.current_intent_revision AS session_current_intent_revision,
+			session.current_service_run_id AS session_current_service_run_id,
+			session.lifecycle_lease_generation AS session_lifecycle_lease_generation,
+			session.lifecycle_boot_id AS session_lifecycle_boot_id, session.automation_epoch AS session_automation_epoch,
+			segment.id AS segment_id, segment.logical_tracking_id AS segment_logical_tracking_id,
+			segment.service_run_id AS segment_service_run_id, segment.source AS segment_source
+		FROM source_service_run run
+		JOIN logical_tracking_session session ON session.logical_tracking_id = :logicalTrackingId
+		LEFT JOIN session_segment segment ON segment.id = run.session_segment_id
+		WHERE run.service_run_id = :serviceRunId
+	""")
+	suspend fun captureSession(serviceRunId: String, logicalTrackingId: String): SourceCaptureSessionRow?
 
 	/** Original recording identity survives logical restore; this query grants no live authority. */
 	@Query("""

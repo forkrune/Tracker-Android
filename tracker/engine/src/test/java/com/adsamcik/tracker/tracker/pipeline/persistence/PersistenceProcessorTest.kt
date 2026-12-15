@@ -863,6 +863,52 @@ class PersistenceProcessorTest {
 		}
 
 		@Test
+		fun `Location flush initializes a missing revision then advances it without repeated inserts`() = runTest {
+			val lifecycleStateDao = mockk<SourceEvidenceStateDao>()
+			var state: SourceEvidenceState? = SourceEvidenceState()
+			coEvery { lifecycleStateDao.get() } coAnswers { state }
+			coEvery { lifecycleStateDao.incrementRevision(any()) } coAnswers {
+				state = null
+				0
+			} andThenAnswer {
+				val current = requireNotNull(state)
+				state = current.copy(revision = current.revision + 1)
+				1
+			}
+			coEvery { lifecycleStateDao.ensure(any()) } coAnswers { state = firstArg() }
+			val lifecycleProcessor = lifecycleAwareProcessor(lifecycleStateDao)
+
+			lifecycleProcessor.onStart(ProcessorContext(startTimestamp = EpochMs(0L)))
+			lifecycleProcessor.onSignal(rejectedRawObservation())
+			lifecycleProcessor.flushProtectedLocationCanonicalHandoff() shouldBe true
+			lifecycleProcessor.onSignal(rejectedRawObservation())
+			lifecycleProcessor.flushProtectedLocationCanonicalHandoff() shouldBe true
+
+			val observations = mutableListOf<Collection<LocationObservation>>()
+			coVerify(exactly = 2) { locationObservationDao.insert(capture(observations)) }
+			observations.map { it.single().sourceRevision } shouldBe listOf(1L, 2L)
+			coVerify(exactly = 1) { lifecycleStateDao.ensure(any()) }
+			coVerify(exactly = 1) { pendingSignalDao.deleteByIds(listOf(1L)) }
+			coVerify(exactly = 1) { pendingSignalDao.deleteByIds(listOf(2L)) }
+		}
+
+		@Test
+		fun `Location flush retains WAL when the singleton exists but its revision update is refused`() = runTest {
+			val lifecycleStateDao = mockk<SourceEvidenceStateDao>()
+			coEvery { lifecycleStateDao.get() } returns SourceEvidenceState(revision = 8L)
+			coEvery { lifecycleStateDao.incrementRevision(any()) } returns 0
+			val lifecycleProcessor = lifecycleAwareProcessor(lifecycleStateDao)
+
+			lifecycleProcessor.onStart(ProcessorContext(startTimestamp = EpochMs(0L)))
+			lifecycleProcessor.onSignal(rejectedRawObservation())
+
+			lifecycleProcessor.flushProtectedLocationCanonicalHandoff() shouldBe false
+			coVerify(exactly = 0) { lifecycleStateDao.ensure(any()) }
+			coVerify(exactly = 0) { locationObservationDao.insert(any<Collection<LocationObservation>>()) }
+			coVerify(exactly = 0) { pendingSignalDao.deleteByIds(any()) }
+		}
+
+		@Test
 		fun `successful flush acknowledges exactly the checkpointed WAL ids`() = runTest {
 		coEvery { durableBuffer.checkpointWithAdmission(any()) } coAnswers {
 				completeCheckpoint(listOf(10L, 11L), firstArg())

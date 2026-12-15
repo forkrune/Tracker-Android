@@ -1332,8 +1332,6 @@ class PersistenceProcessor @Inject internal constructor(
 					candidate.sourceSignalId,
 				) == eventId
 		}
-		val qualified = qualifiedByEvent[eventId]
-			?: guard.qualifyInCurrentWriterTransaction(eventId)
 		return guard.verifyInCurrentWriterTransaction(
 			ProtectedLocationCanonicalPendingWrite(
 				sourceEventId = eventId,
@@ -1341,7 +1339,7 @@ class PersistenceProcessor @Inject internal constructor(
 				decision = decision?.toProtectedLocationPendingDecision(),
 				sample = sample,
 			),
-			qualified,
+			qualifiedByEvent[eventId],
 		)
 	}
 
@@ -1498,9 +1496,17 @@ class PersistenceProcessor @Inject internal constructor(
 			return null
 		}
 		val stateDao = sourceEvidenceStateDao ?: return null
-		stateDao.ensure()
-		check(stateDao.incrementRevision(Time.nowMillis) == 1) {
-			"Unable to advance source-evidence revision"
+		val updatedAtMs = Time.nowMillis
+		val updatedRows = stateDao.incrementRevision(updatedAtMs)
+		if (updatedRows != 1) {
+			// A refused update to an existing state must not be retried as initialization.
+			check(updatedRows == 0 && stateDao.get() == null) {
+				"Unable to advance source-evidence revision"
+			}
+			stateDao.ensure()
+			check(stateDao.incrementRevision(updatedAtMs) == 1) {
+				"Unable to advance source-evidence revision"
+			}
 		}
 		return requireNotNull(stateDao.get()) { "Source-evidence state disappeared inside transaction" }.revision
 	}
@@ -1517,7 +1523,7 @@ class PersistenceProcessor @Inject internal constructor(
 		val eventIds = bufferedDecisions.filter { it.canonicalWriterProvenance }
 			.map { it.signal.sourceEventId }.distinct()
 		val qualifiedByEvent = protectedLocationGuard
-			.qualifyBatchInCurrentWriterTransaction(eventIds)
+			.qualifyWalBatchInCurrentWriterTransaction(eventIds)
 		val decisions = bufferedDecisions.map { buffered ->
 			LocationObservationDecision(
 				observationSourceEventId = buffered.signal.sourceEventId,

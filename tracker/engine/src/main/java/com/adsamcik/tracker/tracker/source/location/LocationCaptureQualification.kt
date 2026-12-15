@@ -21,18 +21,15 @@ import com.adsamcik.tracker.shared.base.database.data.SourceEventWalEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceDemandEntity
 import com.adsamcik.tracker.shared.base.database.data.SourcePolicyAuthorityEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceServiceRunEntity
-import com.adsamcik.tracker.shared.base.database.data.SessionSegment
 import com.adsamcik.tracker.shared.base.database.data.SessionManifestSourceEntity
 import com.adsamcik.tracker.shared.base.database.data.SessionManifestVersionEntity
 import com.adsamcik.tracker.shared.base.database.data.SourcePolicyEntity
-import com.adsamcik.tracker.shared.base.database.data.SourceDesiredPlanEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceEvidenceState
 import com.adsamcik.tracker.shared.base.database.data.SourceConsentEpochEntity
 import com.adsamcik.tracker.shared.base.database.data.toAuthorizationSnapshotOrNull
 import com.adsamcik.tracker.shared.base.time.BootClockDomainProvider
-import com.adsamcik.tracker.tracker.source.coordinator.SourcePlanCodec
+import com.adsamcik.tracker.shared.model.SegmentSource
 import com.adsamcik.tracker.tracker.source.model.LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION
-import com.adsamcik.tracker.tracker.source.model.LocationPlan
 import com.adsamcik.tracker.tracker.source.model.LogicalTrackingId
 import com.adsamcik.tracker.tracker.source.model.PlanAttribution
 import com.adsamcik.tracker.tracker.source.model.ServiceRunId
@@ -40,55 +37,25 @@ import com.adsamcik.tracker.tracker.source.model.SourceEventId
 import com.adsamcik.tracker.tracker.source.model.SourceInstanceId
 import com.adsamcik.tracker.tracker.source.model.SourceKind
 import com.adsamcik.tracker.tracker.source.model.SourceQualityFlag
-import com.adsamcik.tracker.tracker.source.model.physicalConfigurationFingerprint
 import com.adsamcik.tracker.tracker.source.model.sourceQualityFromStableFlags
 import java.time.ZoneId
 
 /** Ordered capture-only checks; physical and all-day authentication stay shared in the adapter. */
 internal class LocationCaptureQualification(
 	private val database: AppDatabase,
-	private val planCodec: SourcePlanCodec,
+	private val plans: LocationPlanSnapshot,
 	private val bootClockDomainProvider: BootClockDomainProvider,
 	private val exactMembership: (SourceEventWalEntity, SourceAuthorizationSnapshot, List<SourceDemandEntity>) -> Boolean,
 ) {
 	/** Called only within the adapter's surrounding Room snapshot. */
 	suspend fun qualify(physical: LocationPhysicalEvidence,
-		registrationPlan: suspend (SourceEventWalEntity) -> LocationPlan?,
 		manifestTimeline: suspend (SourceServiceRunEntity) -> LocationManifestTimeline): LocationWalAdapterResult {
 		requireCaptureBinding(physical.wal)
-		val plan = loadCapturePlan(physical.wal, registrationPlan)
+		val plan = plans.capture(physical.wal)
 		val broker = loadCaptureBroker(physical.wal)
 		val policy = loadCapturePolicy(physical.wal)
 		val session = loadCaptureSession(physical.wal, policy.policy, manifestTimeline)
 		return evaluateCapture(physical, plan, broker, policy, session)
-	}
-
-	private suspend fun loadCapturePlan(wal: SourceEventWalEntity,
-		registrationPlan: suspend (SourceEventWalEntity) -> LocationPlan?): LocationCapturePlan {
-		val configRevision = requireNotNull(wal.configRevision)
-		val physicalFingerprint = requireNotNull(wal.physicalConfigurationFingerprint)
-		val policyRevision = requireNotNull(wal.sourcePolicyRevision)
-		val planDao = database.sourcePlanStateDao()
-		val planHeader = planDao.revision(configRevision)
-		val desiredPlan = planDao.desiredPlan(configRevision, LOCATION_SOURCE)
-		if (planHeader == null || desiredPlan == null) {
-			rejectLocation(LocationWalAdapterRejection.MISSING_HISTORICAL_PLAN)
-		}
-		val requestedPlan = runCatching { planCodec.decode(desiredPlan.payload) as? LocationPlan }.getOrNull()
-		val plan = registrationPlan(wal) ?: requestedPlan
-		validateRequestedLocationPlan(desiredPlan, requestedPlan, configRevision, planCodec)
-		val actualPlan = plan ?: rejectLocation(LocationWalAdapterRejection.HISTORICAL_PLAN_MISMATCH)
-		if (!isSupportedCapturePlan(actualPlan, configRevision)) {
-			rejectLocation(LocationWalAdapterRejection.HISTORICAL_PLAN_MISMATCH)
-		}
-
-		if (actualPlan.physicalConfigurationFingerprint() != physicalFingerprint ||
-			planHeader.sourcePolicyRevision != policyRevision
-		) {
-			rejectLocation(LocationWalAdapterRejection.HISTORICAL_PLAN_MISMATCH)
-		}
-
-		return LocationCapturePlan(requireNotNull(requestedPlan), actualPlan)
 	}
 
 	private suspend fun loadCaptureBroker(wal: SourceEventWalEntity): LocationCaptureBroker {
@@ -188,22 +155,15 @@ internal class LocationCaptureQualification(
 	private suspend fun loadCapturePolicy(wal: SourceEventWalEntity): LocationCapturePolicy {
 		val policyRevision = requireNotNull(wal.sourcePolicyRevision)
 		val consentEpoch = requireNotNull(wal.captureConsentEpoch)
-		val policyDao = database.sourcePolicyDao()
-		val policyAuthority = policyDao.authority()
-		val policy = policyDao.policyAtRevision(policyRevision, LOCATION_SOURCE)
-		if (policy == null) {
-			rejectLocation(LocationWalAdapterRejection.MISSING_POLICY)
-		}
+		val rows = database.sourcePolicyDao().capturePolicy(
+			policyRevision, LOCATION_SOURCE, SourceBrokerPurpose.SESSION_CAPTURE, consentEpoch,
+		) ?: rejectLocation(LocationWalAdapterRejection.MISSING_POLICY)
+		val policy = rows.policy
 		val maximumAccuracy = policy.locationRequiredAccuracyMeters
-		validateCapturePolicyHeader(policyAuthority, policy, policyRevision)
+		validateCapturePolicyHeader(rows.authority, policy, policyRevision)
 		validateCapturePolicyShape(wal, policy)
-		val consent = policyDao.consentEpoch(
-			LOCATION_SOURCE,
-			SourceBrokerPurpose.SESSION_CAPTURE,
-			consentEpoch,
-		) ?: rejectLocation(LocationWalAdapterRejection.MISSING_CONSENT)
-		val latestConsent = policyDao.latestConsentEpoch(LOCATION_SOURCE, SourceBrokerPurpose.SESSION_CAPTURE)
-		validateCaptureConsent(wal, consent, latestConsent)
+		val consent = rows.selectedConsent ?: rejectLocation(LocationWalAdapterRejection.MISSING_CONSENT)
+		validateCaptureConsent(wal, consent, rows.latestConsentEpoch)
 
 		return LocationCapturePolicy(policy, consent, requireNotNull(maximumAccuracy))
 	}
@@ -212,24 +172,21 @@ internal class LocationCaptureQualification(
 		manifestTimeline: suspend (SourceServiceRunEntity) -> LocationManifestTimeline): LocationCaptureSession {
 		val serviceRunId = requireNotNull(wal.serviceRunId)
 		val logicalTrackingId = requireNotNull(wal.logicalTrackingId)
-		val sessionDao = database.sourceSessionDao()
-		val run = sessionDao.serviceRun(serviceRunId)
-		val session = sessionDao.session(logicalTrackingId)
-		if (run == null || session == null) {
-			rejectLocation(LocationWalAdapterRejection.MISSING_SESSION)
-		}
+		val rows = database.sourceSessionDao().captureSession(serviceRunId, logicalTrackingId)
+			?: rejectLocation(LocationWalAdapterRejection.MISSING_SESSION)
+		val (run, session, segment) = rows
 		validateCaptureRun(wal, run, session)
 		val selected = selectCaptureManifest(wal, policy, manifestTimeline(run))
-		val segmentId = run.sessionSegmentId
-		val segment = segmentId?.let { database.sessionSegmentDao().getById(it) }
 		if (segment == null) {
 			rejectLocation(LocationWalAdapterRejection.MISSING_SEGMENT)
 		}
+		// Match the old segment type conversion after validating the manifest.
+		SegmentSource.valueOf(segment.source)
 		if (segment.logicalTrackingId != logicalTrackingId || segment.serviceRunId != serviceRunId) {
 			rejectLocation(LocationWalAdapterRejection.SEGMENT_MISMATCH)
 		}
 
-		return LocationCaptureSession(run, session, segment, selected)
+		return LocationCaptureSession(run, session, segment.id, selected)
 	}
 
 	private suspend fun evaluateCapture(physical: LocationPhysicalEvidence, plans: LocationCapturePlan,
@@ -374,14 +331,14 @@ internal class LocationCaptureQualification(
 	}
 
 	private fun validateCaptureConsent(wal: SourceEventWalEntity, consent: SourceConsentEpochEntity,
-		latest: SourceConsentEpochEntity?) {
+		latestEpoch: Long?) {
 		if (!consent.eligible || !consent.persistenceEligible ||
 			consent.policyRevision > requireNotNull(wal.sourcePolicyRevision)) {
 			rejectLocation(LocationWalAdapterRejection.CONSENT_MISMATCH)
 		}
 		if ((consent.effectiveBootId == wal.clockDomainId &&
 			consent.effectiveElapsedRealtimeNanos > wal.observedElapsedNanos) ||
-			latest == null || latest.epoch < requireNotNull(wal.captureConsentEpoch)) {
+			latestEpoch == null || latestEpoch < requireNotNull(wal.captureConsentEpoch)) {
 			rejectLocation(LocationWalAdapterRejection.CONSENT_MISMATCH)
 		}
 	}
@@ -400,7 +357,6 @@ internal class LocationCaptureQualification(
 	}
 }
 
-private data class LocationCapturePlan(val requestedPlan: LocationPlan, val plan: LocationPlan)
 private data class LocationCaptureBroker(
 	val registrationStart: Long,
 	val registrationEnd: Long,
@@ -413,7 +369,7 @@ private data class LocationCapturePolicy(val policy: SourcePolicyEntity, val con
 private data class LocationCaptureSession(
 	val run: SourceServiceRunEntity,
 	val session: LogicalTrackingSessionEntity,
-	val segment: SessionSegment,
+	val segmentId: Long,
 	val selected: LocationCaptureManifest,
 )
 private data class LocationCaptureManifest(
@@ -457,7 +413,7 @@ private fun buildCaptureAuthority(read: LocationCaptureRead,
 		LocationCaptureAuthority(
 			logicalTrackingId = LogicalTrackingId(requireNotNull(read.physical.wal.logicalTrackingId)),
 			serviceRunId = ServiceRunId(requireNotNull(read.physical.wal.serviceRunId)),
-			sessionSegmentId = read.sessions.segment.id,
+			sessionSegmentId = read.sessions.segmentId,
 			capturedSources = read.sessions.selected.capturedSources,
 			controlSources = read.sessions.selected.controlSources,
 			sourceInstanceId = SourceInstanceId(read.physical.wal.sourceInstanceId),
@@ -645,27 +601,6 @@ private fun validateCaptureManifest(wal: SourceEventWalEntity, policy: SourcePol
 }
 
 private const val LOCATION_SOURCE = 1
-private const val PLAN_PAYLOAD_VERSION = 1
-
-private fun validateRequestedLocationPlan(desired: SourceDesiredPlanEntity, plan: LocationPlan?, revision: Long,
-	codec: SourcePlanCodec) {
-	val expectedVersion = if (plan?.adaptiveProfileVersion != null) {
-		SourcePlanCodec.ADAPTIVE_LOCATION_FORMAT_VERSION
-	} else {
-		PLAN_PAYLOAD_VERSION
-	}
-	if (desired.payloadVersion != expectedVersion || desired.revision != revision ||
-		desired.sourceKind != LOCATION_SOURCE) {
-		rejectLocation(LocationWalAdapterRejection.HISTORICAL_PLAN_MISMATCH)
-	}
-	val encoded = plan?.let { runCatching { codec.encode(it) }.getOrNull() }
-	if (encoded == null || !encoded.bytes.contentEquals(desired.payload) || encoded.checksum != desired.payloadChecksum) {
-		rejectLocation(LocationWalAdapterRejection.HISTORICAL_PLAN_MISMATCH)
-	}
-}
-
-private fun isSupportedCapturePlan(plan: LocationPlan, revision: Long): Boolean =
-	plan.enabled && plan.hasSupportedHistoricalShape() && plan.revision == revision
 
 private fun matchesCaptureMember(member: SourceAuthorizationEntity, wal: SourceEventWalEntity): Boolean =
 	member.purpose == SourceBrokerPurpose.SESSION_CAPTURE && member.persistenceEligible &&

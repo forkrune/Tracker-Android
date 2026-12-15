@@ -1,10 +1,13 @@
 package com.adsamcik.tracker.shared.base.database.dao
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.adsamcik.tracker.shared.base.database.data.AcquisitionPlanRevisionEntity
+import com.adsamcik.tracker.shared.base.database.data.LocationRegistrationPlanEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceAppliedPlanStateEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceDesiredPlanEntity
 
@@ -34,6 +37,34 @@ interface SourcePlanStateDao {
 			"AND source_kind = :sourceKind LIMIT 1",
 	)
 	suspend fun desiredPlan(revision: Long, sourceKind: Int): SourceDesiredPlanEntity?
+
+	/** Immutable desired plan and, when needed, the actual request for the exact registration grant. */
+	@Query("""
+		SELECT desired.*, header.source_policy_revision AS header_policy_revision,
+			actual.registration_generation AS actual_registration_generation,
+			actual.source_instance_id AS actual_source_instance_id,
+			actual.configuration_revision AS actual_configuration_revision,
+			actual.authorization_revision AS actual_authorization_revision,
+			actual.physical_configuration_fingerprint AS actual_physical_configuration_fingerprint,
+			actual.payload_version AS actual_payload_version,
+			actual.payload_checksum AS actual_payload_checksum,
+			actual.payload AS actual_payload,
+			actual.effect_checksum AS actual_effect_checksum
+		FROM acquisition_plan_revision header
+		JOIN source_desired_plan desired ON desired.revision = header.revision AND desired.source_kind = :sourceKind
+		LEFT JOIN location_registration_plan actual
+			ON :includeActual AND actual.registration_generation = :registrationGeneration
+			AND actual.configuration_revision = header.revision
+			AND actual.authorization_revision = :authorizationRevision
+		WHERE header.revision = :revision
+	""")
+	suspend fun capturePlan(
+		revision: Long,
+		sourceKind: Int,
+		registrationGeneration: Long,
+		authorizationRevision: Long,
+		includeActual: Boolean,
+	): LocationCapturePlanRow?
 
 	/** Current physical-session snapshot only; this table is not per-revision history. */
 	@Query("SELECT * FROM source_applied_plan_state ORDER BY source_kind")
@@ -68,3 +99,10 @@ interface SourcePlanStateDao {
 	@Query("DELETE FROM acquisition_plan_revision")
 	fun deleteAllRevisions()
 }
+
+/** One historical desired plan, with the actual registration optional for older receipts. */
+data class LocationCapturePlanRow(
+	@Embedded val desired: SourceDesiredPlanEntity,
+	@ColumnInfo(name = "header_policy_revision") val headerPolicyRevision: Long?,
+	@Embedded(prefix = "actual_") val actual: LocationRegistrationPlanEntity?,
+)

@@ -18,6 +18,7 @@ import com.adsamcik.tracker.shared.base.database.data.SourceDestinationOwnerEnti
 import com.adsamcik.tracker.shared.base.database.data.SourceEventWalEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceProductProjectionLaneEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceProjectionFailureEntity
+import com.adsamcik.tracker.shared.base.database.data.SourceProjectionRegistrationEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceServiceRunEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceSessionCompletenessEntity
 import com.adsamcik.tracker.shared.base.database.dao.recordFullDeletion
@@ -32,6 +33,7 @@ import com.adsamcik.tracker.tracker.source.model.SourceInstanceId
 import com.adsamcik.tracker.tracker.source.model.SourceKind
 import com.adsamcik.tracker.tracker.source.model.SourceQuality
 import java.security.MessageDigest
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
@@ -329,6 +331,58 @@ class ProtectedLocationCanonicalHandoffTest {
 		}
 
 	@Test
+	fun `cursor and purpose roll back when a cursor trigger changes the verified receipt`() = runTest {
+		val command = command()
+		insertWal(command)
+		val writer = ReceiptWriter(database, accepted = true)
+		val handoff = handoff(command, writer)
+		val sqlite = database.openHelper.writableDatabase
+		sqlite.execSQL(
+			"""
+			CREATE TRIGGER corrupt_receipt_on_cursor_advance
+			AFTER UPDATE OF contiguous_admission_ordinal ON source_product_projection_lane
+			WHEN NEW.projection_id = '${ProtectedLocationCanonicalHandoff.WRITER_ID}'
+				AND NEW.contiguous_admission_ordinal = $ADMISSION_ORDINAL
+			BEGIN
+				UPDATE source_projection_join_state SET payload = X'00'
+				WHERE projection_id = '${ProtectedLocationCanonicalHandoff.WRITER_ID}'
+					AND projection_version = ${ProtectedLocationCanonicalHandoff.WRITER_VERSION}
+					AND state_key = 'canonical-receipt:$EVENT_ID';
+			END
+			""".trimIndent(),
+		)
+
+		val failed = assertIs<ProtectedLocationCanonicalDrainResult.Failed>(
+			handoff.drainThrough(LOGICAL_ID, RUN_ID, ADMISSION_ORDINAL),
+		)
+		assertFalse(failed.terminal)
+		assertEquals(ADMISSION_ORDINAL - 1L, failed.lastCommittedOrdinal)
+		assertEquals(
+			ADMISSION_ORDINAL - 1L,
+			database.sourceProjectionStateDao().activeProductLane(SourceKind.LOCATION.stableCode)
+				?.contiguousAdmissionOrdinal,
+		)
+		assertNull(database.locationPurposeDao().receiptByEvent(EVENT_ID))
+		val beforeRetry = assertIs<ProtectedLocationCanonicalReceipt.Complete>(
+			database.readProtectedLocationCanonicalReceipt(command, TEST_ACQUISITION_METADATA),
+		)
+		assertEquals(ADMISSION_ORDINAL, beforeRetry.verifiedState.minimumRequiredOrdinal)
+
+		sqlite.execSQL("DROP TRIGGER corrupt_receipt_on_cursor_advance")
+		val retry = assertIs<ProtectedLocationCanonicalDrainResult.Complete>(
+			handoff.drainThrough(LOGICAL_ID, RUN_ID, ADMISSION_ORDINAL),
+		)
+		assertEquals(ADMISSION_ORDINAL, retry.lastCommittedOrdinal)
+		assertEquals(1, writer.writeCount)
+		assertEquals(beforeRetry.acceptedSample?.id, database.locationPurposeDao().receiptByEvent(EVENT_ID)?.sampleId)
+		val afterRetry = assertIs<ProtectedLocationCanonicalReceipt.Complete>(
+			database.readProtectedLocationCanonicalReceipt(command, TEST_ACQUISITION_METADATA),
+		)
+		assertEquals(Long.MAX_VALUE, afterRetry.verifiedState.minimumRequiredOrdinal)
+		assertContentEquals(beforeRetry.verifiedState.payload, afterRetry.verifiedState.payload)
+	}
+
+	@Test
 	fun `raw observation alone is deferred and never forged complete`() = runTest {
 		val command = command()
 		insertWal(command)
@@ -413,6 +467,56 @@ class ProtectedLocationCanonicalHandoffTest {
 				),
 			)
 		}
+	}
+
+	@Test
+	fun `receipt distinguishes a corrupt decision link from a missing canonical sample or content receipt`() = runTest {
+		val command = command()
+		insertWal(command)
+		assertIs<ProtectedLocationCanonicalDrainResult.Complete>(
+			handoff(command, ReceiptWriter(database, accepted = true))
+				.drainThrough(LOGICAL_ID, RUN_ID, ADMISSION_ORDINAL),
+		)
+
+		val canonicalSignalId = ProtectedLocationCanonicalSignalIdentity.canonicalProduct(EVENT_ID)
+		val alternateSignalId = "alternate-sample-for-same-event"
+		database.locationSampleDao().insert(
+			command.toSample(TEST_ACQUISITION_METADATA).copy(sourceSignalId = alternateSignalId),
+		)
+		suspend fun readReceipt() = database.readProtectedLocationCanonicalReceipt(command, TEST_ACQUISITION_METADATA)
+
+		val original = assertIs<ProtectedLocationCanonicalReceipt.Complete>(readReceipt())
+		assertEquals(canonicalSignalId, original.acceptedSample?.sourceSignalId)
+
+		val sqlite = database.openHelper.writableDatabase
+		val changeDecisionLink =
+			"UPDATE location_observation_decision SET accepted_sample_source_signal_id = ? " +
+				"WHERE observation_source_event_id = ?"
+		sqlite.execSQL(changeDecisionLink, arrayOf(alternateSignalId, EVENT_ID))
+		assertEquals(
+			ProtectedLocationCanonicalReceipt.Invalid("LOCATION_CANONICAL_ACCEPTED_SAMPLE_IDENTITY_MISMATCH"),
+			readReceipt(),
+		)
+		sqlite.execSQL(changeDecisionLink, arrayOf(canonicalSignalId, EVENT_ID))
+
+		val changeSampleSignal = "UPDATE location_sample SET source_signal_id = ? WHERE source_signal_id = ?"
+		val renamedSignalId = "missing-canonical-product-signal"
+		sqlite.execSQL(changeSampleSignal, arrayOf(renamedSignalId, canonicalSignalId))
+		assertEquals(
+			ProtectedLocationCanonicalReceipt.Incomplete("LOCATION_CANONICAL_SAMPLE_PENDING"),
+			readReceipt(),
+		)
+		sqlite.execSQL(changeSampleSignal, arrayOf(canonicalSignalId, renamedSignalId))
+
+		database.sourceProjectionStateDao().deleteJoinState(
+			ProtectedLocationCanonicalHandoff.WRITER_ID,
+			ProtectedLocationCanonicalHandoff.WRITER_VERSION,
+			"canonical-receipt:$EVENT_ID",
+		)
+		assertEquals(
+			ProtectedLocationCanonicalReceipt.Incomplete("LOCATION_CANONICAL_CONTENT_RECEIPT_PENDING"),
+			readReceipt(),
+		)
 	}
 
 	@Test
@@ -522,6 +626,96 @@ class ProtectedLocationCanonicalHandoffTest {
 		)
 		assertTrue(stored.expectedOutput.contentEquals(first))
 		assertFalse(stored.expectedOutput.contentEquals(changed))
+	}
+
+	@Test
+	fun `prepared output is rolled back when its insert changes the destination owner`() = runTest {
+		val command = command()
+		val output = ProtectedLocationPreparedCanonicalOutput.fromDestinations(
+			LocationObservationDecision(
+				observationSourceEventId = EVENT_ID,
+				decision = LocationObservationDecision.REJECTED,
+				reason = "CURATED_LOCATION_REJECTED",
+				acceptedSampleSourceSignalId = null,
+				sourceSignalId = ProtectedLocationCanonicalSignalIdentity.canonicalProduct(EVENT_ID),
+				clockDomainId = CLOCK_ID,
+				decidedAtMs = WALL_TIME_MS,
+			),
+			null,
+		)
+		val sourceKind = SourceDestinationOwnerEntity.SOURCE_LOCATION
+		val destination = SourceDestinationOwnerEntity.DESTINATION_SESSION_LOCATION
+		database.openHelper.writableDatabase.execSQL(
+			"""
+			CREATE TRIGGER change_location_owner_on_prepare
+			AFTER INSERT ON source_projection_join_state
+			BEGIN
+				UPDATE source_destination_owner SET owner_generation = owner_generation + 1
+				WHERE source_kind = $sourceKind AND destination = '$destination';
+			END
+			""".trimIndent(),
+		)
+
+		assertEquals(
+			"Existing canonical Location writer no longer owns the permanent destination",
+			assertFailsWith<IllegalStateException> {
+				database.prepareProtectedLocationCanonicalCurationState(
+					command, LocationCanonicalCurationState.EMPTY, LocationCanonicalCurationState.EMPTY, output,
+				)
+			}.message,
+		)
+		assertNull(database.loadPreparedProtectedLocationCanonicalCurationState(command))
+		assertEquals(
+			SourceDestinationOwnerEntity.INITIAL_EXISTING_LOCATION_GENERATION,
+			database.sourceDestinationOwnerDao().get(sourceKind, destination)?.ownerGeneration,
+		)
+	}
+
+	@Test
+	fun `writer verification checks ownership after WAL qualification and on recovery`() = runTest {
+		val command = command()
+		val guard = ProtectedLocationCanonicalPersistenceGuard(
+			database,
+			ProtectedLocationWalQualifier {
+				LocationWalAdapterResult.Evaluated(
+					LocationObservationQualification.Qualified(command),
+					TEST_ACQUISITION_METADATA,
+				)
+			},
+			Unit,
+		)
+		val write = ProtectedLocationCanonicalPendingWrite(
+			EVENT_ID, command.toObservation(TEST_ACQUISITION_METADATA), decision = null, sample = null,
+		)
+		val owner = SourceDestinationOwnerEntity.OWNER_EXISTING_LOCATION_CANONICAL_PIPELINE
+		val originalGeneration = SourceDestinationOwnerEntity.INITIAL_EXISTING_LOCATION_GENERATION
+		val wrongOwner = "Existing canonical Location writer no longer owns the permanent destination"
+
+		database.withTransaction {
+			val qualified = guard.qualifyWalBatchInCurrentWriterTransaction(listOf(EVENT_ID)).getValue(EVENT_ID)
+			assertEquals(command, guard.verifyInCurrentWriterTransaction(write, qualified).command)
+			assertEquals(1, database.sourceDestinationOwnerDao().compareAndSetOwner(
+				sourceKind = SourceDestinationOwnerEntity.SOURCE_LOCATION,
+				destination = SourceDestinationOwnerEntity.DESTINATION_SESSION_LOCATION,
+				expectedOwner = owner,
+				expectedOwnerGeneration = originalGeneration,
+				newOwner = owner,
+				newOwnerGeneration = originalGeneration + 1L,
+				updatedAtMs = 30_000L,
+			))
+			assertEquals(wrongOwner, assertFailsWith<IllegalStateException> {
+				guard.verifyInCurrentWriterTransaction(write, qualified)
+			}.message)
+		}
+
+		database.withTransaction {
+			assertEquals(wrongOwner, assertFailsWith<IllegalStateException> {
+				guard.verifyInCurrentWriterTransaction(write)
+			}.message)
+			assertEquals(wrongOwner, assertFailsWith<IllegalStateException> {
+				guard.rejectedCaptureInCurrentWriterTransaction(EVENT_ID)
+			}.message)
+		}
 	}
 
 	@Test
@@ -1184,6 +1378,111 @@ class ProtectedLocationCanonicalHandoffTest {
 		assertEquals(0L, database.locationSampleDao().countAll())
 		assertEquals(ADMISSION_ORDINAL - 1L,
 			database.sourceProjectionStateDao().activeProductLane(SourceKind.LOCATION.stableCode)?.contiguousAdmissionOrdinal)
+	}
+
+	@Test
+	fun `inactive Location reports its last cursor even with another source active`() = runTest {
+		val dao = database.sourceProjectionStateDao()
+		val lane = requireNotNull(dao.activeProductLane(SourceKind.LOCATION.stableCode))
+		assertEquals(
+			1,
+			dao.retireProductLane(
+				lane.sourceKind, lane.bindingGeneration, lane.projectionId, lane.projectionVersion,
+				lane.contiguousAdmissionOrdinal, lane.updatedAtMs + 1L,
+			),
+		)
+		dao.installProductLane(lane.copy(sourceKind = SourceKind.PRESSURE.stableCode))
+		val writer = ReceiptWriter(database, accepted = true)
+
+		assertEquals(
+			ProtectedLocationCanonicalDrainResult.Inactive(
+				lane.contiguousAdmissionOrdinal, ProtectedLocationCanonicalInactiveReason.NO_ACTIVE_LANE,
+			),
+			handoff(command(), writer).drainHighWater(),
+		)
+		assertEquals(0, writer.writeCount)
+	}
+
+	@Test
+	fun `a malformed second Location lane still makes authority ambiguous`() = runTest {
+		val dao = database.sourceProjectionStateDao()
+		val lane = requireNotNull(dao.activeProductLane(SourceKind.LOCATION.stableCode))
+		val earlierCursor = lane.contiguousAdmissionOrdinal - 1L
+		dao.installProductLane(
+			lane.copy(
+				bindingGeneration = lane.bindingGeneration + 10L,
+				projectionId = "unexpected-location-writer",
+				contiguousAdmissionOrdinal = earlierCursor,
+			),
+		)
+		val writer = ReceiptWriter(database, accepted = true)
+
+		assertEquals(
+			ProtectedLocationCanonicalDrainResult.Inactive(
+				earlierCursor, ProtectedLocationCanonicalInactiveReason.AMBIGUOUS_ACTIVE_LANE,
+			),
+			handoff(command(), writer).drainThrough(LOGICAL_ID, RUN_ID, ADMISSION_ORDINAL),
+		)
+		assertEquals(0, writer.writeCount)
+		assertEquals(
+			"Protected Location requires exactly one active product lane",
+			assertFailsWith<IllegalStateException> { database.requireProtectedLocationWriterAuthority() }.message,
+		)
+	}
+
+	@Test
+	fun `registration conflict takes precedence over stale owner generation`() = runTest {
+		val owner = SourceDestinationOwnerEntity.OWNER_EXISTING_LOCATION_CANONICAL_PIPELINE
+		val generation = SourceDestinationOwnerEntity.INITIAL_EXISTING_LOCATION_GENERATION
+		assertEquals(
+			1,
+			database.sourceDestinationOwnerDao().compareAndSetOwner(
+				SourceKind.LOCATION.stableCode, SourceDestinationOwnerEntity.DESTINATION_SESSION_LOCATION,
+				owner, generation, owner, generation + 1L, WALL_TIME_MS,
+			),
+		)
+		val writer = ReceiptWriter(database, accepted = true)
+		val handoff = handoff(command(), writer)
+		assertEquals(
+			ProtectedLocationCanonicalDrainResult.Inactive(
+				ADMISSION_ORDINAL - 1L, ProtectedLocationCanonicalInactiveReason.DESTINATION_NOT_OWNED,
+			),
+			handoff.drainHighWater(),
+		)
+		assertEquals(
+			"Existing canonical Location writer no longer owns the permanent destination",
+			assertFailsWith<IllegalStateException> { database.requireProtectedLocationWriterAuthority() }.message,
+		)
+
+		database.sourceProjectionStateDao().register(
+			SourceProjectionRegistrationEntity(
+				projectionId = ProtectedLocationCanonicalHandoff.WRITER_ID,
+				projectionVersion = ProtectedLocationCanonicalHandoff.WRITER_VERSION,
+				activationOrdinal = ADMISSION_ORDINAL,
+				retentionRequired = false,
+				status = SourceProductProjectionLaneEntity.STATUS_RETIRED,
+				createdAtMs = WALL_TIME_MS,
+			),
+		)
+
+		assertEquals(
+			ProtectedLocationCanonicalDrainResult.Inactive(
+				ADMISSION_ORDINAL - 1L, ProtectedLocationCanonicalInactiveReason.GLOBAL_WRITER_CONFLICT,
+			),
+			handoff.drainHighWater(),
+		)
+		assertEquals(
+			"Protected Location writer conflicts with a global projection registration",
+			assertFailsWith<IllegalStateException> { database.requireProtectedLocationWriterAuthority() }.message,
+		)
+		val wrongBinding = ProtectedLocationCanonicalHandoff.BINDING_GENERATION + 1L
+		assertEquals(
+			"Protected Location product lane authority changed",
+			assertFailsWith<IllegalStateException> {
+				database.requireProtectedLocationWriterAuthority(wrongBinding)
+			}.message,
+		)
+		assertEquals(0, writer.writeCount)
 	}
 
 	@Test

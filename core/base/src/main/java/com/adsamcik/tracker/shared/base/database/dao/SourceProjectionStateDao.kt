@@ -2,10 +2,12 @@ package com.adsamcik.tracker.shared.base.database.dao
 
 import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.adsamcik.tracker.shared.base.database.data.SourceCoordinatorLeaseEntity
+import com.adsamcik.tracker.shared.base.database.data.SourceDestinationOwnerEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceProjectionCheckpointEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceProjectionFailureEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceProjectionJoinStateEntity
@@ -20,6 +22,13 @@ import com.adsamcik.tracker.shared.base.database.data.SourceProductProjectionLan
 data class SourceProjectionJoinStateMetadata(
 	@ColumnInfo(name = "state_key") val stateKey: String,
 	@ColumnInfo(name = "logical_tracking_id") val logicalTrackingId: String?,
+)
+
+/** Active Location lane and the two independent conditions governing its writer. */
+data class ProtectedLocationWriterLane(
+	@Embedded val lane: SourceProductProjectionLaneEntity,
+	@ColumnInfo(name = "has_global_registration") val hasGlobalRegistration: Boolean,
+	@ColumnInfo(name = "has_exact_owner") val hasExactOwner: Boolean,
 )
 
 // This interface contains Room declarations only; keep this source’s SQL together.
@@ -70,6 +79,28 @@ interface SourceProjectionStateDao {
 	/** Includes malformed/conflicting active rows so containment can retire their retention pins. */
 	@Query("SELECT * FROM source_product_projection_lane WHERE status = 'ACTIVE'")
 	suspend fun allActiveProductLanes(): List<SourceProductProjectionLaneEntity>
+
+	/** Includes every active Location lane so callers can reject ambiguity before eligibility. */
+	@Query(
+		"""
+		SELECT lane.*,
+			EXISTS(
+				SELECT 1 FROM source_projection_registration
+				WHERE projection_id = '${SourceDestinationOwnerEntity.LOCATION_CANONICAL_HANDOFF_PROJECTION_ID}'
+					AND projection_version = ${SourceDestinationOwnerEntity.LOCATION_CANONICAL_HANDOFF_PROJECTION_VERSION}
+			) AS has_global_registration,
+			EXISTS(
+				SELECT 1 FROM source_destination_owner
+				WHERE source_kind = ${SourceDestinationOwnerEntity.SOURCE_LOCATION}
+					AND destination = '${SourceDestinationOwnerEntity.DESTINATION_SESSION_LOCATION}'
+					AND owner = '${SourceDestinationOwnerEntity.OWNER_EXISTING_LOCATION_CANONICAL_PIPELINE}'
+					AND owner_generation = ${SourceDestinationOwnerEntity.INITIAL_EXISTING_LOCATION_GENERATION}
+			) AS has_exact_owner
+		FROM source_product_projection_lane lane
+		WHERE lane.source_kind = ${SourceDestinationOwnerEntity.SOURCE_LOCATION} AND lane.status = 'ACTIVE'
+		""",
+	)
+	suspend fun activeProtectedLocationWriterLanes(): List<ProtectedLocationWriterLane>
 
 	/** Fail-closed provider check for callers that cannot depend on the tracker rollout model. */
 	@Query(
@@ -413,6 +444,28 @@ interface SourceProjectionStateDao {
 		projectionVersion: Int,
 		stateKey: String,
 	): SourceProjectionJoinStateEntity?
+
+	/** Releases the WAL pruning floor only while the previously verified receipt still matches. */
+	@Query(
+		"""
+		UPDATE source_projection_join_state
+		SET minimum_required_ordinal = 9223372036854775807, updated_at_ms = :updatedAtMs
+		WHERE projection_id = :projectionId AND projection_version = :projectionVersion
+			AND state_key = :stateKey AND logical_tracking_id = :logicalTrackingId
+			AND minimum_required_ordinal = :expectedMinimumRequiredOrdinal
+			AND payload_version = :expectedPayloadVersion AND payload = :expectedPayload
+		""",
+	)
+	suspend fun releaseJoinStatePruningFloor(
+		projectionId: String,
+		projectionVersion: Int,
+		stateKey: String,
+		logicalTrackingId: String,
+		expectedMinimumRequiredOrdinal: Long,
+		expectedPayloadVersion: Int,
+		expectedPayload: ByteArray,
+		updatedAtMs: Long,
+	): Int
 
 	@Query(
 		"DELETE FROM source_projection_join_state " +

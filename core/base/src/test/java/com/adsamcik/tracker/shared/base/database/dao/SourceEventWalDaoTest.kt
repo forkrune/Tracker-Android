@@ -296,7 +296,7 @@ class SourceEventWalDaoTest {
 			deliveryUnitIndex = 1,
 			payload = ByteArray(9),
 		)
-		dao.insertDeliveryUnits(listOf(first, oversized))
+		val ordinals = dao.insertDeliveryUnits(listOf(first, oversized))
 
 		dao.payloadPreflightByEventId("oversized") shouldBe SourceEventWalPayloadPreflightRow(
 			eventId = "oversized",
@@ -307,6 +307,10 @@ class SourceEventWalDaoTest {
 			deliveryUnitIndex = 1,
 			deliveryUnitCount = 2,
 			payloadBytes = 9L,
+			sourceInstanceId = oversized.sourceInstanceId,
+			sourceSequence = oversized.sourceSequence,
+			admissionOrdinal = ordinals[1],
+			integrityIdentity = oversized.integrityIdentity,
 		)
 		dao.deliveryPayloadPreflight(1, 0L, "boot", "delivery", 3) shouldBe listOf(
 			SourceEventWalDeliveryPayloadPreflightRow("bounded", 0, 2, 8L),
