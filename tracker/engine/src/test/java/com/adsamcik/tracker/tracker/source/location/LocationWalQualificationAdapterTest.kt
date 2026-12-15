@@ -371,6 +371,43 @@ class LocationWalQualificationAdapterTest {
 	}
 
 	@Test
+	fun `complete delivery proof rejects sibling metadata with an unchanged integrity identity`() = roomTest {
+		installValidFixture(payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
+			deliveryPayloads = List(2) { locationPayload(false) })
+		assertIs<LocationWalAdapterResult.Evaluated>(subject.qualify(EVENT_ID))
+		database.openHelper.writableDatabase.execSQL(
+			"UPDATE source_event_wal SET quality_flags = quality_flags + 1 WHERE event_id = ?",
+			arrayOf("location-event-sibling-1"),
+		)
+
+		assertEquals(LocationWalAdapterResult.Rejected(LocationWalAdapterRejection.MALFORMED_DELIVERY),
+			subject.qualify(EVENT_ID))
+	}
+
+	@Test
+	fun `writer rechecks deletion authority for the next sibling with the same complete delivery`() = roomTest {
+		installValidFixture(payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
+			deliveryPayloads = List(2) { locationPayload(false) })
+		val rows = database.sourceEventWalDao().eventsAfter(0L, 10)
+		installProtectedHandoffAuthority(rows.last().admissionOrdinal, activationOrdinal = rows.first().admissionOrdinal)
+		val guard = ProtectedLocationCanonicalPersistenceGuard(database, subject, Unit)
+		database.withTransaction {
+			guard.qualifyWalBatchInCurrentWriterTransaction(listOf(rows.first().eventId))
+		}
+		database.openHelper.writableDatabase.execSQL(
+			"UPDATE source_evidence_state SET deleted_source_event_high_water_ordinal = ? WHERE id = 1",
+			arrayOf(rows.last().admissionOrdinal),
+		)
+
+		val failure = assertFailsWith<IllegalStateException> {
+			database.withTransaction {
+				guard.qualifyWalBatchInCurrentWriterTransaction(listOf(rows.last().eventId))
+			}
+		}
+		assertEquals("Protected Location WAL authority rejected: DELETED_EVIDENCE", failure.message)
+	}
+
+	@Test
 	fun `failed canonical comparison is never retained`() = roomTest {
 		installValidFixture()
 		val original = requireNotNull(database.sourceEventWalDao().getByEventId(EVENT_ID.value))
@@ -2213,6 +2250,7 @@ class LocationWalQualificationAdapterTest {
 			selectedUnitIndex = 2,
 		)
 		val original = requireNotNull(database.sourceEventWalDao().getByEventId(EVENT_ID.value))
+		assertIs<LocationWalAdapterResult.Evaluated>(subject.qualify(EVENT_ID))
 		database.openHelper.writableDatabase.execSQL(
 			"DELETE FROM source_event_wal WHERE delivery_identity = ? AND delivery_unit_index = 1",
 			arrayOf(original.deliveryIdentity),

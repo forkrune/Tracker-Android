@@ -330,11 +330,8 @@ private class LocationWalPhysicalEvidenceReader {
 			return sibling
 		}
 		val loaded = loadDelivery(database.sourceEventWalDao(), eventId)
-		val decodedDelivery = decodeAndAuthenticateDelivery(payloadCodec, loaded.members, loaded.selected)
-			?: reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
-		authenticateCompleteDeliveryIdentity(
-			decodedDelivery, requireNotNull(loaded.selected.deliveryUnitCount), loaded.identity,
-		)
+		val decodedDelivery = canonicalPayloads.verifiedCompleteDelivery(loaded.members, loaded.selected)
+			?: authenticateDelivery(payloadCodec, loaded)
 		snapshot.unitsByEventId = decodedDelivery.associate { unit ->
 			unit.wal.eventId to LocationPhysicalEvidence(unit.wal, unit.payload, loaded.identity)
 		}
@@ -342,17 +339,20 @@ private class LocationWalPhysicalEvidenceReader {
 			?: reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
 	}
 
-	private fun authenticateCompleteDeliveryIdentity(
-		decodedDelivery: List<DecodedLocationDeliveryUnit>,
-		deliveryUnitCount: Int,
-		deliveryIdentity: SourceDeliveryIdentity,
-	) {
+	private fun authenticateDelivery(
+		payloadCodec: SourcePayloadCodec,
+		loaded: LoadedDelivery,
+	): List<DecodedLocationDeliveryUnit> {
+		val decodedDelivery = decodeAndAuthenticateDelivery(payloadCodec, loaded.members, loaded.selected)
+			?: reject(LocationWalAdapterRejection.MALFORMED_DELIVERY)
 		// Admission and retention may leave a sparse batch; every retained point keeps its own proof.
-		if (decodedDelivery.size == deliveryUnitCount &&
-			sourceDeliveryIdentity(canonicalDeliveryBytes(decodedDelivery)).value != deliveryIdentity.value
-		) {
-			reject(LocationWalAdapterRejection.DELIVERY_IDENTITY_MISMATCH)
+		if (decodedDelivery.size == loaded.selected.deliveryUnitCount) {
+			if (sourceDeliveryIdentity(canonicalDeliveryBytes(decodedDelivery)).value != loaded.identity.value) {
+				reject(LocationWalAdapterRejection.DELIVERY_IDENTITY_MISMATCH)
+			}
+			canonicalPayloads.rememberCompleteDelivery(decodedDelivery)
 		}
+		return decodedDelivery
 	}
 
 	private suspend fun loadSelectedPreflight(
@@ -682,11 +682,6 @@ private class LocationWalPhysicalEvidenceReader {
 		}
 	}
 
-	private data class DecodedLocationDeliveryUnit(
-		val wal: SourceEventWalEntity,
-		val payload: LocationFixPayload,
-	)
-
 	private companion object {
 		private const val LOCATION_SOURCE = 1
 		private const val MAX_LOCATION_PAYLOAD_BYTES = LocationWalQualificationAdapter.MAX_LOCATION_PAYLOAD_BYTES
@@ -707,24 +702,71 @@ private class LocationWalPhysicalEvidenceReader {
 
 }
 
+private data class DecodedLocationDeliveryUnit(
+	val wal: SourceEventWalEntity,
+	val payload: LocationFixPayload,
+)
+
 /**
- * Reuses only successful canonical payload comparisons for one delivery. Current WAL integrity,
- * delivery identity and authority are authenticated separately. The byte budget limits reuse only.
+ * Keeps successful payload comparisons and a matching complete-delivery proof under one byte budget.
+ * A proof is usable only with freshly read rows. Qualification and writer authority stay in Room.
  */
 private class LocationDeliveryPayloadMemo {
 	private var delivery: LocationDeliveryKey? = null
 	private var retainedBytes = 0
 	private val payloads = mutableMapOf<Int, DecodedPayload>()
+	private var completeDelivery: List<DecodedLocationDeliveryUnit>? = null
+
+	@Synchronized
+	fun verifiedCompleteDelivery(
+		members: List<SourceEventWalEntity>,
+		selected: SourceEventWalEntity,
+	): List<DecodedLocationDeliveryUnit>? {
+		val proof = completeDelivery ?: return null
+		val selectedIndex = requireNotNull(selected.deliveryUnitIndex)
+		if (members.size != proof.size || members.getOrNull(selectedIndex) !== selected) {
+			return null
+		}
+		// The reader has checked the fresh selected preflight and sequence. A complete delivery's
+		// binding tuple is shared by every member, so exact ordered equality also proves sibling selection.
+		return members.mapIndexed { index, row ->
+			val proven = proof[index]
+			if (!proven.wal.hasSamePersistedValueAs(row)) {
+				return null
+			}
+			DecodedLocationDeliveryUnit(row, proven.payload)
+		}
+	}
+
+	@Synchronized
+	fun rememberCompleteDelivery(units: List<DecodedLocationDeliveryUnit>) {
+		if (units.size <= 1 || delivery != units.first().wal.deliveryKey()) {
+			return
+		}
+		completeDelivery = units.mapIndexed { index, unit ->
+			val cached = payloads[index]?.takeIf { it.matches(unit.wal) } ?: return
+			// Share the memo's private byte copies. An over-budget delivery cannot form a full proof.
+			DecodedLocationDeliveryUnit(unit.wal.copy(payload = cached.bytes), cached.payload)
+		}
+	}
+
+	private fun SourceEventWalEntity.hasSamePersistedValueAs(other: SourceEventWalEntity): Boolean =
+		qualityConfidence?.toRawBits() == other.qualityConfidence?.toRawBits() &&
+		this == other.copy(payload = payload) && payload.contentEquals(other.payload)
+
+	private fun SourceEventWalEntity.deliveryKey(): LocationDeliveryKey? = deliveryIdentity?.let {
+		LocationDeliveryKey(capturedCollectedDataEpoch, clockDomainId, it)
+	}
 
 	@Synchronized
 	fun authenticate(codec: SourcePayloadCodec, row: SourceEventWalEntity): LocationFixPayload? {
-		val identity = row.deliveryIdentity
+		val key = row.deliveryKey()
 		val unit = row.deliveryUnitIndex
-		if (identity == null || unit == null) {
+		if (key == null || unit == null) {
 			return compareCanonicalPayload(codec, row)
 		}
-		val key = LocationDeliveryKey(row.capturedCollectedDataEpoch, row.clockDomainId, identity)
 		if (delivery != key) {
+			completeDelivery = null
 			payloads.clear()
 			retainedBytes = 0
 			delivery = key
@@ -743,6 +785,7 @@ private class LocationDeliveryPayloadMemo {
 		if (unit !in 0 until MAX_CACHED_UNITS || row.payload.size - previousBytes > MAX_CACHED_BYTES - retainedBytes) {
 			return
 		}
+		completeDelivery = null
 		payloads[unit] = DecodedPayload(
 			row.payloadVersion, row.deliveryUnitCount, row.payloadChecksum, row.payload.copyOf(), payload,
 		)
