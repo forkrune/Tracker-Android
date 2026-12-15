@@ -332,6 +332,65 @@ class LocationWalQualificationAdapterTest {
 	}
 
 	@Test
+	fun `live Location retries a rolled-back decision from the last committed curation state`() = roomTest {
+		installValidFixture(
+			payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
+			deliveryPayloads = List(3) { locationPayload(false).copy(altitudeMeters = 210.0 + it) },
+			observedTimes = listOf(500L, 600L, 700L),
+			receivedNanos = 750L,
+		)
+		val (first, interrupted, last) = database.sourceEventWalDao().eventsAfter(0L, 10)
+		installProtectedHandoffAuthority(last.admissionOrdinal, activationOrdinal = first.admissionOrdinal)
+		database.openHelper.writableDatabase.execSQL("UPDATE source_session_completeness SET last_source_sequence = 2")
+		val restoreFixture = activateLocationFixture()
+		val dispatchers = TestDispatchersProvider(Dispatchers.Unconfined)
+		val persistence = newLocationPersistence(
+			dispatchers, RoomPersistenceTransactor(database),
+			Provider { ProtectedLocationCanonicalPersistenceGuard(database, subject, Unit) },
+		)
+		val orchestrator = liveLocationOrchestrator(dispatchers, persistence)
+		val signalId = ProtectedLocationCanonicalSignalIdentity.canonicalProduct(interrupted.eventId)
+		try {
+			assertNotNull(orchestrator.initialize(context, true, PolicyTier.PRECISION, this,
+				LOGICAL_ID, RUN_ID, SEGMENT_ID, TrackingRolloutState.eventCanonical(SourceKind.entries.toSet())))
+			val handoff = ProtectedLocationCanonicalHandoff(database, subject, orchestrator)
+			database.openHelper.writableDatabase.execSQL(
+				"""
+				CREATE TRIGGER fail_live_location_decision AFTER INSERT ON pending_signal
+				WHEN NEW.signal_id = '$signalId'
+				BEGIN
+					SELECT RAISE(ABORT, 'test decision rollback');
+				END
+				""".trimIndent(),
+			)
+			val blocked = handoff.drainThrough(LOGICAL_ID, RUN_ID, last.admissionOrdinal)
+			assertFalse(blocked is ProtectedLocationCanonicalDrainResult.Complete)
+			val before = assertNotNull(database.loadProtectedLocationCommittedCurationState(LOGICAL_ID, RUN_ID))
+			assertEquals(first.admissionOrdinal, before.committedThroughOrdinal)
+			assertEquals(210.0, before.state.lastAccepted?.altitudeM)
+			assertEquals(null, database.locationObservationDecisionDao().getBySourceEventId(interrupted.eventId))
+			assertTrue(database.pendingSignalDao().getBySignalIds(listOf(signalId)).isEmpty())
+
+			database.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_live_location_decision")
+			val recovered = handoff.drainThrough(LOGICAL_ID, RUN_ID, last.admissionOrdinal)
+			assertIs<ProtectedLocationCanonicalDrainResult.Complete>(recovered, recovered.toString())
+			assertEquals(last.admissionOrdinal, recovered.lastCommittedOrdinal)
+			assertEquals(3L, database.locationSampleDao().countAll())
+			val sample = assertNotNull(database.locationSampleDao().getBySourceSignalId(signalId))
+			assertEquals(211f, sample.rawGpsAltitudeM)
+			assertEquals(LocationObservationDecision.ACCEPTED,
+				database.locationObservationDecisionDao().getBySourceEventId(interrupted.eventId)?.decision)
+			val after = assertNotNull(database.loadProtectedLocationCommittedCurationState(LOGICAL_ID, RUN_ID))
+			assertEquals(212.0, after.state.lastAccepted?.altitudeM)
+			assertEquals(last.admissionOrdinal, after.committedThroughOrdinal)
+		} finally {
+			database.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS fail_live_location_decision")
+			restoreFixture()
+			orchestrator.shutdown(context)
+		}
+	}
+
+	@Test
 	fun `canonical payload memo cannot hide changed sibling payload bytes`() = roomTest {
 		installValidFixture(payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
 			deliveryPayloads = listOf(locationPayload(false), locationPayload(false)))

@@ -14,6 +14,7 @@ import com.adsamcik.tracker.tracker.pipeline.PipelineStage
 import com.adsamcik.tracker.tracker.pipeline.ProcessorPipeline
 import com.adsamcik.tracker.tracker.pipeline.SignalAdapter
 import com.adsamcik.tracker.tracker.pipeline.StageResult
+import com.adsamcik.tracker.tracker.source.location.ProtectedLocationDecisionAdmission
 
 /**
  * Builds a [com.adsamcik.tracker.stats.api.signal.TrackingSignal] from cycle and
@@ -23,9 +24,9 @@ internal class SignalDispatchStage(
 	private val processorPipelineProvider: () -> ProcessorPipeline?,
 	private val currentTierProvider: () -> PolicyTier,
 	private val currentPolicyNameProvider: () -> String? = { null },
-	private val beforeSignalAdmission: suspend (CycleContext, TrackingSignal) -> Unit = { _, _ -> },
-	/** Historical curation persists to its original session without updating live processors. */
-	private val durableSessionId: Long? = null,
+	private val protectedLocationDecision: ((CycleContext, TrackingSignal) -> ProtectedLocationDecisionAdmission)? = null,
+	/** Historical curation persists without updating live processors. */
+	private val durabilityOnly: Boolean = false,
 ) : PipelineStage {
 	private var lastEffectiveActivity: ActivityInfo? = null
 
@@ -185,13 +186,12 @@ internal class SignalDispatchStage(
 		}
 
 		cycleContext.signal = signal
-		beforeSignalAdmission(cycleContext, signal)
-		val admitted = if (durableSessionId != null) {
-			pipeline.checkpointDurableSignals(listOf(signal), durableSessionId)
+		val decision = protectedLocationDecision?.invoke(cycleContext, signal)
+		val onAccepted = { lastEffectiveActivity = effectiveActivity }
+		val admitted = if (decision == null) {
+			pipeline.onSignal(signal, onAccepted)
 		} else {
-			pipeline.onSignal(signal) {
-				lastEffectiveActivity = effectiveActivity
-			}
+			pipeline.onProtectedLocationDecision(decision, durabilityOnly, onAccepted)
 		}
 		return if (admitted) {
 			StageResult.Continue

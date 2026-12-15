@@ -67,6 +67,7 @@ import com.adsamcik.tracker.tracker.source.location.ProtectedLocationCanonicalPe
 import com.adsamcik.tracker.tracker.source.location.ProtectedLocationCanonicalPendingWrite
 import com.adsamcik.tracker.tracker.source.location.ProtectedLocationCanonicalPersistenceGuard
 import com.adsamcik.tracker.tracker.source.location.ProtectedLocationCanonicalSignalIdentity
+import com.adsamcik.tracker.tracker.source.location.ProtectedLocationDecisionAdmission
 import com.adsamcik.tracker.tracker.source.location.ProtectedLocationVerifiedWrite
 import com.adsamcik.tracker.tracker.source.location.ProtectedLocationQualifiedCandidate
 import com.adsamcik.tracker.tracker.source.location.recordProtectedLocationCanonicalReceiptInCurrentTransaction
@@ -451,29 +452,20 @@ class PersistenceProcessor @Inject internal constructor(
 		signalId = signal.persistenceSignalId?.takeIf(String::isNotBlank),
 	)
 
-	private suspend fun checkpointStagedSignalsStatus(signalId: String?): DurableAdmissionStatus {
+	internal suspend fun checkpointProtectedLocationDecision(
+		decision: ProtectedLocationDecisionAdmission,
+	): DurableAdmissionStatus = checkpointStagedSignalsStatus(decision.signal.persistenceSignalId, decision)
+
+	private suspend fun checkpointStagedSignalsStatus(
+		signalId: String?,
+		protectedDecision: ProtectedLocationDecisionAdmission? = null,
+	): DurableAdmissionStatus {
 		try {
 			val admission = withDatabaseRetry {
-				durableBuffer.checkpointWithAdmission { committed ->
-					committed.forEach { checkpointed ->
-						val pendingAdmission = PendingAdmission(
-							sourceSignalId = checkpointed.signalId,
-							capturedEpoch = checkpointed.capturedEpoch,
-							acquiredAtMs = checkpointed.acquiredAtMs,
-							stepsWriterOwner = checkpointed.stepsWriterOwner,
-							stepsWriterOwnerGeneration = checkpointed.stepsWriterOwnerGeneration,
-							pressureWriterOwner = checkpointed.pressureWriterOwner,
-							pressureWriterOwnerGeneration =
-								checkpointed.pressureWriterOwnerGeneration,
-						)
-						pendingAdmissions[checkpointed.id] = pendingAdmission
-						bufferSignal(
-							checkpointed.signal,
-							checkpointed.signalId,
-							pendingAdmission,
-						)
-						pendingIds.add(checkpointed.id)
-					}
+				if (protectedDecision == null) {
+					durableBuffer.checkpointWithAdmission(::registerCheckpointedSignals)
+				} else {
+					durableBuffer.checkpointWithAdmission(protectedDecision, ::registerCheckpointedSignals)
 				}
 			}
 			return admission.statusFor(signalId)
@@ -485,6 +477,23 @@ class PersistenceProcessor @Inject internal constructor(
 				TrackingDiagnosticFailureReason.STORAGE_UNAVAILABLE,
 			)
 			return DurableAdmissionStatus.FAILED
+		}
+	}
+
+	private fun registerCheckpointedSignals(committed: List<DurableSignalBuffer.CheckpointedSignal>) {
+		committed.forEach { checkpointed ->
+			val pendingAdmission = PendingAdmission(
+				sourceSignalId = checkpointed.signalId,
+				capturedEpoch = checkpointed.capturedEpoch,
+				acquiredAtMs = checkpointed.acquiredAtMs,
+				stepsWriterOwner = checkpointed.stepsWriterOwner,
+				stepsWriterOwnerGeneration = checkpointed.stepsWriterOwnerGeneration,
+				pressureWriterOwner = checkpointed.pressureWriterOwner,
+				pressureWriterOwnerGeneration = checkpointed.pressureWriterOwnerGeneration,
+			)
+			pendingAdmissions[checkpointed.id] = pendingAdmission
+			bufferSignal(checkpointed.signal, checkpointed.signalId, pendingAdmission)
+			pendingIds.add(checkpointed.id)
 		}
 	}
 

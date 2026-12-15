@@ -15,6 +15,7 @@ import com.adsamcik.tracker.shared.preferences.lifecycle.CollectedDataLifecycleS
 import com.adsamcik.tracker.shared.preferences.lifecycle.CollectedDataLifecycleStore
 import com.adsamcik.tracker.stats.api.signal.TrackingSignal
 import com.adsamcik.tracker.tracker.pipeline.DurableAdmissionStatus
+import com.adsamcik.tracker.tracker.source.location.ProtectedLocationDecisionAdmission
 import com.adsamcik.tracker.tracker.source.model.PlanAttribution
 import androidx.room.withTransaction
 import java.util.UUID
@@ -123,11 +124,23 @@ class DurableSignalBuffer @Inject constructor(
 	 */
 	suspend fun checkpointWithAdmission(
 		onCommitted: (List<CheckpointedSignal>) -> Unit = {},
+	): CheckpointAdmission = checkpointWithAdmission(null, onCommitted)
+
+	internal suspend fun checkpointWithAdmission(
+		protectedDecision: ProtectedLocationDecisionAdmission?,
+		onCommitted: (List<CheckpointedSignal>) -> Unit,
 	): CheckpointAdmission {
-		val signals: List<StagedSignal> = synchronized(stagingLock) {
-			if (staging.isEmpty()) return CheckpointAdmission.EMPTY
-			staging.toList()
+		val staged = synchronized(stagingLock) { staging.toList() }
+		// The raw checkpoint and source WAL already make a protected decision replayable.
+		// Keep this attempt out of shared staging so loss of authority cannot block later flushes.
+		val signals = if (protectedDecision == null) {
+			staged
+		} else {
+			val signalId = requireNotNull(protectedDecision.signal.persistenceSignalId)
+			check(staged.none { it.signalId == signalId }) { "Protected Location decision is already staged" }
+			staged + StagedSignal(signalId, protectedDecision.signal, protectedDecision.command.authority.sessionSegmentId)
 		}
+		if (signals.isEmpty()) return CheckpointAdmission.EMPTY
 
 		// This is the epoch observed while the producer owns the signal. It is
 		// intentionally captured before admission: a later lifecycle transition
@@ -135,25 +148,8 @@ class DurableSignalBuffer @Inject constructor(
 		val capturedLifecycle = collectedDataLifecycleStore?.snapshot()
 		return withContext(NonCancellable + dispatchers.io) {
 			val now = Time.nowMillis
-			val candidates = signals.map { stagedSignal ->
-				val encoded = SignalSerializer.encode(stagedSignal.signal)
-				CandidateAdmission(
-					stagedSignal = stagedSignal,
-					acquiredAtMs = stagedSignal.signal.acquiredAtMs(now),
-					capturedEpoch = capturedLifecycle?.epoch ?: 0L,
-					entity = PendingSignalEntity(
-						sessionId = stagedSignal.sessionId ?: sessionId,
-						signalId = stagedSignal.signalId,
-						envelopeVersion = encoded.envelopeVersion,
-						payloadChecksum = encoded.payloadChecksum,
-						signalJson = encoded.payloadJson,
-						createdAt = now,
-						capturedEpoch = capturedLifecycle?.epoch ?: 0L,
-						acquiredAtMs = stagedSignal.signal.acquiredAtMs(now),
-					),
-				)
-			}
-			val admitted = admitCandidates(candidates, now)
+			val candidates = signals.map { encodeCandidate(it, now, capturedLifecycle?.epoch ?: 0L) }
+			val admitted = admitCandidates(candidates, now, protectedDecision)
 			val ids = admitted.ids
 			check(ids.size == admitted.candidates.size) {
 				"Pending signal insert returned ${ids.size} IDs for ${admitted.candidates.size} rows"
@@ -163,12 +159,7 @@ class DurableSignalBuffer @Inject constructor(
 			// one non-cancellable section. This closes the post-commit cancellation
 			// window that could otherwise checkpoint the same signals twice.
 			synchronized(stagingLock) {
-				val count = signals.size
-				if (count >= staging.size) {
-					staging.clear()
-				} else {
-					repeat(count) { staging.removeAt(0) }
-				}
+				staging.subList(0, minOf(staged.size, staging.size)).clear()
 			}
 			onCommitted(
 				admitted.rows.zip(admitted.candidates) { row, candidate ->
@@ -203,6 +194,26 @@ class DurableSignalBuffer @Inject constructor(
 		}
 	}
 
+	private fun encodeCandidate(stagedSignal: StagedSignal, now: Long, capturedEpoch: Long): CandidateAdmission {
+		val encoded = SignalSerializer.encode(stagedSignal.signal)
+		val acquiredAtMs = stagedSignal.signal.acquiredAtMs(now)
+		return CandidateAdmission(
+			stagedSignal = stagedSignal,
+			acquiredAtMs = acquiredAtMs,
+			capturedEpoch = capturedEpoch,
+			entity = PendingSignalEntity(
+				sessionId = stagedSignal.sessionId ?: sessionId,
+				signalId = stagedSignal.signalId,
+				envelopeVersion = encoded.envelopeVersion,
+				payloadChecksum = encoded.payloadChecksum,
+				signalJson = encoded.payloadJson,
+				createdAt = now,
+				capturedEpoch = capturedEpoch,
+				acquiredAtMs = acquiredAtMs,
+			),
+		)
+	}
+
 	private data class CandidateAdmission(
 		val stagedSignal: StagedSignal,
 		val capturedEpoch: Long,
@@ -233,9 +244,11 @@ class DurableSignalBuffer @Inject constructor(
 	private suspend fun admitCandidates(
 		candidates: List<CandidateAdmission>,
 		now: Long,
+		protectedDecision: ProtectedLocationDecisionAdmission?,
 	): AdmittedCandidates {
 		val database = appDatabase
 		if (database == null) {
+			check(protectedDecision == null) { "Protected Location decision requires a Room transaction" }
 			return AdmittedCandidates(
 				rows = pendingSignalDao.insertOrResolveEntities(
 					candidates.map(CandidateAdmission::entity),
@@ -288,12 +301,23 @@ class DurableSignalBuffer @Inject constructor(
 			}.filter { (entity, candidate) ->
 				entity.acceptsPressureAdmission(candidate.stagedSignal.signal, currentPressureOwner)
 			}
-			AdmittedCandidates(
-				rows = if (resolved.isEmpty()) emptyList() else
-					pendingSignalDao.insertOrResolveEntities(resolved.map { it.first }),
-				candidates = resolved.map { it.second },
-			)
+			database.insertPendingCandidates(resolved, protectedDecision)
 		}
+	}
+
+	private suspend fun AppDatabase.insertPendingCandidates(
+		resolved: List<Pair<PendingSignalEntity, CandidateAdmission>>,
+		protectedDecision: ProtectedLocationDecisionAdmission?,
+	): AdmittedCandidates {
+		val rows = if (resolved.isEmpty()) {
+			emptyList()
+		} else {
+			pendingSignalDao.insertOrResolveEntities(resolved.map { it.first })
+		}
+		if (protectedDecision != null && rows.any { it.signalId == protectedDecision.signal.persistenceSignalId }) {
+			protectedDecision.savePreparedState(this)
+		}
+		return AdmittedCandidates(rows, resolved.map { it.second })
 	}
 
 	private fun PendingSignalEntity.withResolvedPressureWriter(

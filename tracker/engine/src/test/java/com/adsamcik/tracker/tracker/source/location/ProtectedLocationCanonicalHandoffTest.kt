@@ -22,6 +22,13 @@ import com.adsamcik.tracker.shared.base.database.data.SourceProjectionRegistrati
 import com.adsamcik.tracker.shared.base.database.data.SourceServiceRunEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceSessionCompletenessEntity
 import com.adsamcik.tracker.shared.base.database.dao.recordFullDeletion
+import com.adsamcik.tracker.stats.api.signal.LocationDecision
+import com.adsamcik.tracker.stats.api.signal.LocationDecisionSignal
+import com.adsamcik.tracker.stats.api.signal.TrackingSignal
+import com.adsamcik.tracker.stats.api.value.EpochMs
+import com.adsamcik.tracker.testing.TestDispatchersProvider
+import com.adsamcik.tracker.tracker.pipeline.persistence.DurableSignalBuffer
+import com.adsamcik.tracker.tracker.pipeline.toProtectedLocationObservationSignal
 import com.adsamcik.tracker.tracker.source.coordinator.SessionLifecycleState
 import com.adsamcik.tracker.tracker.data.collection.LocationCanonicalCurationState
 import com.adsamcik.tracker.tracker.source.model.LocationFixPayload
@@ -38,6 +45,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
@@ -49,6 +57,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -397,6 +406,65 @@ class ProtectedLocationCanonicalHandoffTest {
 	}
 
 	@Test
+	fun `authenticated raw-only observation can replay without replacing its row`() = runTest {
+		val command = command()
+		insertWal(command)
+		val observationId = database.locationObservationDao().insert(command.toObservation(TEST_ACQUISITION_METADATA))
+		val writer = ReceiptWriter(database, accepted = true)
+
+		val drain = assertIs<ProtectedLocationCanonicalDrainResult.Complete>(
+			handoff(command, writer).drainThrough(LOGICAL_ID, RUN_ID, ADMISSION_ORDINAL),
+		)
+		assertEquals(ADMISSION_ORDINAL, drain.lastCommittedOrdinal)
+		assertEquals(1, writer.writeCount)
+		assertEquals(observationId, database.locationObservationDao().getBySourceEventId(EVENT_ID)?.id)
+		assertEquals(1L, database.locationSampleDao().countAll())
+	}
+
+	@Test
+	fun `missing decision with a sample fails closed before replay`() = runTest {
+		val command = command()
+		insertWal(command)
+		database.locationObservationDao().insert(command.toObservation(TEST_ACQUISITION_METADATA))
+		val sample = command.toSample(TEST_ACQUISITION_METADATA)
+		val sampleId = database.locationSampleDao().insert(sample)
+		val writer = ReceiptWriter(database, accepted = true)
+
+		val failure = assertIs<ProtectedLocationCanonicalDrainResult.Failed>(
+			handoff(command, writer).drainThrough(LOGICAL_ID, RUN_ID, ADMISSION_ORDINAL),
+		)
+		assertTrue(failure.terminal)
+		assertEquals(ADMISSION_ORDINAL - 1L, failure.lastCommittedOrdinal)
+		assertEquals(0, writer.writeCount)
+		assertEquals(sampleId, database.locationSampleDao().getBySourceSignalId(requireNotNull(sample.sourceSignalId))?.id)
+		assertNull(database.locationObservationDecisionDao().getBySourceEventId(EVENT_ID))
+	}
+
+	@Test
+	fun `missing decision with a content receipt fails closed before replay`() = runTest {
+		val command = command()
+		insertWal(command)
+		ReceiptWriter(database, accepted = false).write(command, TEST_ACQUISITION_METADATA)
+		database.openHelper.writableDatabase.execSQL(
+			"DELETE FROM location_observation_decision WHERE observation_source_event_id = ?", arrayOf(EVENT_ID),
+		)
+		val writer = ReceiptWriter(database, accepted = false)
+
+		val failure = assertIs<ProtectedLocationCanonicalDrainResult.Failed>(
+			handoff(command, writer).drainThrough(LOGICAL_ID, RUN_ID, ADMISSION_ORDINAL),
+		)
+		assertTrue(failure.terminal)
+		assertEquals(ADMISSION_ORDINAL - 1L, failure.lastCommittedOrdinal)
+		assertEquals(0, writer.writeCount)
+		assertNull(database.locationObservationDecisionDao().getBySourceEventId(EVENT_ID))
+		assertNotNull(database.sourceProjectionStateDao().joinState(
+			ProtectedLocationCanonicalHandoff.WRITER_ID,
+			ProtectedLocationCanonicalHandoff.WRITER_VERSION,
+			"canonical-receipt:$EVENT_ID",
+		))
+	}
+
+	@Test
 	fun `curation rejection commits observation and decision without alternate sample`() = runTest {
 		val command = command()
 		insertWal(command)
@@ -576,6 +644,120 @@ class ProtectedLocationCanonicalHandoffTest {
 			ProtectedLocationCanonicalHandoff.WRITER_VERSION,
 			"canonical-receipt:$EVENT_ID",
 		))
+	}
+
+	@Test
+	fun `protected decision checkpoints prepare and pending together and reuses the same row on retry`() = runTest {
+		val command = command()
+		val decision = rejectedDecisionAdmission(command)
+		val buffer = durableBuffer(TestDispatchersProvider(StandardTestDispatcher(testScheduler)))
+		val signalId = requireNotNull(decision.signal.persistenceSignalId)
+		val reported = mutableListOf<Long>()
+
+		val initial = buffer.checkpointWithAdmission(decision) { rows -> reported.addAll(rows.map { it.id }) }
+		val pending = database.pendingSignalDao().getBySignalIds(listOf(signalId)).single()
+		assertEquals(command.authority.sessionSegmentId, pending.sessionId)
+		assertEquals(listOf(pending.id), initial.admittedIds)
+		assertEquals(initial.admittedIds, reported)
+		val prepared = requireNotNull(database.loadPreparedProtectedLocationCanonicalCurationState(command))
+		val expected = ProtectedLocationPreparedCanonicalOutput.fromSignal(command, decision.signal)
+		assertTrue(prepared.expectedOutput.contentEquals(expected))
+
+		val retried = buffer.checkpointWithAdmission(decision) {}
+		assertEquals(initial.admittedIds, retried.admittedIds)
+		assertEquals(1, database.pendingSignalDao().countAll())
+	}
+
+	@Test
+	fun `owner loss during pending insert rolls back decision and leaves the raw checkpoint and ordinary staging`() =
+		runTest {
+			val command = command()
+			val decision = rejectedDecisionAdmission(command)
+			val buffer = durableBuffer(TestDispatchersProvider(StandardTestDispatcher(testScheduler)))
+			val raw = command.toProtectedLocationObservationSignal(
+				TEST_ACQUISITION_METADATA, TEST_ACQUISITION_METADATA.policyTier, TEST_ACQUISITION_METADATA.policyName,
+			)
+			val rawId = buffer.stage(raw, command.authority.sessionSegmentId).signalId
+			buffer.checkpointWithAdmission()
+			val ordinaryId = buffer.stage(raw.copy(persistenceSignalId = "ordinary-staged-signal")).signalId
+			val sourceKind = SourceDestinationOwnerEntity.SOURCE_LOCATION
+			val destination = SourceDestinationOwnerEntity.DESTINATION_SESSION_LOCATION
+			database.openHelper.writableDatabase.execSQL(
+				"""
+				CREATE TRIGGER change_location_owner_on_decision_admission
+				AFTER INSERT ON pending_signal
+				WHEN NEW.signal_id = '${decision.signal.persistenceSignalId}'
+				BEGIN
+					UPDATE source_destination_owner SET owner_generation = owner_generation + 1
+					WHERE source_kind = $sourceKind AND destination = '$destination';
+				END
+				""".trimIndent(),
+			)
+
+			var callbackInvoked = false
+			val failure = assertFailsWith<IllegalStateException> {
+				buffer.checkpointWithAdmission(decision) { callbackInvoked = true }
+			}
+			assertEquals("Existing canonical Location writer no longer owns the permanent destination", failure.message)
+			assertFalse(callbackInvoked)
+			assertNull(database.loadPreparedProtectedLocationCanonicalCurationState(command))
+			assertEquals(listOf(rawId), database.pendingSignalDao().getOldestAcrossSessions().map { it.signalId })
+			assertEquals(1, buffer.stagingSize)
+			assertEquals(setOf(ordinaryId), buffer.checkpointWithAdmission().admittedSignalIds)
+			assertEquals(0, buffer.stagingSize)
+			assertEquals(listOf(rawId, ordinaryId), database.pendingSignalDao().getOldestAcrossSessions().map { it.signalId })
+		}
+
+	@Test
+	fun `legacy prepared state refuses changed output and admits the exact original on retry`() = runTest {
+		val command = command()
+		val decision = rejectedDecisionAdmission(command)
+		val buffer = durableBuffer(TestDispatchersProvider(StandardTestDispatcher(testScheduler)))
+		val expected = ProtectedLocationPreparedCanonicalOutput.fromSignal(command, decision.signal)
+		database.prepareProtectedLocationCanonicalCurationState(
+			command, LocationCanonicalCurationState.EMPTY, LocationCanonicalCurationState.EMPTY, expected,
+		)
+
+		assertFailsWith<IllegalStateException> {
+			buffer.checkpointWithAdmission(rejectedDecisionAdmission(command, "CHANGED_REASON")) {}
+		}
+		assertEquals(0, database.pendingSignalDao().countAll())
+		val prepared = requireNotNull(database.loadPreparedProtectedLocationCanonicalCurationState(command))
+		assertTrue(prepared.expectedOutput.contentEquals(expected))
+		assertEquals(1, buffer.checkpointWithAdmission(decision) {}.admittedIds.size)
+	}
+
+	@Test
+	fun `pending identity conflict leaves existing payload and creates no prepared state`() = runTest {
+		val command = command()
+		val decision = rejectedDecisionAdmission(command)
+		val conflict = rejectedDecisionAdmission(command, "CONFLICTING_PAYLOAD")
+		val buffer = durableBuffer(TestDispatchersProvider(StandardTestDispatcher(testScheduler)))
+		buffer.stage(conflict.signal, command.authority.sessionSegmentId)
+		buffer.checkpointWithAdmission()
+		val before = database.pendingSignalDao().getOldestAcrossSessions().single()
+
+		assertFailsWith<IllegalStateException> { buffer.checkpointWithAdmission(decision) {} }
+		assertEquals(before, database.pendingSignalDao().getOldestAcrossSessions().single())
+		assertNull(database.loadPreparedProtectedLocationCanonicalCurationState(command))
+	}
+
+	private fun durableBuffer(dispatchers: TestDispatchersProvider) =
+		DurableSignalBuffer(database.pendingSignalDao(), dispatchers, appDatabase = database)
+
+	private fun rejectedDecisionAdmission(
+		command: LocationCapturedFactCommand,
+		reason: String = "CURATED_LOCATION_REJECTED",
+	): ProtectedLocationDecisionAdmission {
+		val signal = TrackingSignal(
+			timestampMs = EpochMs(WALL_TIME_MS),
+			clockDomainId = CLOCK_ID,
+			locationDecision = LocationDecisionSignal(EVENT_ID, LocationDecision.REJECTED, reason),
+			persistenceSignalId = ProtectedLocationCanonicalSignalIdentity.canonicalProduct(EVENT_ID),
+		)
+		return ProtectedLocationDecisionAdmission(
+			command, signal, LocationCanonicalCurationState.EMPTY, LocationCanonicalCurationState.EMPTY,
+		)
 	}
 
 	@Test

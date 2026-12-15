@@ -143,6 +143,30 @@ interface LocationObservationDao : BaseDao<LocationObservation> {
 		stateKey: String,
 	): LocationCanonicalOutcome?
 
+	/** Check for partial terminal output when a verified raw observation has no decision. */
+	@Query(
+		"""
+		SELECT EXISTS(
+			SELECT 1 FROM location_sample
+			WHERE source_signal_id = :canonicalSignalId OR source_event_id = :sourceEventId
+		) OR EXISTS(
+			SELECT 1 FROM location_observation_decision WHERE source_signal_id = :canonicalSignalId
+		) OR EXISTS(
+			SELECT 1 FROM location_accepted_receipt WHERE source_event_id = :sourceEventId
+		) OR EXISTS(
+			SELECT 1 FROM source_projection_join_state
+			WHERE projection_id = :projectionId AND projection_version = :projectionVersion AND state_key = :stateKey
+		)
+		""",
+	)
+	suspend fun hasCanonicalTerminalEvidence(
+		sourceEventId: String,
+		canonicalSignalId: String,
+		projectionId: String,
+		projectionVersion: Int,
+		stateKey: String,
+	): Boolean
+
 	@Query(
 		"""
 		SELECT * FROM location_observation

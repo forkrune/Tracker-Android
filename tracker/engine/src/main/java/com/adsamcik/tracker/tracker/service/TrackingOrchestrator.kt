@@ -69,8 +69,7 @@ import com.adsamcik.tracker.tracker.source.location.ProtectedLocationCanonicalRe
 import com.adsamcik.tracker.tracker.source.location.ProtectedLocationCanonicalWriteResult
 import com.adsamcik.tracker.tracker.source.location.ProtectedLocationCanonicalWriter
 import com.adsamcik.tracker.tracker.source.location.ProtectedLocationCommittedCurationState
-import com.adsamcik.tracker.tracker.source.location.ProtectedLocationPreparedCanonicalOutput
-import com.adsamcik.tracker.tracker.source.location.prepareProtectedLocationCanonicalCurationState
+import com.adsamcik.tracker.tracker.source.location.ProtectedLocationDecisionAdmission
 import com.adsamcik.tracker.tracker.source.location.loadPreparedProtectedLocationCanonicalCurationState
 import com.adsamcik.tracker.tracker.source.location.loadProtectedLocationCanonicalCurationState
 import com.adsamcik.tracker.tracker.source.location.loadProtectedLocationCommittedCurationState
@@ -777,20 +776,12 @@ internal class TrackingOrchestrator(
 				policyTier = acquisitionMetadata.policyTier,
 				policyName = acquisitionMetadata.policyName,
 			)
-			appDatabase.prepareProtectedLocationCanonicalCurationState(
-				command,
-				curationContext.stateBefore,
-				curationContext.stateBefore,
-				ProtectedLocationPreparedCanonicalOutput.fromSignal(
-					command,
-					decisionSignal,
+			val admitted = pipeline.onProtectedLocationDecision(
+				ProtectedLocationDecisionAdmission(
+					command, decisionSignal, curationContext.stateBefore, curationContext.stateBefore,
 				),
+				durabilityOnly = historicalComponent != null,
 			)
-			val admitted = if (historicalComponent != null) {
-				pipeline.checkpointDurableSignals(listOf(decisionSignal), command.authority.sessionSegmentId)
-			} else {
-				pipeline.onSignal(decisionSignal)
-			}
 			if (!admitted) {
 				return false
 			}
@@ -821,22 +812,16 @@ internal class TrackingOrchestrator(
 					processorPipelineProvider = { pipeline },
 					currentTierProvider = { acquisitionMetadata.policyTier },
 					currentPolicyNameProvider = { acquisitionMetadata.policyName },
-					durableSessionId = command.authority.sessionSegmentId.takeIf { historicalComponent != null },
-					beforeSignalAdmission = { cycleContext, signal ->
+					durabilityOnly = historicalComponent != null,
+					protectedLocationDecision = { cycleContext, signal ->
 						check(
 							cycleContext.collectionData.location != null ||
 								curationContext.outcome.decisionReason != null,
 						) {
 							"Protected Location curation produced no terminal outcome"
 						}
-						appDatabase.prepareProtectedLocationCanonicalCurationState(
-							command,
-							curationContext.stateBefore,
-							curationContext.outcome.stateAfter,
-							ProtectedLocationPreparedCanonicalOutput.fromSignal(
-								command,
-								signal,
-							),
+						ProtectedLocationDecisionAdmission(
+							command, signal, curationContext.stateBefore, curationContext.outcome.stateAfter,
 						)
 					},
 				),

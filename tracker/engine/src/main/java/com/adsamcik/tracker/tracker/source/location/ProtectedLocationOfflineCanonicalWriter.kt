@@ -369,16 +369,8 @@ internal class ProtectedLocationOfflineCanonicalWriter private constructor(
 			policyTier = acquisitionMetadata.policyTier,
 			policyName = acquisitionMetadata.policyName,
 		)
-		database.prepareProtectedLocationCanonicalCurationState(
-			command,
-			stateBefore,
-			stateBefore,
-			ProtectedLocationPreparedCanonicalOutput.fromSignal(
-				command,
-				decisionSignal,
-			),
-		)
-		if (!pipeline.onSignal(decisionSignal)) {
+		val decision = ProtectedLocationDecisionAdmission(command, decisionSignal, stateBefore, stateBefore)
+		if (!pipeline.onProtectedLocationDecision(decision)) {
 			return ProtectedLocationCanonicalWriteResult.Deferred(
 				"LOCATION_CANONICAL_DECISION_ADMISSION_DEFERRED",
 			)
@@ -404,21 +396,15 @@ internal class ProtectedLocationOfflineCanonicalWriter private constructor(
 					processorPipelineProvider = { pipeline },
 					currentTierProvider = { acquisitionMetadata.policyTier },
 					currentPolicyNameProvider = { acquisitionMetadata.policyName },
-					beforeSignalAdmission = { cycleContext, signal ->
+					protectedLocationDecision = { cycleContext, signal ->
 						check(
 							cycleContext.collectionData.location != null ||
 								curationContext.outcome.decisionReason != null,
 						) {
 							"Protected Location curation produced no terminal outcome"
 						}
-						database.prepareProtectedLocationCanonicalCurationState(
-							command,
-							curationContext.stateBefore,
-							curationContext.outcome.stateAfter,
-							ProtectedLocationPreparedCanonicalOutput.fromSignal(
-								command,
-								signal,
-							),
+						ProtectedLocationDecisionAdmission(
+							command, signal, curationContext.stateBefore, curationContext.outcome.stateAfter,
 						)
 					},
 				),

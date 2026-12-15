@@ -10,6 +10,8 @@ import com.adsamcik.tracker.stats.api.processor.ProcessorContext
 import com.adsamcik.tracker.stats.api.processor.SignalProcessor
 import com.adsamcik.tracker.stats.api.signal.TrackingSignal
 import com.adsamcik.tracker.stats.api.value.EpochMs
+import com.adsamcik.tracker.tracker.pipeline.persistence.PersistenceProcessor
+import com.adsamcik.tracker.tracker.source.location.ProtectedLocationDecisionAdmission
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
@@ -241,93 +243,26 @@ class ProcessorPipeline(
 	suspend fun onSignal(
 		signal: TrackingSignal,
 		onAccepted: () -> Unit = {},
+	): Boolean = deliverSignal(signal, onAccepted)
+
+	internal suspend fun onProtectedLocationDecision(
+		decision: ProtectedLocationDecisionAdmission,
+		durabilityOnly: Boolean = false,
+		onAccepted: () -> Unit = {},
+	): Boolean = deliverSignal(decision.signal, onAccepted, decision, durabilityOnly)
+
+	private suspend fun deliverSignal(
+		signal: TrackingSignal,
+		onAccepted: () -> Unit,
+		protectedDecision: ProtectedLocationDecisionAdmission? = null,
+		durabilityOnly: Boolean = false,
 	): Boolean = durableAdmissionSerializer.withLock {
 		slowPathSerializer.withLock slowPath@{
-			var durabilityProcessor: DurableSignalProcessor? = null
-			var durabilityDeliveryFailed = false
-			var durabilityUnavailable = false
-
-			// Stage only after owning the slow path. This gives every path the same
-			// lock order (admission -> slow path -> state mutex), so stop/escalate
-			// cannot checkpoint a staged signal and then make this call report that
-			// it was rejected before downstream consumers see it.
-			val pipelineActive = mutex.withLock {
-				if (!isRunning) return@withLock false
-				durabilityProcessor = cachedActiveProcessors
-					.filterIsInstance<DurableSignalProcessor>()
-					.firstOrNull()
-				val durability = durabilityProcessor
-				if (durability == null) {
-					durabilityUnavailable = requireDurableAdmission
-					return@withLock true
-				}
-				try {
-					durability.onSignal(signal)
-					resetFailureCount(durability.descriptor.id)
-					true
-				} catch (e: CancellationException) {
-					throw e
-				} catch (e: Exception) {
-					recordFailure(durability.descriptor.id)
-					durabilityDeliveryFailed = true
-					false
-				}
-			}
-			if (!pipelineActive || durabilityUnavailable || durabilityDeliveryFailed) {
-				return@slowPath false
-			}
-
-			// The initial state-mutex section is the stop boundary. Once it has
-			// staged this signal, finish its checkpoint and fan-out even if stop()
-			// flips isRunning while waiting for the mutex: stop waits on this slow
-			// path before it can tear any processor down.
-			val durability = durabilityProcessor
-			if (durability != null) {
-					val admission = try {
-						durability.checkpointStagedSignalStatus(signal)
-				} catch (e: CancellationException) {
-					throw e
-				} catch (e: Exception) {
-					mutex.withLock {
-						recordFailure(durability.descriptor.id)
-					}
-					DurableAdmissionStatus.FAILED
-				}
-				if (admission != DurableAdmissionStatus.ADMITTED) return@slowPath false
-			} else if (requireDurableAdmission) {
-				return@slowPath false
-			}
-
-			val processorsToFlush = mutex.withLock {
-				flushCandidates.clear()
-				for (processor in cachedActiveProcessors) {
-					if (processor === durability) continue
-					val id = processor.descriptor.id
-					try {
-						processor.onSignal(signal)
-						resetFailureCount(id)
-					} catch (e: CancellationException) {
-						throw e
-					} catch (e: Exception) {
-						recordFailure(id)
-					}
-				}
-
-				onAccepted()
-				val now = signal.timestampMs.raw
-				for (processor in cachedActiveProcessors) {
-					val lastFlush = lastFlushTime[processor.descriptor.id] ?: 0L
-					if (now - lastFlush >= processor.descriptor.flushIntervalMs) {
-						lastFlushTime[processor.descriptor.id] = now
-						flushCandidates.add(processor)
-					}
-				}
-				flushCandidates.toList()
-			}
-
+			val admission = admitSignal(signal, protectedDecision) ?: return@slowPath false
+			if (durabilityOnly) return@slowPath true
+			val processorsToFlush = deliverAdmittedSignal(signal, admission.processor, onAccepted)
 			persistPendingEvents(pendingRuntimeEvents, "runtime")
 			if (processorsToFlush.isEmpty()) return@slowPath true
-
 			val events = mutableListOf<DomainEvent>()
 			for (processor in processorsToFlush) {
 				val id = processor.descriptor.id
@@ -346,6 +281,91 @@ class ProcessorPipeline(
 			}
 			true
 		}
+	}
+
+	private data class SignalAdmission(val processor: DurableSignalProcessor?)
+
+	private suspend fun admitSignal(
+		signal: TrackingSignal,
+		protectedDecision: ProtectedLocationDecisionAdmission?,
+	): SignalAdmission? {
+		val admission = prepareSignalAdmission(signal, protectedDecision != null) ?: return null
+		val durability = admission.processor ?: return admission
+
+		// The initial state-mutex section is the stop boundary. Stop waits on the
+		// slow path before tearing down processors, including during checkpoint.
+		val status = try {
+			if (protectedDecision == null) {
+				durability.checkpointStagedSignalStatus(signal)
+			} else {
+				(durability as? PersistenceProcessor)?.checkpointProtectedLocationDecision(protectedDecision)
+					?: DurableAdmissionStatus.FAILED
+			}
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			mutex.withLock { recordFailure(durability.descriptor.id) }
+			DurableAdmissionStatus.FAILED
+		}
+		return admission.takeIf { status == DurableAdmissionStatus.ADMITTED }
+	}
+
+	private suspend fun prepareSignalAdmission(
+		signal: TrackingSignal,
+		protectedDecision: Boolean,
+	): SignalAdmission? = mutex.withLock {
+		if (!isRunning) return@withLock null
+		val durability = cachedActiveProcessors.filterIsInstance<DurableSignalProcessor>().firstOrNull()
+		if (durability == null) {
+			return@withLock if (requireDurableAdmission || protectedDecision) {
+				null
+			} else {
+				SignalAdmission(null)
+			}
+		}
+		try {
+			if (!protectedDecision) {
+				durability.onSignal(signal)
+			}
+			resetFailureCount(durability.descriptor.id)
+			SignalAdmission(durability)
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			recordFailure(durability.descriptor.id)
+			null
+		}
+	}
+
+	private suspend fun deliverAdmittedSignal(
+		signal: TrackingSignal,
+		durability: DurableSignalProcessor?,
+		onAccepted: () -> Unit,
+	): List<SignalProcessor> = mutex.withLock {
+		flushCandidates.clear()
+		for (processor in cachedActiveProcessors) {
+			if (processor === durability) continue
+			val id = processor.descriptor.id
+			try {
+				processor.onSignal(signal)
+				resetFailureCount(id)
+			} catch (e: CancellationException) {
+				throw e
+			} catch (e: Exception) {
+				recordFailure(id)
+			}
+		}
+
+		onAccepted()
+		val now = signal.timestampMs.raw
+		for (processor in cachedActiveProcessors) {
+			val lastFlush = lastFlushTime[processor.descriptor.id] ?: 0L
+			if (now - lastFlush >= processor.descriptor.flushIntervalMs) {
+				lastFlushTime[processor.descriptor.id] = now
+				flushCandidates.add(processor)
+			}
+		}
+		flushCandidates.toList()
 	}
 
 	/**

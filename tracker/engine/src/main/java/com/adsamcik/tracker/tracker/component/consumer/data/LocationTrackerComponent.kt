@@ -257,16 +257,41 @@ internal class LocationTrackerComponent(
 			collectionData: MutableCollectionData
 	) {
 		val canonicalCuration = cycle.locationCanonicalCuration
-		if (canonicalCuration != null) {
-			restoreCanonicalState(canonicalCuration.stateBefore)
-			if (!canonicalCuration.hasCurrentContract()) {
-				completeCanonicalCuration(
-					canonicalCuration,
-					REJECTION_CURATION_CONTRACT_MISMATCH,
-				)
-				return
-			}
+		if (canonicalCuration == null) {
+			curateLocation(cycle, collectionData, null)
+			return
 		}
+
+		// The orchestrator owns the component while this synchronous calculation runs.
+		// The candidate is returned through its outcome. Only the verified receipt can
+		// advance the live state, including when admission rolls back or is cancelled.
+		val acceptedBefore = lastAcceptedLocation
+		val reacquisitionBefore = pendingReacquisitionCandidate
+		val speedBefore = lastSmoothedSpeed
+		val rawAltitudeBefore = lastRawGpsAltitudeM
+		val processor = requireNotNull(altitudeProcessor)
+		val altitudeBefore = processor.snapshotState()
+		try {
+			restoreCanonicalState(canonicalCuration.stateBefore)
+			if (canonicalCuration.hasCurrentContract()) {
+				curateLocation(cycle, collectionData, canonicalCuration)
+			} else {
+				completeCanonicalCuration(canonicalCuration, REJECTION_CURATION_CONTRACT_MISMATCH)
+			}
+		} finally {
+			lastAcceptedLocation = acceptedBefore
+			pendingReacquisitionCandidate = reacquisitionBefore
+			lastSmoothedSpeed = speedBefore
+			lastRawGpsAltitudeM = rawAltitudeBefore
+			processor.restoreState(altitudeBefore)
+		}
+	}
+
+	private fun curateLocation(
+		cycle: TrackingCycle,
+		collectionData: MutableCollectionData,
+		canonicalCuration: LocationCanonicalCurationContext?,
+	) {
 		val locationResult = requireNotNull(cycle.location)
 
 		val location = locationResult.lastLocation.withValidOptionalFields()
