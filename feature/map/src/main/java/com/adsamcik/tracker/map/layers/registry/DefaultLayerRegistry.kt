@@ -60,38 +60,35 @@ import com.adsamcik.tracker.shared.base.concurrency.DispatchersProvider
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.withContext
 
+internal data class BoundedPath<T>(val rows: List<T>, val gapBefore: Int?)
+
 /**
- * Read ordered DAO chunks without ever decoding more than [maxMaterializedRows] objects.
- *
- * Callers advance their keyset cursor inside [fetch]. Sampling happens after collection so the
- * selected first and last rows are retained by [downSampleEvenly].
+ * Keep complete history when it fits. At the midpoint [seekTail] advances the keyset cursor
+ * only if there are more rows than slots left. Record that jump even for legacy paths
+ * without continuity metadata, so the renderer never draws across the omitted interval.
  */
 internal suspend fun <T> collectBoundedChunks(
     chunkSize: Int,
     maxMaterializedRows: Int,
+    seekTail: suspend (last: T, remaining: Int) -> Boolean,
     fetch: suspend (limit: Int) -> List<T>,
-): List<T> {
+): BoundedPath<T> {
     require(chunkSize > 0) { "chunkSize must be positive" }
-    require(maxMaterializedRows > 0) { "maxMaterializedRows must be positive" }
+    require(maxMaterializedRows >= 2) { "Both endpoints must fit" }
     val rows = ArrayList<T>(maxMaterializedRows)
+    val midpoint = maxMaterializedRows / 2
+    var gapBefore: Int? = null
     while (rows.size < maxMaterializedRows) {
-        val requested = minOf(chunkSize, maxMaterializedRows - rows.size)
+        if (rows.size == midpoint && seekTail(rows.last(), maxMaterializedRows - midpoint)) {
+            gapBefore = midpoint
+        }
+        val stop = if (rows.size < midpoint) midpoint else maxMaterializedRows
+        val requested = minOf(chunkSize, stop - rows.size)
         val chunk = fetch(requested)
-        if (chunk.isEmpty()) break
         rows.addAll(chunk)
         if (chunk.size < requested) break
     }
-    return rows
-}
-
-/** Evenly retain at most [maxPoints] rows, pinning both endpoints. */
-internal fun <T> downSampleEvenly(rows: List<T>, maxPoints: Int): List<T> {
-    require(maxPoints > 0) { "maxPoints must be positive" }
-    if (rows.size <= maxPoints) return rows
-    if (maxPoints == 1) return listOf(rows.first())
-    return List(maxPoints) { index ->
-        rows[((index.toLong() * rows.lastIndex) / (maxPoints - 1)).toInt()]
-    }
+    return BoundedPath(rows, gapBefore)
 }
 
 /** Registry for map layers: registers layers directly. */
@@ -101,8 +98,7 @@ class DefaultLayerRegistry(
 
     private companion object {
         const val LOCATION_PATH_CHUNK_SIZE = 2_000
-        const val LOCATION_PATH_MAX_PRE_POINTS = 30_000
-        const val LOCATION_PATH_MAX_MATERIALIZED_POINTS = LOCATION_PATH_MAX_PRE_POINTS * 2
+        const val LOCATION_PATH_MAX_MATERIALIZED_POINTS = 60_000
         const val DEFAULT_LOCATION_RANGE_MS = 30L * 24 * 60 * 60 * 1_000
         const val E7 = 10_000_000.0
     }
@@ -417,27 +413,38 @@ class DefaultLayerRegistry(
                                         val to = if (range.isEmpty()) now else range.last
                                         var afterTime: Long? = null
                                         var afterId: Long? = null
-                                        val rows =
-                                            collectBoundedChunks(
-                                                LOCATION_PATH_CHUNK_SIZE, LOCATION_PATH_MAX_MATERIALIZED_POINTS
-                                            ) { limit ->
-                                            dao.visiblePathChunk(from, to, afterTime, afterId, limit,
-                                                northE7 =
-                                                    bounds?.north?.times(E7)?.toInt(),
-                                                southE7 = bounds?.south?.times(E7)?.toInt(),
-                                                eastE7 =
-                                                    bounds?.east?.times(E7)?.toInt(),
-                                                westE7 = bounds?.west?.times(E7)?.toInt()
+                                        val north = bounds?.north?.times(E7)?.toInt()
+                                        val south = bounds?.south?.times(E7)?.toInt()
+                                        val east = bounds?.east?.times(E7)?.toInt()
+                                        val west = bounds?.west?.times(E7)?.toInt()
+                                        val path = collectBoundedChunks<LocationPathSampleRow>(
+                                            LOCATION_PATH_CHUNK_SIZE, LOCATION_PATH_MAX_MATERIALIZED_POINTS,
+                                            seekTail = { last, remaining ->
+                                                val cursor = dao.visiblePathTailCursor(
+                                                    last.sample.timeMs, last.sample.id, to, remaining,
+                                                    north, south, east, west,
+                                                )
+                                                if (cursor != null) {
+                                                    afterTime = cursor.timeMs
+                                                    afterId = cursor.id
+                                                }
+                                                cursor != null
+                                            },
+                                        ) { limit ->
+                                            dao.visiblePathChunk(
+                                                afterTime ?: from, to, afterTime, afterId, limit,
+                                                northE7 = north, southE7 = south, eastE7 = east, westE7 = west,
                                             ).also { page ->
                                                 page.lastOrNull()?.sample?.let {
-                                                    afterTime = it.timeMs;
+                                                    afterTime = it.timeMs
                                                     afterId = it.id
                                                 }
                                             }
                                         }
                                         val segments = mutableListOf<MutableList<LatLngModel>>()
                                         var previous: LocationPathSampleRow? = null
-                                        rows.forEach { row ->
+                                        path.rows.forEachIndexed { index, row ->
+                                            if (index == path.gapBefore) previous = null
                                             val sample = row.sample
                                             val lat = sample.latE7?.div(1e7)
                                             val lon = sample.lonE7?.div(1e7)
@@ -450,7 +457,10 @@ class DefaultLayerRegistry(
                                                     old.continuitySequence != null &&
                                                     row.continuitySequence == old.continuitySequence?.plus(1) &&
                                                     row.hasContinuousPathTime(old)))
-                                            if (lat == null || lon == null) { previous = null; return@forEach }
+                                            if (lat == null || lon == null) {
+                                                previous = null
+                                                return@forEachIndexed
+                                            }
                                             if (!continuous || segments.isEmpty()) segments.add(mutableListOf())
                                             segments.last().add(LatLngModel(lat, lon))
                                             previous = row

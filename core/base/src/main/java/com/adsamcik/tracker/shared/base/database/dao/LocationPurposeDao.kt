@@ -14,6 +14,12 @@ import com.adsamcik.tracker.shared.base.database.data.LocationCaptureDuplicateEd
 import com.adsamcik.tracker.shared.base.database.data.LocationSamplePurposeAuthorityEntity
 import com.adsamcik.tracker.shared.base.database.data.LocationRegistrationPlanEntity
 
+/** Keyset position only. Seeking across a map history gap needs no coordinate payload. */
+data class LocationPathCursor(
+    @androidx.room.ColumnInfo(name = "time_ms") val timeMs: Long,
+    val id: Long,
+)
+
 /** Read-only continuity metadata; it never conveys permission to acquire or restore native facts. */
 data class LocationPathSampleRow(
 	@Embedded val sample: LocationSample,
@@ -303,6 +309,24 @@ interface LocationPurposeDao {
 	suspend fun visiblePathChunk(fromMs: Long, toMs: Long, afterTimeMs: Long?, afterId: Long?, limit: Int,
 		ambientOnly: Boolean = false, northE7: Int? = null, southE7: Int? = null, eastE7: Int? = null, westE7: Int? =
             null): List<LocationPathSampleRow>
+
+    /**
+     * Return the last omitted key before the newest [tailSize] map rows, or null if all remaining
+     * rows fit. Match visiblePathChunk with ambientOnly=false, including wrapped longitude bounds.
+     */
+    @Query("""
+        SELECT time_ms, location_sample.id FROM effective_location_sample AS location_sample
+        WHERE ${LocationReadScope.ALL_VISIBLE} AND time_ms BETWEEN :afterTimeMs AND :toMs
+        AND (time_ms > :afterTimeMs OR location_sample.id > :afterId)
+        AND (:northE7 IS NULL OR (lat_e7 <= :northE7 AND lat_e7 >= :southE7 AND
+            ((:eastE7 >= :westE7 AND lon_e7 BETWEEN :westE7 AND :eastE7)
+            OR (:eastE7 < :westE7 AND (lon_e7 >= :westE7 OR lon_e7 <= :eastE7)))))
+        ORDER BY time_ms DESC, location_sample.id DESC LIMIT 1 OFFSET :tailSize
+    """)
+    suspend fun visiblePathTailCursor(
+        afterTimeMs: Long, afterId: Long, toMs: Long, tailSize: Int,
+        northE7: Int?, southE7: Int?, eastE7: Int?, westE7: Int?,
+    ): LocationPathCursor?
 
 	/** User data backup; missing historical receipts or grants do not hide saved points. */
 	@Query("""SELECT location_sample.*, ${LocationFileContinuity.SAVED_ID} AS continuity_id,

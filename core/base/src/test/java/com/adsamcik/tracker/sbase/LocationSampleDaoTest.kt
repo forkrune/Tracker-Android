@@ -109,6 +109,27 @@ class LocationSampleDaoTest {
 	} }
 
 	@Test
+	fun `map tail cursor matches visible rows with tied timestamps and wrapped longitude`() { runTest {
+		val first = dao.insert(createSample(timeMs = 1000L, lonE7 = 1_790_000_000))
+		val skipped = dao.insert(createSample(timeMs = 1000L, lonE7 = -1_790_000_000))
+		val last = dao.insert(createSample(timeMs = 1000L, lonE7 = 1_780_000_000))
+		dao.insert(createSample(timeMs = 1500L, lonE7 = 0))
+		dao.insert(createSample(timeMs = 2500L, lonE7 = 1_770_000_000))
+		val purpose = database.locationPurposeDao()
+		suspend fun cursor(tailSize: Int) = purpose.visiblePathTailCursor(
+			1000L, first, 2000L, tailSize, 510_000_000, 490_000_000, -1_700_000_000, 1_700_000_000,
+		)
+		cursor(2).shouldBeNull()
+		val key = cursor(1).shouldNotBeNull()
+		key.id shouldBe skipped
+		val page = purpose.visiblePathChunk(
+			key.timeMs, 2000L, key.timeMs, key.id, 2, false,
+			510_000_000, 490_000_000, -1_700_000_000, 1_700_000_000,
+		)
+		page.single().sample.id shouldBe last
+	} }
+
+	@Test
 	fun `getChunkBetweenOrdered returns stable ordered windows`() { runTest {
 		dao.insert(createSample(timeMs = 1000L, latE7 = 500_000_000, lonE7 = 140_000_000))
 		dao.insert(createSample(timeMs = 1000L, latE7 = 500_000_001, lonE7 = 140_000_001))
