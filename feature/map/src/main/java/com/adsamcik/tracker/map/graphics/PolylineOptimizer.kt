@@ -41,23 +41,18 @@ object PolylineOptimizer {
         if (points.size <= 2 || maxPoints < 2) return points
         if (points.size <= maxPoints && toleranceMeters <= 0.0 && smoothingIterations <= 0) return points
 
-        var simplified = if (toleranceMeters > 0.0) douglasPeucker(points, toleranceMeters) else points
+        val budget = if (smoothingIterations > 0) max(2, maxPoints / (1 shl smoothingIterations)) else maxPoints
+        val simplified = if (toleranceMeters > 0.0 || points.size > budget) {
+            val tolerance = if (toleranceMeters > 0.0) toleranceMeters else INITIAL_BUDGET_TOLERANCE_METERS
+            simplifyToBudget(points, budget, tolerance)
+        } else {
+            points
+        }
 
         if (smoothingIterations > 0) {
-            // Reserve budget headroom for Chaikin's ~2x-per-pass growth, smooth, then clamp back to
-            // the budget. Resampling an already-smooth curve keeps it smooth (no corners return).
-            val growth = 1 shl smoothingIterations
-            val preBudget = max(2, maxPoints / growth)
-            if (simplified.size > preBudget) simplified = simplifyToBudget(points, preBudget, toleranceMeters)
             var smoothed = chaikinSmooth(simplified, smoothingIterations)
             if (smoothed.size > maxPoints) smoothed = resampleEvenDistance(smoothed, maxPoints)
             return smoothed
-        }
-
-        if (simplified.size > maxPoints) {
-            // Enforce the point budget by raising the tolerance until the shape
-            // fits, instead of dropping points at fixed index intervals.
-            simplified = simplifyToBudget(points, maxPoints, toleranceMeters)
         }
 
         if (!evenSpacing) return simplified
@@ -90,69 +85,87 @@ object PolylineOptimizer {
     }
 
     /**
-     * Reduce [points] to at most [maxPoints] using Douglas-Peucker, growing the
-     * tolerance geometrically until the budget is met. This preserves the most
-     * significant vertices (corners, turns) rather than blindly decimating.
-     *
-     * Falls back to even index down-sampling only if a very large tolerance still
-     * cannot hit the budget (degenerate input such as a dense GPS cluster); even
-     * then it keeps real recorded vertices rather than interpolating new ones.
+     * Run the geometric tolerance ladder in one Douglas-Peucker traversal. A split survives
+     * only while its own distance exceeds the tolerance AND all its ancestors survive.
+     * Each child inherits the tighter limit of its two endpoints (one is the parent split).
+     * Once a level has too many vertices it can never fit, so stop exploring it.
      */
     private fun simplifyToBudget(
         points: List<LatLngModel>,
         maxPoints: Int,
         startTolerance: Double,
     ): List<LatLngModel> {
-        var tolerance = if (startTolerance > 0.0) startTolerance else INITIAL_BUDGET_TOLERANCE_METERS
-        var result = douglasPeucker(points, tolerance)
-        var iterations = 0
-        while (result.size > maxPoints && iterations < MAX_BUDGET_ITERATIONS) {
-            tolerance *= BUDGET_TOLERANCE_GROWTH
-            result = douglasPeucker(points, tolerance)
-            iterations++
-        }
-        return if (result.size > maxPoints) downSampleEvenly(result, maxPoints) else result
-    }
+        if (maxPoints == 2) return listOf(points.first(), points.last())
 
-    private fun douglasPeucker(points: List<LatLngModel>, tolerance: Double): List<LatLngModel> {
-        if (points.size < 3) return points
-        val keep = BooleanArray(points.size)
-        keep[0] = true
-        keep[points.lastIndex] = true
-        val stack = IntArray(points.size * 2)
-        var stackSize = 0
-        stack[stackSize++] = 0
-        stack[stackSize++] = points.lastIndex
-        while (stackSize > 0) {
-            val end = stack[--stackSize]
-            val start = stack[--stackSize]
-            var maxDist = 0.0
+        val budget = ToleranceBudget(startTolerance, maxPoints, points.size)
+        val survivesThrough = ByteArray(points.size)
+        survivesThrough[0] = budget.lastLevel.toByte()
+        survivesThrough[points.lastIndex] = budget.lastLevel.toByte()
+
+        // Visit the left child first. Its end becomes the start of the pending right child.
+        val ends = IntArray(points.size)
+        ends[0] = points.lastIndex
+        var top = 0
+        var start = 0
+        while (top >= 0) {
+            val end = ends[top]
+            val ceiling = min(survivesThrough[start].toInt(), survivesThrough[end].toInt())
+            if (ceiling < budget.level || end <= start + 1) {
+                start = ends[top--]
+                continue
+            }
+
+            val segment = ProjectedSegment(points[start], points[end])
+            var maxDist = budget.tolerance
             var index = -1
-            val a = points[start]
-            val b = points[end]
-            val segment = ProjectedSegment(a, b)
             for (i in start + 1 until end) {
-                val d = segment.perpendicularDistanceMeters(points[i])
-                if (d > maxDist) {
-                    maxDist = d
+                val distance = segment.perpendicularDistanceMeters(points[i])
+                if (distance > maxDist) {
+                    maxDist = distance
                     index = i
                 }
             }
-            if (maxDist > tolerance && index != -1) {
-                keep[index] = true
-                stack[stackSize++] = start
-                stack[stackSize++] = index
-                stack[stackSize++] = index
-                stack[stackSize++] = end
+            if (index == -1) {
+                start = ends[top--]
+            } else {
+                survivesThrough[index] = budget.recordSplit(maxDist, ceiling)
+                ends[++top] = index
             }
         }
-        var keepCount = 0
-        for (shouldKeep in keep) {
-            if (shouldKeep) keepCount++
+
+        val out = ArrayList<LatLngModel>(budget.keepCount)
+        for (i in points.indices) if (survivesThrough[i] >= budget.level) out.add(points[i])
+        return if (out.size > maxPoints) downSampleEvenly(out, maxPoints) else out
+    }
+
+    /** Level zero means discarded. Level one is the caller's original tolerance. */
+    private class ToleranceBudget(startTolerance: Double, private val maxPoints: Int, size: Int) {
+        val lastLevel = if (size <= maxPoints) 1 else MAX_BUDGET_ITERATIONS + 1
+        private val tolerances = DoubleArray(lastLevel + 1)
+        private val expiresAt = IntArray(lastLevel + 1)
+        var level = 1
+            private set
+        var keepCount = 2 // Endpoints are always retained.
+            private set
+        val tolerance: Double get() = tolerances[level]
+
+        init {
+            tolerances[1] = startTolerance
+            for (i in 2..lastLevel) tolerances[i] = tolerances[i - 1] * BUDGET_TOLERANCE_GROWTH
         }
-        val out = ArrayList<LatLngModel>(keepCount)
-        for (i in points.indices) if (keep[i]) out.add(points[i])
-        return out
+
+        fun recordSplit(distance: Double, ceiling: Int): Byte {
+            var through = level
+            while (through < ceiling && distance > tolerances[through + 1]) through++
+            expiresAt[through]++
+            keepCount++
+            // Every counted split expires once, including splits pruned by an ancestor.
+            while (keepCount > maxPoints && level < lastLevel) {
+                keepCount -= expiresAt[level]
+                level++
+            }
+            return through.toByte()
+        }
     }
 
     private fun downSampleEvenly(points: List<LatLngModel>, maxPoints: Int): List<LatLngModel> {
