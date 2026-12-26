@@ -46,6 +46,8 @@ jobs:
       - name: Setup Gradle
         if: matrix.language == 'java-kotlin'
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+        with:
+          cache-read-only: true
 
       # Android SDK for Gradle builds (compileSdk 37; build tools selected by AGP)
       - name: Setup Android SDK
