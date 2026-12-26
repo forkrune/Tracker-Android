@@ -424,6 +424,7 @@ class MapStoreTest {
     @ParameterizedTest
     @ValueSource(
         strings = [
+            "location_polyline",
             "location_heatmap",
             "cell_heatmap",
             "signal_coverage",

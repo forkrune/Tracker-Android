@@ -1,8 +1,6 @@
 package com.adsamcik.tracker.map.layers.registry
 
 import com.adsamcik.tracker.map.data.Bounds
-import com.adsamcik.tracker.shared.base.database.dao.LocationFileContinuity
-import com.adsamcik.tracker.shared.base.database.dao.LocationPathSampleRow
 
 import android.graphics.Color
 import com.adsamcik.tracker.map.viz.RetainedRadioContextLayer
@@ -57,39 +55,7 @@ import com.adsamcik.tracker.map.shared.layers.LayerFactory
 import com.adsamcik.tracker.map.shared.layers.LayerRecipe
 import com.adsamcik.tracker.shared.base.concurrency.DefaultDispatchersProvider
 import com.adsamcik.tracker.shared.base.concurrency.DispatchersProvider
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.withContext
-
-internal data class BoundedPath<T>(val rows: List<T>, val gapBefore: Int?)
-
-/**
- * Keep complete history when it fits. At the midpoint [seekTail] advances the keyset cursor
- * only if there are more rows than slots left. Record that jump even for legacy paths
- * without continuity metadata, so the renderer never draws across the omitted interval.
- */
-internal suspend fun <T> collectBoundedChunks(
-    chunkSize: Int,
-    maxMaterializedRows: Int,
-    seekTail: suspend (last: T, remaining: Int) -> Boolean,
-    fetch: suspend (limit: Int) -> List<T>,
-): BoundedPath<T> {
-    require(chunkSize > 0) { "chunkSize must be positive" }
-    require(maxMaterializedRows >= 2) { "Both endpoints must fit" }
-    val rows = ArrayList<T>(maxMaterializedRows)
-    val midpoint = maxMaterializedRows / 2
-    var gapBefore: Int? = null
-    while (rows.size < maxMaterializedRows) {
-        if (rows.size == midpoint && seekTail(rows.last(), maxMaterializedRows - midpoint)) {
-            gapBefore = midpoint
-        }
-        val stop = if (rows.size < midpoint) midpoint else maxMaterializedRows
-        val requested = minOf(chunkSize, stop - rows.size)
-        val chunk = fetch(requested)
-        rows.addAll(chunk)
-        if (chunk.size < requested) break
-    }
-    return BoundedPath(rows, gapBefore)
-}
 
 /** Registry for map layers: registers layers directly. */
 class DefaultLayerRegistry(
@@ -97,10 +63,7 @@ class DefaultLayerRegistry(
 ) : LayerRegistry {
 
     private companion object {
-        const val LOCATION_PATH_CHUNK_SIZE = 2_000
-        const val LOCATION_PATH_MAX_MATERIALIZED_POINTS = 60_000
         const val DEFAULT_LOCATION_RANGE_MS = 30L * 24 * 60 * 60 * 1_000
-        const val E7 = 10_000_000.0
     }
 
     /**
@@ -411,61 +374,7 @@ class DefaultLayerRegistry(
                                         val now = System.currentTimeMillis()
                                         val from = if (range.isEmpty()) now - DEFAULT_LOCATION_RANGE_MS else range.first
                                         val to = if (range.isEmpty()) now else range.last
-                                        var afterTime: Long? = null
-                                        var afterId: Long? = null
-                                        val north = bounds?.north?.times(E7)?.toInt()
-                                        val south = bounds?.south?.times(E7)?.toInt()
-                                        val east = bounds?.east?.times(E7)?.toInt()
-                                        val west = bounds?.west?.times(E7)?.toInt()
-                                        val path = collectBoundedChunks<LocationPathSampleRow>(
-                                            LOCATION_PATH_CHUNK_SIZE, LOCATION_PATH_MAX_MATERIALIZED_POINTS,
-                                            seekTail = { last, remaining ->
-                                                val cursor = dao.visiblePathTailCursor(
-                                                    last.sample.timeMs, last.sample.id, to, remaining,
-                                                    north, south, east, west,
-                                                )
-                                                if (cursor != null) {
-                                                    afterTime = cursor.timeMs
-                                                    afterId = cursor.id
-                                                }
-                                                cursor != null
-                                            },
-                                        ) { limit ->
-                                            dao.visiblePathChunk(
-                                                afterTime ?: from, to, afterTime, afterId, limit,
-                                                northE7 = north, southE7 = south, eastE7 = east, westE7 = west,
-                                            ).also { page ->
-                                                page.lastOrNull()?.sample?.let {
-                                                    afterTime = it.timeMs
-                                                    afterId = it.id
-                                                }
-                                            }
-                                        }
-                                        val segments = mutableListOf<MutableList<LatLngModel>>()
-                                        var previous: LocationPathSampleRow? = null
-                                        path.rows.forEachIndexed { index, row ->
-                                            if (index == path.gapBefore) previous = null
-                                            val sample = row.sample
-                                            val lat = sample.latE7?.div(1e7)
-                                            val lon = sample.lonE7?.div(1e7)
-                                            val old = previous
-                                            val native = old?.continuityId != null || row.continuityId != null
-                                            val continuous = old != null && (!native ||
-                                                (LocationFileContinuity.samePath(
-                                                    old.continuityId, old.sample.clockDomainId,
-                                                    row.continuityId, sample.clockDomainId) &&
-                                                    old.continuitySequence != null &&
-                                                    row.continuitySequence == old.continuitySequence?.plus(1) &&
-                                                    row.hasContinuousPathTime(old)))
-                                            if (lat == null || lon == null) {
-                                                previous = null
-                                                return@forEachIndexed
-                                            }
-                                            if (!continuous || segments.isEmpty()) segments.add(mutableListOf())
-                                            segments.last().add(LatLngModel(lat, lon))
-                                            previous = row
-                                        }
-                                        segments
+                                        readMapHistory(from..to, bounds, fetch = dao::mapPathPage)
                                     }
                                 },
                                 perf = PerformanceManager()
@@ -783,16 +692,3 @@ class DefaultLayerRegistry(
 
     override fun getAllLayers(): List<LayerDescriptor> = cachedLayers
 }
-
-private const val MAX_CONNECTED_LOCATION_GAP_MS = 120_000L
-
-/** Imported route continuity uses measured UTC time, never a fabricated native elapsed clock. */
-private fun LocationPathSampleRow.hasContinuousPathTime(old: LocationPathSampleRow): Boolean =
-    if (LocationFileContinuity.isImported(continuityId) || LocationFileContinuity.isImported(old.continuityId)) {
-        sample.timeMs > old.sample.timeMs && sample.timeMs - old.sample.timeMs <= MAX_CONNECTED_LOCATION_GAP_MS
-    } else {
-        sample.clockDomainId == old.sample.clockDomainId &&
-            sample.elapsedRealtimeNanos > old.sample.elapsedRealtimeNanos &&
-            sample.elapsedRealtimeNanos - old.sample.elapsedRealtimeNanos <=
-            TimeUnit.MILLISECONDS.toNanos(MAX_CONNECTED_LOCATION_GAP_MS)
-    }

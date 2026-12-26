@@ -38,19 +38,7 @@ class LocationPathLayer(
 
     override fun processData(input: Input, budgets: PerformanceManager.PerformanceBudgets): Prepared {
         if (input.points.isEmpty()) return Prepared("", emptyList(), null)
-        // Use a small, real distance tolerance so Douglas-Peucker preserves the
-        // route shape. `budgets.decimationThreshold` is a point-count budget, NOT a
-        // metre tolerance — feeding it in as the tolerance (8000m+) collapsed every
-        // route to a straight line. The point budget is enforced shape-awarely by
-        // the optimizer (adaptive tolerance), and even-distance resampling is off so
-        // corners are never rounded away.
-        val segments = input.segments.map { segment -> PolylineOptimizer.optimize(
-            segment,
-            toleranceMeters = OVERVIEW_SIMPLIFY_TOLERANCE_METERS,
-            maxPoints = maxOf(2, budgets.maxPolylinePoints * segment.size / input.points.size),
-            evenSpacing = false,
-            smoothingIterations = PATH_SMOOTHING_ITERATIONS,
-        ) }
+        val segments = simplifyHistorySegments(input.segments, budgets.maxPolylinePoints)
         val simplified = segments.flatten()
         val geoJson = GeoJsonConverter.segmentsToFeatureCollection(segments)
         val isolated = segments.filter { it.size == 1 }.map { it.single() }
@@ -109,19 +97,45 @@ class LocationPathLayer(
          * depth and keeps it legible over both light and dark basemaps.
          */
         private const val DEFAULT_POLYLINE_CASING_COLOR = 0x66002A66
+    }
+}
 
-        /**
-         * Douglas-Peucker tolerance (metres) for the route overview. Small enough to
-         * keep the route's shape (turns, switchbacks) while removing GPS jitter; the
-         * optimizer raises it adaptively if the point budget is still exceeded.
-         */
-        private const val OVERVIEW_SIMPLIFY_TOLERANCE_METERS = 5.0
+private const val OVERVIEW_SIMPLIFY_TOLERANCE_METERS = 5.0
+private const val PATH_SMOOTHING_ITERATIONS = 2
 
-        /**
-         * Chaikin smoothing passes applied after simplification so the recorded track reads as a
-         * flowing curve rather than a chain of straight segments. Two passes give a natural,
-         * jitter-free curve without the overshoot a spline would add on noisy GPS.
-         */
-        private const val PATH_SMOOTHING_ITERATIONS = 2
+/** Keep smoothing when it fits. On dense overviews, reserving four vertices per corner
+ * can erase whole switchbacks before smoothing even begins. Spend that budget on real fixes. */
+internal fun simplifyHistorySegments(
+    sections: List<List<LatLngModel>>,
+    maxPoints: Int,
+): List<List<LatLngModel>> {
+    val count = sections.sumOf { it.size }.coerceAtLeast(1)
+    val smooth = count <= maxPoints / (1 shl PATH_SMOOTHING_ITERATIONS)
+    return sections.map { section ->
+        val share = (maxPoints.toLong() * section.size / count).toInt()
+        val result = PolylineOptimizer.optimize(
+            section,
+            toleranceMeters = OVERVIEW_SIMPLIFY_TOLERANCE_METERS,
+            maxPoints = maxOf(2, share),
+            smoothingIterations = if (smooth) { PATH_SMOOTHING_ITERATIONS } else { 0 },
+        )
+        if (result.size == 2 && result.first() == result.last()) {
+            // A zero-length line is invisible. Preserve a closed excursion or show one isolated fix.
+            val start = result.first()
+            val turn = farthestHistoryPoint(section)
+            if (turn == start) { listOf(start) } else { listOf(start, turn, start) }
+        } else {
+            result
+        }
+    }
+}
+
+internal fun farthestHistoryPoint(section: List<LatLngModel>): LatLngModel {
+    val start = section.first()
+    val longitudeScale = kotlin.math.cos(Math.toRadians(start.lat))
+    return section.maxBy { point ->
+        val dy = point.lat - start.lat
+        val dx = (point.lng - start.lng) * longitudeScale
+        dx * dx + dy * dy
     }
 }

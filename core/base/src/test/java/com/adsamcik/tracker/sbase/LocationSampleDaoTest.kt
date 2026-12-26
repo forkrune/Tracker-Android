@@ -109,24 +109,19 @@ class LocationSampleDaoTest {
 	} }
 
 	@Test
-	fun `map tail cursor matches visible rows with tied timestamps and wrapped longitude`() { runTest {
-		val first = dao.insert(createSample(timeMs = 1000L, lonE7 = 1_790_000_000))
-		val skipped = dao.insert(createSample(timeMs = 1000L, lonE7 = -1_790_000_000))
-		val last = dao.insert(createSample(timeMs = 1000L, lonE7 = 1_780_000_000))
-		dao.insert(createSample(timeMs = 1500L, lonE7 = 0))
-		dao.insert(createSample(timeMs = 2500L, lonE7 = 1_770_000_000))
+	fun `map pages honor inclusive dates and tie keys and keep gap markers`() { runTest {
+		dao.insert(createSample(timeMs = 999L))
+		val first = dao.insert(createSample(timeMs = 1000L))
+		val second = dao.insert(createSample(timeMs = 1000L, latE7 = null, lonE7 = null))
+		val last = dao.insert(createSample(timeMs = 2000L))
+		dao.insert(createSample(timeMs = 2001L))
 		val purpose = database.locationPurposeDao()
-		suspend fun cursor(tailSize: Int) = purpose.visiblePathTailCursor(
-			1000L, first, 2000L, tailSize, 510_000_000, 490_000_000, -1_700_000_000, 1_700_000_000,
-		)
-		cursor(2).shouldBeNull()
-		val key = cursor(1).shouldNotBeNull()
-		key.id shouldBe skipped
-		val page = purpose.visiblePathChunk(
-			key.timeMs, 2000L, key.timeMs, key.id, 2, false,
-			510_000_000, 490_000_000, -1_700_000_000, 1_700_000_000,
-		)
-		page.single().sample.id shouldBe last
+		val key = purpose.mapPathPage(1000L, 2000L, null, 1).single()
+		key.id shouldBe first
+		val page = purpose.mapPathPage(key.timeMs, 2000L, key.id, 2)
+		page.map { it.id } shouldBe listOf(second, last)
+		page.first().latE7.shouldBeNull()
+		purpose.mapPathPage(2000L, 2000L, last, 1).shouldBeEmpty()
 	} }
 
 	@Test

@@ -14,10 +14,16 @@ import com.adsamcik.tracker.shared.base.database.data.LocationCaptureDuplicateEd
 import com.adsamcik.tracker.shared.base.database.data.LocationSamplePurposeAuthorityEntity
 import com.adsamcik.tracker.shared.base.database.data.LocationRegistrationPlanEntity
 
-/** Keyset position only. Seeking across a map history gap needs no coordinate payload. */
-data class LocationPathCursor(
-    @androidx.room.ColumnInfo(name = "time_ms") val timeMs: Long,
+/** Map-only projection. The key and clocks survive paging without decoding full samples. */
+data class MapPathRow(
     val id: Long,
+    @androidx.room.ColumnInfo(name = "time_ms") val timeMs: Long,
+    @androidx.room.ColumnInfo(name = "lat_e7") val latE7: Int?,
+    @androidx.room.ColumnInfo(name = "lon_e7") val lonE7: Int?,
+    @androidx.room.ColumnInfo(name = "clock_domain_id") val clockDomainId: String?,
+    @androidx.room.ColumnInfo(name = "elapsed_realtime_nanos") val elapsedRealtimeNanos: Long,
+    @androidx.room.ColumnInfo(name = "continuity_id") val continuityId: String?,
+    @androidx.room.ColumnInfo(name = "continuity_sequence") val continuitySequence: Long?,
 )
 
 /** Read-only continuity metadata; it never conveys permission to acquire or restore native facts. */
@@ -311,22 +317,25 @@ interface LocationPurposeDao {
             null): List<LocationPathSampleRow>
 
     /**
-     * Return the last omitted key before the newest [tailSize] map rows, or null if all remaining
-     * rows fit. Match visiblePathChunk with ambientOnly=false, including wrapped longitude bounds.
+     * Page visible history in effective time order. Keep invalid and offscreen rows until the
+     * map splits sections, otherwise a viewport exit and re-entry could form a false edge.
+     * [afterId] breaks ties at the inclusive [fromMs] boundary only.
      */
     @Query("""
-        SELECT time_ms, location_sample.id FROM effective_location_sample AS location_sample
-        WHERE ${LocationReadScope.ALL_VISIBLE} AND time_ms BETWEEN :afterTimeMs AND :toMs
-        AND (time_ms > :afterTimeMs OR location_sample.id > :afterId)
-        AND (:northE7 IS NULL OR (lat_e7 <= :northE7 AND lat_e7 >= :southE7 AND
-            ((:eastE7 >= :westE7 AND lon_e7 BETWEEN :westE7 AND :eastE7)
-            OR (:eastE7 < :westE7 AND (lon_e7 >= :westE7 OR lon_e7 <= :eastE7)))))
-        ORDER BY time_ms DESC, location_sample.id DESC LIMIT 1 OFFSET :tailSize
+        SELECT location_sample.*, ${LocationFileContinuity.SAVED_ID} AS continuity_id,
+            ${LocationFileContinuity.SAVED_SEQUENCE} AS continuity_sequence
+        FROM (
+            SELECT id, time_ms, lat_e7, lon_e7, clock_domain_id, elapsed_realtime_nanos
+            FROM effective_location_sample AS location_sample
+            WHERE time_ms BETWEEN :fromMs AND :toMs
+            AND (:afterId IS NULL OR time_ms > :fromMs OR location_sample.id > :afterId)
+            AND ${LocationReadScope.ALL_VISIBLE}
+            ORDER BY time_ms, id LIMIT :limit
+        ) AS location_sample
+        LEFT JOIN location_accepted_receipt lr ON lr.sample_id = location_sample.id
+        ORDER BY location_sample.time_ms, location_sample.id
     """)
-    suspend fun visiblePathTailCursor(
-        afterTimeMs: Long, afterId: Long, toMs: Long, tailSize: Int,
-        northE7: Int?, southE7: Int?, eastE7: Int?, westE7: Int?,
-    ): LocationPathCursor?
+    suspend fun mapPathPage(fromMs: Long, toMs: Long, afterId: Long?, limit: Int): List<MapPathRow>
 
 	/** User data backup; missing historical receipts or grants do not hide saved points. */
 	@Query("""SELECT location_sample.*, ${LocationFileContinuity.SAVED_ID} AS continuity_id,
