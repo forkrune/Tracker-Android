@@ -9,6 +9,8 @@ import com.adsamcik.tracker.shared.preferences.retention.RetentionAuthorityState
 import com.adsamcik.tracker.shared.preferences.retention.RetentionAuthorityUnavailableReason
 import com.adsamcik.tracker.shared.preferences.retention.UnavailableRetentionAuthorityProducer
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,28 +73,29 @@ class AuthoritativeTrackingParamsRepository(
 		sourcePolicyRepository.states,
 		setupCompleted,
 	) { legacyState, authority, isSetupComplete ->
-		Triple(legacyState, authority, isSetupComplete)
-	}.transformLatest { (legacyState, authority, isSetupComplete) ->
+		val generation = trackingStartupGate.currentGeneration
+		PolicyObservation(
+			legacyState, authority, isSetupComplete, generation, trackingStartupGate.isReadyGeneration(generation),
+		)
+	}.distinctUntilChanged { previous, next ->
+		// A repeated Room invalidation must not cancel an identical in-flight reconciliation.
+		// An equal observation after cancellation must still be able to restart it.
+		previous.authority is SourcePolicyAuthorityState.Active &&
+			previous.worker?.isActive == true && previous == next
+	}.transformLatest { observation ->
+		observation.worker = currentCoroutineContext().job
+		val (legacyState, authority, isSetupComplete) = observation
 		if (
 			authority == SourcePolicyAuthorityState.Uninitialized &&
 			legacyState.legacySettingsMigrationCompleted
 		) {
 			while (true) {
 				try {
-					val snapshot = sourcePolicyRepository.bootstrapFromLegacy(legacyState)
-					val startupGeneration = trackingStartupGate.currentGeneration
-					when (val result = reconcilePolicyRevision(snapshot)) {
-						is SourcePolicyRevisionReconciliationResult.Complete -> {
-							emit(legacyState.withPolicy(snapshot))
-							return@transformLatest
-						}
-						is SourcePolicyRevisionReconciliationResult.Retryable,
-						is SourcePolicyRevisionReconciliationResult.Unverifiable,
-						-> {
-							emit(reconciliationDebtProjection(legacyState, snapshot, result, startupGeneration))
-							delay(BOOTSTRAP_RETRY_DELAY_MS)
-						}
-					}
+					// The transaction updates the observed authority. Let its Active emission own
+					// reconciliation so transformLatest cannot cancel and repeat retention work
+					// when Room reports this same commit.
+					sourcePolicyRepository.bootstrapFromLegacy(legacyState)
+					return@transformLatest
 				} catch (_: Exception) {
 					currentCoroutineContext().ensureActive()
 					emit(legacyState.withSourcesFailClosed())
@@ -663,6 +666,17 @@ class AuthoritativeTrackingParamsRepository(
 			TrackingSourceComponent.WIFI,
 			TrackingSourceComponent.CELL,
 		)
+	}
+
+	private data class PolicyObservation(
+		val legacyState: TrackingParamsState,
+		val authority: SourcePolicyAuthorityState,
+		val setupComplete: Boolean,
+		val generation: Long,
+		val ready: Boolean,
+	) {
+		// Excluded from value equality. Only the previous observation retains its transform job.
+		@Volatile var worker: Job? = null
 	}
 
 	private data class SourcePolicyMutation(
