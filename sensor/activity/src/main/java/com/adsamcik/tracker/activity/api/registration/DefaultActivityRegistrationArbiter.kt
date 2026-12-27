@@ -551,7 +551,7 @@ class DefaultActivityRegistrationArbiter @Inject constructor(
 			)
 		}
 		val activation = try {
-			withContext(NonCancellable) {
+			commitActivityRegistration(publish = { publishAcceptedRegistration(identity, combined) }) {
 				database.withTransaction {
 					val demands = database.sourceBrokerDao().authorizationDemands(ACTIVITY_SOURCE_KIND)
 					if (!allowsCombinedInTransaction(activityAcquisitionEligibilityInTransaction(demands), combined)) {
@@ -615,15 +615,6 @@ class DefaultActivityRegistrationArbiter @Inject constructor(
 		}
 		val previous = activation.previous
 
-		current = ActivityRegistrationSnapshot(
-			active = true,
-			identity = identity,
-			owners = combined.owners,
-			continuousRecognitionIntervalSeconds = combined.intervalSeconds,
-			transitions = combined.transitions,
-		)
-		currentCallbackMetadata = combined.callbackMetadata
-		systemRegistrationRequiresRearm = false
 		val removalFailed = previous != null &&
 			previous.status != ProviderRegistrationGenerationEntity.STATUS_RETIRED &&
 			!removeAndCompleteRegistration(previous, nonCancellable = true)
@@ -637,6 +628,18 @@ class DefaultActivityRegistrationArbiter @Inject constructor(
 			)
 		}
 		return applied(current)
+	}
+
+	private fun publishAcceptedRegistration(identity: ActivityRegistrationIdentity, combined: CombinedDemand) {
+		current = ActivityRegistrationSnapshot(
+			active = true,
+			identity = identity,
+			owners = combined.owners,
+			continuousRecognitionIntervalSeconds = combined.intervalSeconds,
+			transitions = combined.transitions,
+		)
+		currentCallbackMetadata = combined.callbackMetadata
+		systemRegistrationRequiresRearm = false
 	}
 
 	private suspend fun fenceAndRemoveLocked(clearOwners: Boolean): ActivityRegistrationResult {

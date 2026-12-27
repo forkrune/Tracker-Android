@@ -1639,6 +1639,8 @@ class DefaultActivityRegistrationArbiterTest {
 
 	@Test
 	fun `capture narrowing waits for entered callback then reopens same control generation`() = runTest {
+		// The explicit clear must own the fence, without Room invalidation racing it.
+		appScope.coroutineContext.job.cancelAndJoin()
 		database.sourceBrokerDao().insertDemands(
 			listOf(
 				demand("capture", "session:s1", SourceBrokerPurpose.SESSION_CAPTURE, "s1", 3L, true),
@@ -1663,27 +1665,22 @@ class DefaultActivityRegistrationArbiterTest {
 		val enteredCallback = checkNotNull(callbackAdmissionBarrier.tryEnter(identity))
 		database.sourceBrokerDao().retireConsumer("session:s1", "boot-1", 300L, 300L)
 
-		val narrowing = async(start = CoroutineStart.UNDISPATCHED) {
+		// Room and the probe use wall time. A virtual timeout could fire before either returns.
+		val narrowing = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
 			subject.clearDemand(ActivityRegistrationOwner.ACTIVE_SESSION)
 		}
-		withContext(Dispatchers.Default) {
-			withTimeout(5_000L) {
-				while (true) {
-					val probe = callbackAdmissionBarrier.tryEnter(identity) ?: break
-					probe.complete()
-					delay(1L)
-				}
-			}
+		try {
+			awaitBarrierFence(identity)
+
+			narrowing.isCompleted shouldBe false
+			callbackAdmissionBarrier.tryEnter(identity) shouldBe null
+			database.sourceBrokerDao().latestAuthorization(
+				ACTIVITY_SOURCE_KIND,
+				identity.registrationGeneration,
+			).toAuthorizationSnapshotOrNull() shouldBe captureAuthorization
+		} finally {
+			enteredCallback.complete()
 		}
-
-		narrowing.isCompleted shouldBe false
-		callbackAdmissionBarrier.tryEnter(identity) shouldBe null
-		database.sourceBrokerDao().latestAuthorization(
-			ACTIVITY_SOURCE_KIND,
-			identity.registrationGeneration,
-		).toAuthorizationSnapshotOrNull() shouldBe captureAuthorization
-
-		enteredCallback.complete()
 		val controlOnly = narrowing.await()
 
 		controlOnly.status shouldBe ActivityRegistrationStatus.APPLIED
@@ -1739,6 +1736,8 @@ class DefaultActivityRegistrationArbiterTest {
 
 	@Test
 	fun `capture narrowing revalidates revocation while callback drain is latched`() = runTest {
+		// The explicit clear must own the fence, without Room invalidation racing it.
+		appScope.coroutineContext.job.cancelAndJoin()
 		database.sourceBrokerDao().insertDemands(
 			listOf(
 				demand("capture", "session:s1", SourceBrokerPurpose.SESSION_CAPTURE, "s1", 3L, true),
@@ -1757,21 +1756,18 @@ class DefaultActivityRegistrationArbiterTest {
 		val enteredCallback = checkNotNull(callbackAdmissionBarrier.tryEnter(identity))
 		database.sourceBrokerDao().retireConsumer("session:s1", "boot-1", 300L, 300L)
 
-		val narrowing = async(start = CoroutineStart.UNDISPATCHED) {
+		// Room and the probe use wall time. A virtual timeout could fire before either returns.
+		val narrowing = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
 			subject.clearDemand(ActivityRegistrationOwner.ACTIVE_SESSION)
 		}
-		withContext(Dispatchers.Default) {
-			withTimeout(5_000L) {
-				while (true) {
-					val probe = callbackAdmissionBarrier.tryEnter(identity) ?: break
-					probe.complete()
-					delay(1L)
-				}
-			}
+		try {
+			awaitBarrierFence(identity)
+			narrowing.isCompleted shouldBe false
+			// This revocation lands after the non-terminal fence but before authorization append.
+			database.sourceBrokerDao().retireConsumer("app:auto", "boot-1", 400L, 400L)
+		} finally {
+			enteredCallback.complete()
 		}
-		// This revocation lands after the non-terminal fence but before authorization append.
-		database.sourceBrokerDao().retireConsumer("app:auto", "boot-1", 400L, 400L)
-		enteredCallback.complete()
 
 		val revoked = narrowing.await()
 
@@ -2390,6 +2386,8 @@ class DefaultActivityRegistrationArbiterTest {
 
 	@Test
 	fun `cancellation during first acceptance propagates after durable and current state converge`() = runTest {
+		// Check the cancelled caller's publication before any independent observer can repair it.
+		appScope.coroutineContext.job.cancelAndJoin()
 		database.sourceBrokerDao().insertDemands(
 			listOf(demand("control", "app:auto", SourceBrokerPurpose.CONTROL_AUTOSTART, null, null, false)),
 		)
@@ -2410,6 +2408,7 @@ class DefaultActivityRegistrationArbiterTest {
 
 		acceptance.isCancelled shouldBe true
 		val currentIdentity = requireNotNull(subject.snapshot().identity)
+		appliedIdentities shouldBe listOf(currentIdentity)
 		subject.snapshot().active shouldBe true
 		val pointer = requireNotNull(database.sourceRegistrationStateDao().get(ACTIVITY_SOURCE_KIND, OWNER_SCOPE))
 		pointer.registrationGeneration shouldBe currentIdentity.registrationGeneration

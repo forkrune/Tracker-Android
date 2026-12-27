@@ -19,12 +19,15 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.kotest.assertions.throwables.shouldThrow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -750,6 +753,54 @@ class AuthoritativeTrackingParamsBootstrapTest {
 	}
 
 	@Test
+	fun `delayed first Active emission cannot restart a suspended retention reissue`() = runTest {
+		val dispatcher = StandardTestDispatcher(testScheduler)
+		val database = AppDatabase.inMemoryBuilder(ApplicationProvider.getApplicationContext<Application>())
+			.allowMainThreadQueries()
+			.setQueryCoroutineContext(dispatcher)
+			.build()
+		val policy = RoomSourcePolicyRepository(database) { SourcePolicyEffectiveTime("boot", 10L, 20L) }
+		val observed = DelayedPolicyObservation(policy, expectedRevision = 1L)
+		val delayed = object : SourcePolicyRepository by observed {
+			override suspend fun bootstrapFromLegacy(settings: TrackingParamsState): SourcePolicySnapshot {
+				observed.pause()
+				return policy.bootstrapFromLegacy(settings)
+			}
+		}
+		val releaseRetention = CompletableDeferred<Unit>()
+		val retention = RecordingRetentionAuthorityProducer {
+			releaseRetention.await()
+			true
+		}
+		val ambient = RecordingAmbientStepsPolicyRevisionReconciler()
+		val scope = CoroutineScope(SupervisorJob() + dispatcher)
+		try {
+			val repository = AuthoritativeTrackingParamsRepository(
+				FakeTrackingParamsRepository(TrackingParamsState(legacySettingsMigrationCompleted = true)),
+				delayed, scope, startupGate, retention, ambient,
+			)
+			val publication = async { repository.data.first() }
+			observed.expectedRevisionObserved.await()
+			runCurrent()
+			publication.isCompleted shouldBe false
+			observed.resume()
+			runCurrent()
+			retention.fullReconciliations shouldBe 1
+			ambient.events shouldBe emptyList()
+			publication.isCompleted shouldBe false
+
+			releaseRetention.complete(Unit)
+			publication.await().sourcePolicyRevision shouldBe 1L
+			runCurrent()
+			retention.fullReconciliations shouldBe 1
+			ambient.events shouldBe listOf("reconcile")
+		} finally {
+			scope.coroutineContext.job.cancelAndJoin()
+			database.close()
+		}
+	}
+
+	@Test
 	fun `retention bootstrap initializes SourcePolicy without startup Ready or provider work`() =
 		runTest {
 			val context = ApplicationProvider.getApplicationContext<Application>()
@@ -1310,4 +1361,179 @@ private object TestNoOpAmbientStepsPolicyRevisionReconciler :
 
 	override suspend fun retireAfterRetentionDebt() =
 		AmbientStepsPolicyRevisionReconciliation.Complete
+}
+
+/** Room invalidations can produce equal snapshots. StateFlow would hide the second delivery. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class SourcePolicyObservationTest {
+	private val gate = MutableGenerationStartupGate()
+	private val policy = ObservedPolicy()
+	private val ambient = RecordingAmbientStepsPolicyRevisionReconciler()
+	private val release = CompletableDeferred<Unit>()
+	private var completions = 0
+	private val retention = RecordingRetentionAuthorityProducer {
+		release.await()
+		completions++
+		true
+	}
+
+	private fun repository(
+		scope: CoroutineScope,
+		producer: RetentionAuthorityProducer = retention,
+	) = AuthoritativeTrackingParamsRepository(
+		FakeTrackingParamsRepository(TrackingParamsState(legacySettingsMigrationCompleted = true, autoTrackingMode = 0)),
+		policy, scope, gate, producer, ambient,
+	)
+
+	@Test
+	fun `equal Active while retention is suspended does not restart work`() = runTest {
+		val repository = repository(backgroundScope)
+		val publication = async { repository.data.first() }
+		policy.publish(1L)
+		runCurrent()
+		retention.fullReconciliations shouldBe 1
+		policy.publish(1L)
+		runCurrent()
+		publication.isCompleted shouldBe false
+		ambient.events shouldBe emptyList()
+		release.complete(Unit)
+		runCurrent()
+		publication.await().sourcePolicyRevision shouldBe 1L
+		retention.fullReconciliations shouldBe 1
+		completions shouldBe 1
+		ambient.events shouldBe listOf("reconcile")
+	}
+
+	@Test
+	fun `new revision and changed same revision payload both supersede suspended work`() = runTest {
+		val repository = repository(backgroundScope)
+		val publication = async { repository.data.first() }
+		policy.publish(1L)
+		runCurrent()
+		policy.publish(2L)
+		runCurrent()
+		retention.fullReconciliations shouldBe 2
+		policy.publish(2L, distance = 9)
+		runCurrent()
+		retention.fullReconciliations shouldBe 3
+		publication.isCompleted shouldBe false
+		release.complete(Unit)
+		runCurrent()
+		val latest = publication.await()
+		latest.sourcePolicyRevision shouldBe 2L
+		latest.minDistanceMeters shouldBe 9
+		completions shouldBe 1
+		ambient.events shouldBe listOf("reconcile")
+	}
+
+	@Test
+	fun `equal policy in a new generation still reconciles`() = runTest {
+		val repository = repository(backgroundScope)
+		policy.publish(1L)
+		runCurrent()
+		retention.fullReconciliations shouldBe 1
+		gate.closeForNextGeneration()
+		gate.reopen()
+		policy.publish(1L)
+		runCurrent()
+		retention.fullReconciliations shouldBe 2
+		release.complete(Unit)
+		runCurrent()
+		repository.data.first().sourcePolicyRevision shouldBe 1L
+		completions shouldBe 1
+		ambient.events shouldBe listOf("reconcile")
+	}
+
+	@Test
+	fun `retention failure retries even without a new policy`() = runTest {
+		var attempts = 0
+		val repository = repository(backgroundScope, RecordingRetentionAuthorityProducer {
+			if (++attempts == 1) {
+				throw IOException("injected failure")
+			}
+			true
+		})
+		policy.publish(1L)
+		runCurrent()
+		ambient.events shouldBe listOf("retire")
+		advanceTimeBy(251L)
+		runCurrent()
+		attempts shouldBe 2
+		ambient.events shouldBe listOf("retire", "reconcile")
+		repository.reconciliationState.value shouldBe SourcePolicyRevisionReconciliationState.Complete(1L)
+	}
+
+	@Test
+	fun `equal policy after cancelled retention is eligible for another attempt`() = runTest {
+		var attempts = 0
+		val repository = repository(backgroundScope, RecordingRetentionAuthorityProducer {
+			if (++attempts == 1) {
+				throw kotlinx.coroutines.CancellationException("cancelled work")
+			}
+			true
+		})
+		policy.publish(1L)
+		runCurrent()
+		ambient.events shouldBe emptyList()
+		policy.publish(1L)
+		runCurrent()
+		attempts shouldBe 2
+		ambient.events shouldBe listOf("reconcile")
+		repository.reconciliationState.value shouldBe SourcePolicyRevisionReconciliationState.Complete(1L)
+	}
+
+	@Test
+	fun `invalid authority cancels work and restored equal policy reconciles`() = runTest {
+		val repository = repository(backgroundScope)
+		policy.publish(1L)
+		runCurrent()
+		policy.states.emit(SourcePolicyAuthorityState.Invalid("test"))
+		runCurrent()
+		repository.data.first().sourcePolicyRevision shouldBe null
+		release.complete(Unit)
+		runCurrent()
+		completions shouldBe 0
+		ambient.events shouldBe emptyList()
+		policy.publish(1L)
+		runCurrent()
+		repository.data.first().sourcePolicyRevision shouldBe 1L
+		retention.fullReconciliations shouldBe 2
+		completions shouldBe 1
+		ambient.events shouldBe listOf("reconcile")
+	}
+
+	private class ObservedPolicy : SourcePolicyRepository {
+		override val states = MutableSharedFlow<SourcePolicyAuthorityState>(replay = 1)
+		override suspend fun currentState(): SourcePolicyAuthorityState = states.replayCache.single()
+
+		suspend fun publish(revision: Long, distance: Int = 1) {
+			val policies = TrackingSourceComponent.entries.associateWith { source ->
+				val location = source == TrackingSourceComponent.LOCATION
+				val steps = source == TrackingSourceComponent.STEPS
+				SourcePolicy(
+					source, steps, if (steps) {
+						SourceQos.BALANCED
+					} else {
+						SourceQos.OFF
+					},
+					1.takeIf { location }, distance.takeIf { location }, 1.takeIf { location },
+					1L.takeIf { steps }, null, 1L.takeIf { steps }, steps, false, steps,
+					SourcePolicyEffectiveTime("boot", 1L, 1L), revision,
+				)
+			}
+			states.emit(SourcePolicyAuthorityState.Active(SourcePolicySnapshot(revision, policies)))
+		}
+
+		override suspend fun bootstrapFromLegacy(settings: TrackingParamsState): Nothing = error("unexpected bootstrap")
+		override suspend fun replaceCaptureSettings(
+			expectedPolicyRevision: Long, settings: TrackingParamsState, reason: String,
+		): Nothing = error("unexpected replacement")
+		override suspend fun reissueAfterDataRestore(
+			localChoices: SourcePolicySnapshot, legacySettingsFingerprint: String?, previousConsentEpoch: Long,
+		): Nothing = error("unexpected restore")
+		override suspend fun setNonCaptureConsent(
+			expectedPolicyRevision: Long, source: TrackingSourceComponent, purpose: SourcePurpose,
+			eligible: Boolean, persistenceEligible: Boolean, reason: String,
+		): Nothing = error("unexpected consent change")
+	}
 }

@@ -83,7 +83,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
         with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          cache-read-only: true
       - name: Prepare for build
         run: |
           chmod +x gradlew
@@ -107,7 +107,7 @@ jobs:
           fi
       - name: Run repository quality gates
         id: quality_gates
-        run: ./gradlew ciCheck --continue --no-daemon --stacktrace --console=plain
+        run: ./gradlew ciCheck --continue --no-daemon --stacktrace --console=plain --max-workers=1 -Dorg.gradle.jvmargs=-Xmx5g -Pkotlin.compiler.execution.strategy=in-process
       - name: Verify unit-test report classes
         if: ${{ !cancelled() && steps.quality_gates.outcome == 'success' }}
         run: |
@@ -163,7 +163,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
         with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          cache-read-only: true
       - name: Prepare for build
         run: |
           chmod +x gradlew
@@ -172,8 +172,25 @@ jobs:
         id: release_validation
         if: ${{ !cancelled() }}
         run: ./gradlew releaseValidation --no-configuration-cache --no-daemon --stacktrace --console=plain
+      # Keep verification mandatory on every push and PR. Retention is opt-in for one tag and commit.
+      - name: Check release artifact approval
+        id: release_approval
+        if: ${{ success() && github.event_name == 'push' && github.ref_type == 'tag' }}
+        env:
+          APPROVED_RELEASE: ${{ vars.TRACKER_APPROVED_RELEASE }}
+        shell: bash
+        run: |
+          version='(0|[1-9][0-9]*)'
+          if [[ "$GITHUB_REF_NAME" =~ ^v${version}\.${version}\.${version}$ &&
+                "$APPROVED_RELEASE" == "$GITHUB_REF_NAME@$GITHUB_SHA" ]]; then
+            echo 'approved=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Upload release evidence
-        if: ${{ always() && steps.release_validation.outcome != 'skipped' }}
+        if: >-
+          ${{ success() && github.event_name == 'push' && github.ref_type == 'tag' &&
+              github.event.created && !github.event.deleted &&
+              steps.release_validation.outcome == 'success' &&
+              steps.release_approval.outputs.approved == 'true' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-evidence-${{ github.sha }}
