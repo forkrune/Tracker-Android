@@ -486,7 +486,8 @@ internal fun TrackingSettingsContent(
     val showDefault = uiState.showRecordingDetail
     val inlineAccuracy = uiState.advancedSourceControlsEnabled && uiState.locationEnabled &&
         uiState.locationProfileVersion == null
-    val showOverrides = uiState.overallBalanceLevel != null && (showDefault || uiState.hasOverrides || uiState.stepsEnabled)
+    val showOverrides = uiState.overallBalanceLevel != null &&
+        (showDefault || uiState.hasOverrides || uiState.stepsEnabled)
     val sourceNeedsAttention = uiState.needsPreviewAttention
 
     LazyColumn(

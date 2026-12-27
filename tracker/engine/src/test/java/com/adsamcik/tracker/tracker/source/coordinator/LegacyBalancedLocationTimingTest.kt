@@ -6,10 +6,12 @@ import com.adsamcik.tracker.tracker.source.battery.QualitativeBatteryImpactEstim
 import com.adsamcik.tracker.tracker.source.control.CollectionMotionPolicy
 import com.adsamcik.tracker.tracker.source.control.LocationCollectionStrategy
 import com.adsamcik.tracker.tracker.source.control.acquisitionProfile
+import com.adsamcik.tracker.tracker.source.model.AcquisitionPlanRevision
 import com.adsamcik.tracker.tracker.source.model.LocationBackend
 import com.adsamcik.tracker.tracker.source.model.LocationMode
 import com.adsamcik.tracker.tracker.source.model.LocationPlan
 import com.adsamcik.tracker.tracker.source.model.SourceDegradedReason
+import com.adsamcik.tracker.tracker.source.model.SourceDemand
 import com.adsamcik.tracker.tracker.source.model.SourceKind
 import com.adsamcik.tracker.tracker.source.model.satisfies
 import io.kotest.matchers.shouldBe
@@ -103,7 +105,11 @@ class LegacyBalancedLocationTimingTest {
 			val quiet = resolver.resolve(desired, listOf(demand), context.copy(motionProfile = stationary))
 			val sentinel = quiet.applicablePlans.getValue(location) as LocationPlan
 			sentinel.mode shouldBe LocationMode.LOW_POWER
-			sentinel.requestedIntervalMs shouldBe if (activity) 60_000L else 30_000L
+			sentinel.requestedIntervalMs shouldBe if (activity) {
+				60_000L
+			} else {
+				30_000L
+			}
 			sentinel.maximumBatchDelayMs shouldBe 120_000L
 			sentinel.satisfies(demand) shouldBe true
 			val moving = resolver.resolve(desired, listOf(demand), context)
@@ -116,15 +122,48 @@ class LegacyBalancedLocationTimingTest {
 		val settings = TrackingParamsState(minTimeSeconds = 60)
 		val desired = factory.create(settings, 1, 0, environment)
 		val demand = inputs(settings).captureDemand(location)
+		val target = desired.plans.getValue(location) as LocationPlan
 		for (extra in listOf(demand.copy(maximumAgeMs = 119_999L), demand.copy(requestedDeliveryLatencyMs = 119_999L))) {
 			val conflict = resolver.resolve(desired, listOf(demand, extra), context)
 			conflict.applicablePlans.getValue(location).enabled shouldBe false
+			conflict.applicablePlans.getValue(location) shouldBe target.copy(mode = LocationMode.DISABLED)
 			conflict.degradedReasons.getValue(location) shouldBe setOf(SourceDegradedReason.DEMAND_FLOOR_UNSATISFIED)
 		}
+		checkPermissionLoss(desired, demand)
+	}
+
+	@Test
+	fun `adaptive capture still requires permission when dormant legacy timing is impossible`() {
+		val env = environment.copy(liveSources = emptySet())
+		for (level in 1..5) {
+			val adopted = TrackingParamsState(
+				minTimeSeconds = 121, locationProfileVersion = 1, locationBalanceLevel = level,
+			)
+			val global = adopted.copy(balanceProfileVersion = 1, overallBalanceLevel = level)
+			for (settings in listOf(adopted, global)) {
+				val desired = factory.create(settings, 1, 0, env)
+				checkPermissionLoss(desired, inputs(settings, env).captureDemand(location))
+			}
+		}
+	}
+
+	private fun checkPermissionLoss(desired: AcquisitionPlanRevision, demand: SourceDemand) {
+		val target = desired.plans.getValue(location) as LocationPlan
+		target.satisfies(demand) shouldBe true
 		val denied = context.copy(constraints = mapOf(location to SourceConstraint(permissionGranted = false)))
 		val blocked = resolver.resolve(desired, listOf(demand), denied)
 		blocked.applicablePlans.getValue(location).enabled shouldBe false
-		blocked.degradedReasons.getValue(location) shouldBe setOf(SourceDegradedReason.PERMISSION_MISSING)
+		blocked.applicablePlans.getValue(location) shouldBe target.copy(mode = LocationMode.DISABLED)
+		blocked.applicablePlans.getValue(location).satisfies(demand) shouldBe false
+		blocked.applicablePlans.getValue(SourceKind.STEPS) shouldBe desired.plans.getValue(SourceKind.STEPS)
+		blocked.degradedReasons.getValue(location) shouldBe setOf(
+			SourceDegradedReason.PERMISSION_MISSING,
+			SourceDegradedReason.DEMAND_FLOOR_UNSATISFIED,
+		)
+		// A preview without a direct consumer has no outstanding capture floor to report.
+		val preview = resolver.resolve(desired, emptyList(), denied)
+		preview.applicablePlans.getValue(location) shouldBe target.copy(mode = LocationMode.DISABLED)
+		preview.degradedReasons.getValue(location) shouldBe setOf(SourceDegradedReason.PERMISSION_MISSING)
 	}
 
 	@Test

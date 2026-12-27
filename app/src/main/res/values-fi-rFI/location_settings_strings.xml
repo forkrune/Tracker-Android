@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Salli sijainnin käyttö</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Valitse mukautuva sijainti yksityiskohta</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Paikallinen nimi: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Paikalla sijaitseva voima ja yksityiskohdat</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Valitse tason, jonka mukautukselle on mukautettava sijainti. Tasapainoinen on oletus; elävät istunnot mieluummin yksityiskohtia. Android ja pääsysi voivat rajoittaa tuloksen.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Voima ensin</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Suositteluvoima</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Tasapainotettu</string>

@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Allow Location access</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Choose adaptive Location detail</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Location detail: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Location power and detail</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Choose a level to adopt adaptive Location. Balanced is the default; live sessions prefer more detail. Android and your access can limit the result.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Power first</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Favor power</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Balanced</string>

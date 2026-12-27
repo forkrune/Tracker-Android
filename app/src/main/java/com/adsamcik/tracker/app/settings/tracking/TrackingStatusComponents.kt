@@ -463,11 +463,14 @@ private fun cadenceMeasure(amount: Number, unit: MeasureUnit): String {
     return formatter.format(Measure(amount, unit))
 }
 
+private const val MILLIS_PER_MINUTE = 60_000L
+private const val MILLIS_PER_SECOND = 1_000.0
+
 @Composable
-private fun Long.cadenceDuration(): String = if (this >= 60_000L && this % 60_000L == 0L) {
-    cadenceMeasure(this / 60_000L, MeasureUnit.MINUTE)
+private fun Long.cadenceDuration(): String = if (this >= MILLIS_PER_MINUTE && this % MILLIS_PER_MINUTE == 0L) {
+    cadenceMeasure(this / MILLIS_PER_MINUTE, MeasureUnit.MINUTE)
 } else {
-    cadenceMeasure(this / 1_000.0, MeasureUnit.SECOND)
+    cadenceMeasure(this / MILLIS_PER_SECOND, MeasureUnit.SECOND)
 }
 
 @Composable

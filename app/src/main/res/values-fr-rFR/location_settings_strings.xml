@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Autoriser l’accès à la position</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Sélectionnez les détails de localisation adaptatifs</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Détail de l\'emplacement: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Puissance de localisation et détails</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Choisissez un niveau pour adopter un emplacement adaptatif. L\'équilibre est par défaut; les séances en direct préfèrent plus de détails. Android et votre accès peut limiter le résultat.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Le pouvoir d\'abord</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Le pouvoir favorisé</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Équilibré</string>

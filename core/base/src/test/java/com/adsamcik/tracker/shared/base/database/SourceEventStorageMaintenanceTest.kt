@@ -757,8 +757,13 @@ class SourceEventStorageMaintenanceTest {
 		val other = SourceDestinationOwnerEntity.SOURCE_WIFI
 		val dao = database.sourceEventRetentionProofDao()
 		val rows = listOf(1L, 7L, 29L, 81L).map { ordinal ->
+			val rowSource = if (ordinal == 7L) {
+				other
+			} else {
+				source
+			}
 			SourceEventRetentionProofEntity.createFromWal(
-				event(if (ordinal == 7L) other else source, ordinal, false, "trim-$ordinal", true),
+				event(rowSource, ordinal, false, "trim-$ordinal", true),
 			)
 		}
 		dao.insertAll(rows).size shouldBe rows.size

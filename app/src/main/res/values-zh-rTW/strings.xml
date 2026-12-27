@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">僅顯示選項</string>
     <string name="tracking_preset_customized_summary">您已微調追蹤設定。選擇上方預設即可重設。</string>
     <string name="settings_tracking_section_start_stop">自動追蹤</string>
-    <string name="settings_tracking_section_battery_detail">追蹤質量</string>
     <string name="settings_tracking_section_data_collected">收集的數據</string>
     <string name="settings_tracking_section_detail">位置收集</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">外出旅行 (可選擇)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">附近的塔的背景</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">技术状况</string>
-    <string name="settings_technical_status_summary">該電池的估值,許可證和收藏狀態.</string>
     <string name="settings_technical_status_attention">有些收藏來源需要注意.這裡有更多資訊.</string>
     <string name="settings_simple_source_controls_title">使用簡單的控制</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">打開電池優化設定</string>
     <string name="settings_tracebox_title">崩潰診斷</string>
     <string name="settings_tracebox_root_summary">本機崩潰、ANR 與結構診斷</string>
-    <string name="settings_tracking_changes_apply_live">變更會套用至目前的追蹤</string>
     <string name="settings_balance_title">耗電量與詳細程度</string>
-    <string name="settings_balance_custom">自訂設定 · 選擇平衡</string>
-    <string name="settings_balance_value">平衡：%1$s</string>
-    <string name="settings_balance_inherit_value">詳細資料 · 使用整體平衡：%1$s</string>
-    <string name="settings_balance_inherit">使用整體平衡</string>
-    <string name="settings_balance_summary">選擇已選資料來源的平常品質。進行中的工作階段會優先提高參與資料來源的詳細程度。選擇平衡會取代舊的蒐集頻率，但保留資料來源選擇、背景蒐集授權及精確度篩選設定。</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">繼續追蹤</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">我們無法重新追蹤.請再試一次.</string>
 </resources>

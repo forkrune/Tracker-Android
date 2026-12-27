@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Consenti l’accesso alla posizione</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Selezionare dettagli di localizzazione adattivo</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Dettaglio di posizione: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Potenza e dettaglio della posizione</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Scegli un livello per adottare la posizione adattabile. L\'equilibrio è il default; le sessioni dal vivo preferiscono più dettagli. Android e il tuo accesso può limitare il risultato.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Potenza prima</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Potenza favorevole</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Bilanciato</string>

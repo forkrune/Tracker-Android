@@ -65,13 +65,17 @@ class SharedLocationSourceController @Inject constructor(
 			@Suppress("TooGenericExceptionCaught") failure: Throwable
 		) {
 			uiLeases.remove(leaseId)
-			if (uiLeases.isEmpty()) physicalRuntime.finishDurableUiReplay()
+			if (uiLeases.isEmpty()) {
+				physicalRuntime.finishDurableUiReplay()
+			}
 			withContext(NonCancellable) { runCatching { reconcileAfterUiLeaseChange() } }
 			throw failure
 		}
 		if (!accepted) {
 			uiLeases.remove(leaseId)
-			if (uiLeases.isEmpty()) physicalRuntime.finishDurableUiReplay()
+			if (uiLeases.isEmpty()) {
+				physicalRuntime.finishDurableUiReplay()
+			}
 			withContext(NonCancellable) { runCatching { reconcileAfterUiLeaseChange() } }
 			return@withLock null
 		}
@@ -82,7 +86,9 @@ class SharedLocationSourceController @Inject constructor(
 		if (uiLeases.remove(leaseId) == null) {
 			return@withLock
 		}
-		if (uiLeases.isEmpty()) physicalRuntime.finishDurableUiReplay()
+		if (uiLeases.isEmpty()) {
+			physicalRuntime.finishDurableUiReplay()
+		}
 		try {
 			if (!reconcileAfterUiLeaseChange()) {
 				physicalRuntime.failUiLeases()

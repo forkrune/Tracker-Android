@@ -9,6 +9,7 @@ import com.adsamcik.tracker.activity.api.registration.ActivityMotionAssistanceAu
 import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationArbiter
 import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationDemand
 import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationOwner
+import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationSnapshot
 import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationStatus
 import com.adsamcik.tracker.activity.api.registration.LocationMotionPurpose
 import com.adsamcik.tracker.shared.base.database.AppDatabase
@@ -68,9 +69,7 @@ class LocationMotionAssistanceOwner @Inject constructor(
 					if (hint.authority != currentAuthority || hint.authority != assistance.currentAuthority) {
 						return@withLock
 					}
-					if (!snapshot.active || snapshot.identity != hint.registrationIdentity ||
-						ActivityRegistrationOwner.LOCATION_MOTION_ASSISTANCE !in snapshot.owners
-					) {
+					if (!snapshot.ownsMotionHint(hint)) {
 						return@withLock
 					}
 					val authority = try {
@@ -81,10 +80,7 @@ class LocationMotionAssistanceOwner @Inject constructor(
 						null
 					}
 					if (authority != hint.authority || assistance.currentAuthority != hint.authority ||
-						arbiter.snapshot().let { latest ->
-							!latest.active || latest.identity != hint.registrationIdentity ||
-								ActivityRegistrationOwner.LOCATION_MOTION_ASSISTANCE !in latest.owners
-						}
+						!arbiter.snapshot().ownsMotionHint(hint)
 					) {
 						return@withLock
 					}
@@ -207,6 +203,9 @@ class LocationMotionAssistanceOwner @Inject constructor(
 			.map { ActivityTransitionData(it, ActivityTransitionType.ENTER) }.toSet()
 	}
 }
+
+private fun ActivityRegistrationSnapshot.ownsMotionHint(hint: ActivityMotionHint): Boolean =
+	active && identity == hint.registrationIdentity && ActivityRegistrationOwner.LOCATION_MOTION_ASSISTANCE in owners
 
 private fun SourcePolicyEntity.motionPurposeFor(scope: LocationMotionScope): LocationMotionPurpose? = when {
 	LocationMotionPurpose.BACKGROUND in scope.purposes && ambientPersistenceEligible &&

@@ -1,5 +1,8 @@
 package com.adsamcik.tracker.statistics.presenter
 
+import androidx.paging.PagingData
+import kotlinx.coroutines.flow.flow
+
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -74,7 +77,7 @@ class StatsPresenterViewModel @Inject constructor(
 		var scroll = TripScroll()
 
 		fun admit(next: CollectedDataLifecycleSnapshot) {
-			if (history != next) scroll = TripScroll()
+			if (history != next) { scroll = TripScroll() }
 			history = next
 		}
 	}
@@ -83,7 +86,7 @@ class StatsPresenterViewModel @Inject constructor(
 	internal val query = selection.asStateFlow()
 
 	@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-	internal fun trips(page: StatsPages, selected: Query) = kotlinx.coroutines.flow.flow<androidx.paging.PagingData<StatsRow>> {
+	internal fun trips(page: StatsPages, selected: Query) = flow<PagingData<StatsRow>> {
 		val current = java.util.concurrent.atomic.AtomicReference<TripSource?>()
 		val filter = selected.filter
 		val scroll = selected.scroll
@@ -91,17 +94,19 @@ class StatsPresenterViewModel @Inject constructor(
 			config = PagingConfig(pageSize = 20, prefetchDistance = 5, initialLoadSize = 40, enablePlaceholders = false),
 			initialKey = scroll.anchor?.let { (it.position - 20).coerceAtLeast(0) },
 		) {
-			val raw = if (filter == null) tripPresentationRepository.getPagedTrips()
-				else tripPresentationRepository.getPagedTripsOverlapping(filter.startMs, filter.endMs)
+			val raw = if (filter == null) { tripPresentationRepository.getPagedTrips() } else {
+				tripPresentationRepository.getPagedTripsOverlapping(filter.startMs, filter.endMs)
+			}
 			TripSource(raw, scroll) { source, action ->
 				windows.withCurrentPages(page) {
-					if (selection.value === selected && current.get() === source && !source.invalid && !raw.invalid) action()
+					if (selection.value === selected && current.get() === source && !source.invalid && !raw.invalid) {
+						action()
+					}
 				}
 			}.also { current.set(it) }
 		}
 		emitAll(page.active.flatMapLatest { visible ->
-			if (!visible) emptyFlow()
-			else pager.flow.onCompletion { current.getAndSet(null)?.invalidate() }
+			if (!visible) { emptyFlow() } else { pager.flow.onCompletion { current.getAndSet(null)?.invalidate() } }
 		})
 	}
 
@@ -266,13 +271,13 @@ class StatsPresenterViewModel @Inject constructor(
 
 	fun setDateRange(startMs: Long, endMs: Long) {
 		val next = DateFilter(startMs, endMs)
-		if (selection.value.filter != next) selection.value = Query(next, windows.current.pages?.history)
+		if (selection.value.filter != next) { selection.value = Query(next, windows.current.pages?.history) }
 		savedStateHandle[KEY_DATE_FILTER_START_MS] = startMs
 		savedStateHandle[KEY_DATE_FILTER_END_MS] = endMs
 	}
 
 	fun clearDateRange() {
-		if (selection.value.filter != null) selection.value = Query(null, windows.current.pages?.history)
+		if (selection.value.filter != null) { selection.value = Query(null, windows.current.pages?.history) }
 		savedStateHandle[KEY_DATE_FILTER_START_MS] = null
 		savedStateHandle[KEY_DATE_FILTER_END_MS] = null
 	}
@@ -295,6 +300,7 @@ class TripScroll {
 	@Volatile internal var anchor: Anchor? = null
 }
 
+/** A trip and its absolute position with actions bound to the source that loaded it. */
 class StatsRow(
 	val trip: Trip,
 	val position: Int = 0,

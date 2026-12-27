@@ -168,7 +168,9 @@ private fun SourceRunRetirementEntity.matchesRetirementMembership(membership: So
 		appDrainComplete == true, requireNotNull(providerCoverage), requireNotNull(stopStatus),
 		unresolvedSequenceStart, unresolvedSequenceEnd,
 	)
-	if (recorded == membership) return true
+	if (recorded == membership) {
+		return true
+	}
 	// The compact Location table deliberately represents a completed drain with
 	// callback loss as partial. Match only that projection of a proved finite gap.
 	return sourceKind == SourceKind.LOCATION.stableCode && stopStatus == "COMPLETE" &&

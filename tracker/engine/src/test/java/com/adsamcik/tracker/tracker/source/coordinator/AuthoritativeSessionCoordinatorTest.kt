@@ -6198,7 +6198,11 @@ class AuthoritativeSessionCoordinatorTest {
 			wifiEnabled = true, stepsEnabled = false, ambientStepsEnabled = false, barometerEnabled = false,
 			sourceCollectionSettings = base.sourceCollectionSettings.copy(
 				location = SourceCollectionFrequency.OFF, steps = SourceCollectionFrequency.OFF,
-				activity = if (withActivity) SourceCollectionFrequency.BATTERY_SAVER else SourceCollectionFrequency.OFF,
+				activity = if (withActivity) {
+					SourceCollectionFrequency.BATTERY_SAVER
+				} else {
+					SourceCollectionFrequency.OFF
+				},
 				pressure = SourceCollectionFrequency.OFF, wifi = SourceCollectionFrequency.BATTERY_SAVER,
 			),
 		)

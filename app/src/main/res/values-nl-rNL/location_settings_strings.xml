@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Toegang tot locatie toestaan</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Selecteer adaptieve locatie details</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Locatie: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Locatievermogen en detail</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Kies een niveau om adaptieve locatie aan te nemen. De standaard is evenwichtig; live sessies geven de voorkeur aan meer details. Android en uw toegang kan het resultaat beperken.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Vooruitgang</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Gefavoriete macht</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Gebalanceerd</string>

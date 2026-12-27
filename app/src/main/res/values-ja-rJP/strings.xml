@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">選択しただけ表示</string>
     <string name="tracking_preset_customized_summary">トラッキングを細かく調整しました。リセットするには上のプリセットを選択してください。</string>
     <string name="settings_tracking_section_start_stop">自動追跡</string>
-    <string name="settings_tracking_section_battery_detail">追跡品質</string>
     <string name="settings_tracking_section_data_collected">収集されたデータ</string>
     <string name="settings_tracking_section_detail">位置情報の収集</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">外出旅行 (オプション)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">近くの塔の文脈</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">技術的な状態</string>
-    <string name="settings_technical_status_summary">バッテリーの推定,許可,収集状態</string>
     <string name="settings_technical_status_attention">集計の情報源は注意が必要です詳細については開かれます</string>
     <string name="settings_simple_source_controls_title">シンプルなコントロールを使用する</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">バッテリー最適化設定を開く</string>
     <string name="settings_tracebox_title">クラッシュ診断</string>
     <string name="settings_tracebox_root_summary">ローカルのクラッシュ、ANR、構造診断</string>
-    <string name="settings_tracking_changes_apply_live">変更は現在の追跡に反映されます</string>
     <string name="settings_balance_title">消費電力と詳細</string>
-    <string name="settings_balance_custom">カスタム設定 · バランスを選択</string>
-    <string name="settings_balance_value">バランス：%1$s</string>
-    <string name="settings_balance_inherit_value">詳細 · 全体のバランス：%1$s</string>
-    <string name="settings_balance_inherit">全体のバランスを使う</string>
-    <string name="settings_balance_summary">選択したデータソースの通常の品質を選びます。実行中のセッションでは、参加するデータソースの詳細を優先します。バランスを選ぶと以前の収集頻度が置き換わります。データソースの選択、バックグラウンド収集の同意、精度フィルターは保持されます。</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">追跡を再開</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">追跡を再開できないもう一度やってみろ</string>
 </resources>

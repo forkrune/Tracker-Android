@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">Nur ausgewählte Anzeigen</string>
     <string name="tracking_preset_customized_summary">Du hast die Aufzeichnung fein abgestimmt. Wähle oben eine Voreinstellung zum Zurücksetzen.</string>
     <string name="settings_tracking_section_start_stop">Automatisches Verfolgen</string>
-    <string name="settings_tracking_section_battery_detail">Qualität der Verfolgung</string>
     <string name="settings_tracking_section_data_collected">Erhobenen Daten</string>
     <string name="settings_tracking_section_detail">Standorterfassung</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Auslandsreisen (optional)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">Nähere Turmkontext</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Technischer Status</string>
-    <string name="settings_technical_status_summary">Batterieschätzung, Berechtigungen und Sammelstatus.</string>
     <string name="settings_technical_status_attention">Einige Sammelquellen brauchen Aufmerksamkeit. Für Details offen.</string>
     <string name="settings_simple_source_controls_title">Verwenden Sie einfache Steuerungen</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Öffnen Sie die Optimierungseinstellungen für Batterien</string>
     <string name="settings_tracebox_title">Absturzdiagnose</string>
     <string name="settings_tracebox_root_summary">Lokale Absturz-, ANR- und Strukturdiagnose</string>
-    <string name="settings_tracking_changes_apply_live">Änderungen aktualisieren das laufende Tracking</string>
     <string name="settings_balance_title">Energie und Details</string>
-    <string name="settings_balance_custom">Eigene Einstellungen · Balance wählen</string>
-    <string name="settings_balance_value">Balance: %1$s</string>
-    <string name="settings_balance_inherit_value">Details · Gesamtbalance verwenden: %1$s</string>
-    <string name="settings_balance_inherit">Gesamtbalance verwenden</string>
-    <string name="settings_balance_summary">Wähle die übliche Qualität für deine ausgewählten Quellen. Laufende Sitzungen bevorzugen Details für beteiligte Quellen. Eine gewählte Balance ersetzt frühere Erfassungsraten; Quellenauswahl, Zustimmung zur Hintergrundaufzeichnung und Genauigkeitsfilter bleiben gespeichert.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Tracking fortsetzen</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Ich konnte die Verfolgung nicht wieder aufnehmen. Versuchen Sie es noch mal.</string>
 </resources>

@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">Exibir apenas selecionados</string>
     <string name="tracking_preset_customized_summary">Personalizou a monitorização. Escolha uma predefinição acima para repor.</string>
     <string name="settings_tracking_section_start_stop">Seguimento automático</string>
-    <string name="settings_tracking_section_battery_detail">Qualidade do acompanhamento</string>
     <string name="settings_tracking_section_data_collected">Dados recolhidos</string>
     <string name="settings_tracking_section_detail">Recolha de localização</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Excursões ao exterior (opcionais)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">Contexto da torre próxima</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Estatuto técnico</string>
-    <string name="settings_technical_status_summary">Estimação da bateria, permissões e estado de coleta.</string>
     <string name="settings_technical_status_attention">Algumas fontes de coleta precisam de atenção. Abre para detalhes.</string>
     <string name="settings_simple_source_controls_title">Usar controles simples</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Configurações de otimização de bateria aberta</string>
     <string name="settings_tracebox_title">Diagnóstico de falhas</string>
     <string name="settings_tracebox_root_summary">Diagnóstico local de falhas, ANR e estrutura</string>
-    <string name="settings_tracking_changes_apply_live">As alterações atualizam a monitorização atual</string>
     <string name="settings_balance_title">Energia e detalhe</string>
-    <string name="settings_balance_custom">Definições personalizadas · Escolher equilíbrio</string>
-    <string name="settings_balance_value">Equilíbrio: %1$s</string>
-    <string name="settings_balance_inherit_value">Detalhes · Equilíbrio geral: %1$s</string>
-    <string name="settings_balance_inherit">Usar o equilíbrio geral</string>
-    <string name="settings_balance_summary">Escolha a qualidade habitual das fontes selecionadas. As sessões ativas favorecem o detalhe das fontes participantes. Escolher um equilíbrio substitui as frequências de recolha anteriores; as fontes escolhidas, o consentimento em segundo plano e os filtros de precisão mantêm-se guardados.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Retomar a monitorização</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Não conseguiu retomar o rastreamento. Tenta outra vez.</string>
 </resources>

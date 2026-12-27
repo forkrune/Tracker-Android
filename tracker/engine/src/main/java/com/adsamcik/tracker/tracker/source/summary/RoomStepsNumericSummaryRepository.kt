@@ -97,9 +97,15 @@ class RoomStepsNumericSummaryRepository @Inject constructor(
 						val evidence = database.sourceEvidenceStateDao().get()
 							?: return@deferredTransaction StepsDailyDisplay.StorageUnavailable
 						val result = readDisplayInCurrentTransaction(request, evidence)
-						if (result is StepsDailyDisplay.Snapshot) result.copy(
-							history = ChartHistory(evidence.collectedDataEpoch, evidence.retainedFromMs, evidence.revision),
-						) else result
+						if (result is StepsDailyDisplay.Snapshot) {
+							result.copy(
+								history = ChartHistory(
+									evidence.collectedDataEpoch, evidence.retainedFromMs, evidence.revision,
+								),
+							)
+						} else {
+							result
+						}
 					}
 				}
 			} catch (cancellation: CancellationException) {

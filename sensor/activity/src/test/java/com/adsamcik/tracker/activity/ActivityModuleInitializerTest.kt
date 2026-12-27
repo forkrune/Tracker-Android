@@ -10,8 +10,10 @@ import com.adsamcik.tracker.stats.api.repository.DomainEventRepository
 import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.confirmVerified
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
@@ -81,18 +84,26 @@ class ActivityModuleInitializerTest {
 		var starts = 0
 		coEvery { consumer.processUnconsumed() } coAnswers {
 			val attempt = ++starts
-			if (attempt == 2) release.await()
-			completed.add(attempt)
-			Unit
+			if (attempt == 2) {
+				release.await()
+			}
+			completed += attempt
 		}
 		initializer(events, UnconfinedTestDispatcher(testScheduler)).initialize()
 		events.emit(Unit)
+		runCurrent()
+		starts shouldBe 2
 		events.emit(Unit)
+		runCurrent()
+		starts shouldBe 2
 		completed shouldBe listOf(1)
 		release.complete(Unit)
 		advanceUntilIdle()
 		completed shouldBe listOf(1, 2, 3)
-		coVerify(exactly = 0) { domainEventRepository.observeEvents(any()) }
+		starts shouldBe 3
+		// Verify the complete call set without asking MockK to synthesize a constrained EpochMs.
+		verify(exactly = 1) { domainEventRepository.observeEventChanges() }
+		confirmVerified(domainEventRepository)
 	}
 
 	private fun TestScope.initializer(

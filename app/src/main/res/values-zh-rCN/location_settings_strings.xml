@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">允许访问位置信息</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">选择适应位置详细</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">位置详情: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">位置能力和细节</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">选择一个适应位置的级别.预设是平衡; 现场会议更喜欢详细.Android和你的访问可以限制结果.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">首先是电力</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">支持权力</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">均衡</string>

@@ -29,6 +29,13 @@ import com.adsamcik.tracker.shared.preferences.tracking.LocationBackgroundMode
 import com.adsamcik.tracker.shared.preferences.tracking.TrackingSourceComponent
 import com.adsamcik.tracker.tracker.R as TrackerR
 
+private const val BALANCED_DETAIL_LEVEL = 3
+private const val DETAILED_LEVEL = 4
+private const val PASSIVE_RADIO_LEVEL = 3
+private const val REGULAR_RADIO_LEVEL = 4
+private const val FREQUENT_RADIO_LEVEL = 5
+private val detailLevels = 1..5
+
 private val TrackingSourceComponent.isRadio: Boolean
     get() = this == TrackingSourceComponent.WIFI || this == TrackingSourceComponent.CELL
 
@@ -63,12 +70,19 @@ internal val TrackingSettingsUiState.hasOverrides: Boolean
 
 /** Preserve all existing passive radio levels. Level three represents a newly chosen passive request. */
 internal fun detailChoices(radio: Boolean, selected: Int?): List<Int> =
-    if (radio) listOf(selected?.takeIf { it in 1..3 } ?: 3, 4, 5) else (1..5).toList()
+    if (radio) {
+        val passive = selected?.takeIf { it in 1..PASSIVE_RADIO_LEVEL } ?: PASSIVE_RADIO_LEVEL
+        listOf(passive, REGULAR_RADIO_LEVEL, FREQUENT_RADIO_LEVEL)
+    } else {
+        detailLevels.toList()
+    }
 
 @Composable
 internal fun SourceBalanceSettingsItem(state: TrackingSettingsUiState, onSelected: (Int) -> Unit) {
     val inherited = state.inheritingSources
-    if (!state.showRecordingDetail) return
+    if (!state.showRecordingDetail) {
+        return
+    }
     val radio = state.radioDefault
     DetailChooser(
         tag = "trackingBalance",
@@ -93,9 +107,16 @@ internal fun SourceBalanceOverrideItem(
     val steps = source == TrackingSourceComponent.STEPS
     val active = state.usesDetail(source)
     // A step preference makes no guarantee about the recorded count or delivered updates.
-    if (steps && !active && saved == null) return
+    if (steps && !active && saved == null) {
+        return
+    }
+    val tag = if (steps) {
+        "stepHistoryDetail"
+    } else {
+        "sourceBalance-${source.name}"
+    }
     DetailChooser(
-        tag = if (steps) "stepHistoryDetail" else "sourceBalance-${source.name}",
+        tag = tag,
         title = source.sourceTitle(),
         selected = saved,
         radio = source.isRadio,
@@ -123,50 +144,111 @@ private fun DetailChooser(
         mutableStateOf(false)
     }
     val fallback = overall?.let { pairLabel(stringResource(R.string.fidelity_inherit), detailLabel(it, radio)) }
-    val value = selected?.let { detailLabel(it, radio) } ?: fallback ?: stringResource(R.string.tracking_preset_custom_name)
-    val name = if (enabled) title else pairLabel(title, stringResource(R.string.fidelity_when_enabled))
-    TextButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag)) {
-        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-            Text(name, style = if (overall == null) MaterialTheme.typography.titleMedium
-                else MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-            Text(value, style = MaterialTheme.typography.bodyMedium)
-        }
-        Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
+    val value = selected?.let { detailLabel(it, radio) } ?: fallback
+        ?: stringResource(R.string.tracking_preset_custom_name)
+    val name = if (enabled) {
+        title
+    } else {
+        pairLabel(title, stringResource(R.string.fidelity_when_enabled))
     }
-    if (!open) return
+    DetailChooserButton(tag, name, value, overall == null) { open = true }
+    if (!open) {
+        return
+    }
     fun pick(level: Int?) {
         open = false
         // Inheritance and a fixed override are different, even if their current requests match.
-        if (selected != level) onSelected(level)
+        if (selected != level) {
+            onSelected(level)
+        }
     }
     AlertDialog(
         onDismissRequest = { open = false },
         title = { Text(name) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                val adopting = overall == null && selected == null
-                if (adopting) {
-                    Text(stringResource(if (replacesSpacing) R.string.fidelity_spacing else R.string.fidelity_adopt))
-                }
-                if (adopting && sharesSteps) {
-                    Text(stringResource(R.string.fidelity_first_steps))
-                } else if (steps || sharesSteps) {
-                    Text(stringResource(R.string.fidelity_steps))
-                }
-                if (!steps && !radio) Text(stringResource(R.string.fidelity_hint, detailLabel(4)))
-                if (includesRadio) Text(stringResource(R.string.fidelity_radio))
-                Column(Modifier.selectableGroup()) {
-                    if (fallback != null) {
-                        LocationChoice(fallback, selected == null, "$tag-inherit") { pick(null) }
-                    }
-                    for (level in detailChoices(radio, selected)) {
-                        LocationChoice(detailLabel(level, radio), selected == level, "$tag-$level") { pick(level) }
-                    }
-                }
+                DetailChooserHints(
+                    adopting = overall == null && selected == null,
+                    replacesSpacing = replacesSpacing,
+                    sharesSteps = sharesSteps,
+                    steps = steps,
+                    radio = radio,
+                    includesRadio = includesRadio,
+                )
+                DetailChooserOptions(tag, fallback, selected, radio, ::pick)
             }
         },
         confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(android.R.string.cancel)) } },
     )
+}
+
+@Composable
+private fun DetailChooserButton(tag: String, name: String, value: String, isOverall: Boolean, onClick: () -> Unit) {
+    val style = if (isOverall) {
+        MaterialTheme.typography.titleMedium
+    } else {
+        MaterialTheme.typography.bodyLarge
+    }
+    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag)) {
+        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+            Text(name, style = style, color = MaterialTheme.colorScheme.onSurface)
+            Text(value, style = MaterialTheme.typography.bodyMedium)
+        }
+        Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
+    }
+}
+
+@Composable
+private fun DetailChooserHints(
+    adopting: Boolean,
+    replacesSpacing: Boolean,
+    sharesSteps: Boolean,
+    steps: Boolean,
+    radio: Boolean,
+    includesRadio: Boolean,
+) {
+    if (adopting) {
+        val disclosure = if (replacesSpacing) {
+            R.string.fidelity_spacing
+        } else {
+            R.string.fidelity_adopt
+        }
+        Text(stringResource(disclosure))
+    }
+    if (adopting && sharesSteps) {
+        Text(stringResource(R.string.fidelity_first_steps))
+    } else if (steps || sharesSteps) {
+        Text(stringResource(R.string.fidelity_steps))
+    }
+    if (!steps && !radio) {
+        FidelityHint()
+    }
+    if (includesRadio) {
+        Text(stringResource(R.string.fidelity_radio))
+    }
+}
+
+@Composable
+private fun DetailChooserOptions(
+    tag: String,
+    fallback: String?,
+    selected: Int?,
+    radio: Boolean,
+    onSelected: (Int?) -> Unit,
+) {
+    Column(Modifier.selectableGroup()) {
+        if (fallback != null) {
+            LocationChoice(fallback, selected == null, "$tag-inherit") { onSelected(null) }
+        }
+        for (level in detailChoices(radio, selected)) {
+            LocationChoice(detailLabel(level, radio), selected == level, "$tag-$level") { onSelected(level) }
+        }
+    }
+}
+
+@Composable
+internal fun FidelityHint() {
+    Text(stringResource(R.string.fidelity_hint, detailLabel(DETAILED_LEVEL)))
 }
 
 @Composable
@@ -187,16 +269,16 @@ internal fun pairLabel(name: String, value: String): String =
 internal fun detailLabel(level: Int, radio: Boolean = false): String = stringResource(
     if (radio) {
         when (level) {
-            in 1..3 -> R.string.fidelity_passive
-            4 -> R.string.fidelity_regular
+            in 1..PASSIVE_RADIO_LEVEL -> R.string.fidelity_passive
+            REGULAR_RADIO_LEVEL -> R.string.fidelity_regular
             else -> R.string.fidelity_frequent
         }
     } else {
         when (level) {
             1 -> R.string.fidelity_overview
             2 -> R.string.fidelity_main
-            3 -> R.string.tracking_preset_balanced_name
-            4 -> R.string.fidelity_detailed
+            BALANCED_DETAIL_LEVEL -> R.string.tracking_preset_balanced_name
+            DETAILED_LEVEL -> R.string.fidelity_detailed
             else -> R.string.fidelity_finest
         }
     },

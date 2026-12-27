@@ -247,12 +247,18 @@ private fun LocationBalanceDialog(
         title = { Text(stringResource(R.string.fidelity_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (selectedLevel == null) Text(stringResource(R.string.fidelity_spacing))
-                Text(stringResource(R.string.fidelity_hint, detailLabel(4)))
+                if (selectedLevel == null) {
+                    Text(stringResource(R.string.fidelity_spacing))
+                }
+                FidelityHint()
                 Column(Modifier.selectableGroup()) {
                     for (level in 1..5) {
                         LocationChoice(detailLabel(level), selectedLevel == level, "locationBalance-$level") {
-                            if (level == selectedLevel) onDismiss() else onSelected(level)
+                            if (level == selectedLevel) {
+                                onDismiss()
+                            } else {
+                                onSelected(level)
+                            }
                         }
                     }
                 }

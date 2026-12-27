@@ -41,7 +41,7 @@ class SavedLocationMetricsReaderRoomTest {
         database = AppDatabase.inMemoryBuilder(ApplicationProvider.getApplicationContext<Context>())
             .allowMainThreadQueries().setQueryCallback({ sql, _ ->
                 queries += sql
-                if ("FROM source_evidence_state" in sql) probe?.countDown()
+                if ("FROM source_evidence_state" in sql) { probe?.countDown() }
             }, java.util.concurrent.Executor(Runnable::run)).build()
         reader = SavedLocationMetricsReader(database, TestDispatchersProvider(Dispatchers.Unconfined))
     }
@@ -206,6 +206,19 @@ class SavedLocationMetricsReaderRoomTest {
         assertTrue(180L in mixed.incompleteDays)
     }
 
+    private fun readBoundary(kind: String) = if (kind == "chartDays") {
+        "FROM daily_summary WHERE date_epoch_day"
+    } else {
+        "FROM effective_location_sample AS location_sample LEFT JOIN location_accepted_receipt"
+    }
+
+    private suspend fun verifyFreshChart(charts: DefaultDailySummaryRepository) {
+        val fresh = charts.observeChartWindow(0, 181, "UTC").first()
+        fresh.history.revision shouldBe 1L
+        fresh.days.single().tripCount shouldBe 2
+        fresh.days.single().hasMeasuredDistance shouldBe true
+    }
+
     @Test fun `WAL snapshot allows provider writes`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         for (kind in listOf("summary", "metrics", "charts", "chartDays")) {
@@ -217,8 +230,7 @@ class SavedLocationMetricsReaderRoomTest {
             val actual = AppDatabase.fileBuilder(context, name)
                 .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                 .setQueryCallback({ sql, _ ->
-                    val boundary = if (kind == "chartDays") "FROM daily_summary WHERE date_epoch_day" else
-                        "FROM effective_location_sample AS location_sample LEFT JOIN location_accepted_receipt"
+                    val boundary = readBoundary(kind)
                     if (boundary in sql &&
                         armed.compareAndSet(true, false)) {
                         entered.countDown()
@@ -244,7 +256,7 @@ class SavedLocationMetricsReaderRoomTest {
                         old.history.revision shouldBe 0L
                         old.days.single().hasMeasuredDistance shouldBe false
                         old.days.single().tripCount.toLong()
-                    } else metrics.read().pointCount
+                    } else { metrics.read().pointCount }
                 }
                 assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
                 // This commit must finish while the earlier read is deliberately held open.
@@ -258,10 +270,7 @@ class SavedLocationMetricsReaderRoomTest {
                 actual.locationSampleDao().countAll() shouldBe 2L
                 metrics.read().pointCount shouldBe 2L
                 if (kind.startsWith("chart")) {
-                    val fresh = charts.observeChartWindow(0, 181, "UTC").first()
-                    fresh.history.revision shouldBe 1L
-                    fresh.days.single().tripCount shouldBe 2
-                    fresh.days.single().hasMeasuredDistance shouldBe true
+                    verifyFreshChart(charts)
                 }
             } finally {
                 release.countDown()

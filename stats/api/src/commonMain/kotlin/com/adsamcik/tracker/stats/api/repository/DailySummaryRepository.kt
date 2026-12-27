@@ -31,6 +31,7 @@ data class DailyChartWindow(
 interface DailySummaryRepository {
 	/** Wait for Room to mirror the durable boundary without opening a measurement scan. */
 	suspend fun awaitHistory(epoch: Long, retainedFromMs: Long?): ChartHistory
+	/** Observe the inclusive day range with its saved evidence and any incomplete days. */
 	fun observeChartWindow(fromDay: Long, toDay: Long, zoneId: String): Flow<DailyChartWindow>
 	fun observeToday(): Flow<DailySummary?>
 	fun observeWeek(): Flow<List<DailySummary>>

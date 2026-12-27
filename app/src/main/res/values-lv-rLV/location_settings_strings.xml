@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Atļaut piekļuvi atrašanās vietai</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Izvēlējiet pielāgojošu atrašanās vietu detaļu</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Uz vietas informācija: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Lokalitātes spēks un detaļas</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Izvēli sevi, lai pieņemtu pielāgojamā vieta. Balansēts ir standarts; dzīvojamo sesiju preferē vairāk detaļu. Android un jūsu piekļuve var ierobežot rezultātu.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Pirmkārt enerģija</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Atbalsta spēju</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Līdzsvarots</string>

@@ -74,48 +74,7 @@ import java.time.Instant
 import java.util.TimeZone
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class StatsPresenterViewModelSessionStatsTest {
-
-	private val testDispatcher = StandardTestDispatcher()
-	private val viewModelStore = ViewModelStore()
-	private var nextViewModelId = 0
-	private val sessionStatsUiFormatter: SessionStatsUiFormatter = mockk()
-	private val dailySummaryRepository: DailySummaryRepository = mockk()
-	private val stepsNumericSummaryRepository = FakeStepsNumericSummaryRepository()
-	private val tripPresentationRepository: TripPresentationRepository = mockk()
-	private val wifiObservationRepository: WifiObservationRepository = mockk()
-	private val gpxShareHelper: GpxShareHelper = mockk(relaxed = true)
-	private val lifecycle: CollectedDataLifecycleStore = mockk()
-	private val histories = MutableStateFlow(CollectedDataLifecycleSnapshot(0L, null))
-	private var room = ChartHistory(0L, null, 0L)
-	private val dailySummariesFlow = MutableStateFlow<List<DailySummary>>(emptyList())
-
-	@BeforeEach
-	fun setUp() {
-		Dispatchers.setMain(testDispatcher)
-		every { lifecycle.snapshots } returns histories
-		coEvery { lifecycle.snapshot() } coAnswers { histories.value }
-		coEvery { dailySummaryRepository.awaitHistory(any(), any()) } coAnswers { room }
-		every { dailySummaryRepository.observeChartWindow(any(), any(), any()) } returns
-			dailySummariesFlow.map { DailyChartWindow(room, it, true) }
-		coEvery {
-			wifiObservationRepository.getStatsSummary()
-		} returns WifiObservationStatsSummary(
-			uniqueNetworks = 0L,
-			totalScans = 0L,
-			averageNetworksPerScan = 0.0,
-		).right()
-		every { tripPresentationRepository.getPagedTrips() } returns mockk<PagingSource<Int, Trip>>()
-		every {
-			tripPresentationRepository.getPagedTripsOverlapping(any(), any())
-		} returns mockk<PagingSource<Int, Trip>>()
-	}
-
-	@AfterEach
-	fun tearDown() {
-		Dispatchers.resetMain()
-	}
-
+internal class StatsPresenterViewModelSessionStatsTest : SessionStatsFixture() {
 	@Test
 	fun `loadSummaryStats maps snapshot through formatter`() = runManagedTest {
 		val snapshot = sampleSnapshot()
@@ -455,7 +414,10 @@ class StatsPresenterViewModelSessionStatsTest {
 			TimeZone.setDefault(originalZone)
 		}
 	}
+}
 
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class StatsWindowLifecycleTest : SessionStatsFixture() {
 	@Test
 	fun `report presenters never admit Statistics work`() = runManagedTest {
 		createViewModel().windows.refreshToday()
@@ -756,11 +718,11 @@ class StatsPresenterViewModelSessionStatsTest {
 			val fresh = CompletableDeferred<StepsDailyDisplay>()
 			var count = 0
 			stepsNumericSummaryRepository.overrideDisplay = {
-				if (++count == 1) MutableStateFlow(previous) else flow { emit(fresh.await()) }
+				if (++count == 1) { MutableStateFlow(previous) } else { flow { emit(fresh.await()) } }
 			}
 			val chart = MutableStateFlow(DailyChartWindow(room, emptyList(), true))
 			every { dailySummaryRepository.observeChartWindow(any(), any(), any()) } returns
-				if (hasChart) chart else flow { kotlinx.coroutines.awaitCancellation() }
+				if (hasChart) { chart } else { flow { kotlinx.coroutines.awaitCancellation() } }
 			val window = createViewModel().windows
 			val old = window.open()
 			runCurrent()
@@ -795,7 +757,7 @@ class StatsPresenterViewModelSessionStatsTest {
 		val valid = DailyChartWindow(room, listOf(DailySummary(today, DistanceM(5f), DurationMs(10), 1, DurationMs(1))), true)
 		var charts = 0
 		every { dailySummaryRepository.observeChartWindow(any(), any(), any()) } answers {
-			if (++charts == 1) flowOf(valid) else MutableStateFlow(valid)
+			if (++charts == 1) { flowOf(valid) } else { MutableStateFlow(valid) }
 		}
 		val days = (today - 6L..today).map { StepsDailyDisplayDay(it, StepsDailyDisplayValue.Complete(3L)) }
 		val complete = StepsDailyDisplay.Snapshot(0L, days, room)
@@ -845,7 +807,7 @@ class StatsPresenterViewModelSessionStatsTest {
 				} finally {
 					cancelled = true
 				}
-			} else emit(DailyChartWindow(initial, emptyList(), true))
+			} else { emit(DailyChartWindow(initial, emptyList(), true)) }
 		}
 		val window = createViewModel().windows
 		val owner = window.open()
@@ -893,8 +855,51 @@ class StatsPresenterViewModelSessionStatsTest {
 			TimeZone.setDefault(original)
 		}
 	}
+}
 
-	private suspend fun StatsWindow.Subscription.collectUntilCancelled() {
+@OptIn(ExperimentalCoroutinesApi::class)
+internal open class SessionStatsFixture {
+	protected val testDispatcher = StandardTestDispatcher()
+	private val viewModelStore = ViewModelStore()
+	private var nextViewModelId = 0
+	protected val sessionStatsUiFormatter: SessionStatsUiFormatter = mockk()
+	protected val dailySummaryRepository: DailySummaryRepository = mockk()
+	protected val stepsNumericSummaryRepository = FakeStepsNumericSummaryRepository()
+	private val tripPresentationRepository: TripPresentationRepository = mockk()
+	private val wifiObservationRepository: WifiObservationRepository = mockk()
+	private val gpxShareHelper: GpxShareHelper = mockk(relaxed = true)
+	private val lifecycle: CollectedDataLifecycleStore = mockk()
+	protected val histories = MutableStateFlow(CollectedDataLifecycleSnapshot(0L, null))
+	protected var room = ChartHistory(0L, null, 0L)
+	protected val dailySummariesFlow = MutableStateFlow<List<DailySummary>>(emptyList())
+
+	@BeforeEach
+	fun setUp() {
+		Dispatchers.setMain(testDispatcher)
+		every { lifecycle.snapshots } returns histories
+		coEvery { lifecycle.snapshot() } coAnswers { histories.value }
+		coEvery { dailySummaryRepository.awaitHistory(any(), any()) } coAnswers { room }
+		every { dailySummaryRepository.observeChartWindow(any(), any(), any()) } returns
+			dailySummariesFlow.map { DailyChartWindow(room, it, true) }
+		coEvery {
+			wifiObservationRepository.getStatsSummary()
+		} returns WifiObservationStatsSummary(
+			uniqueNetworks = 0L,
+			totalScans = 0L,
+			averageNetworksPerScan = 0.0,
+		).right()
+		every { tripPresentationRepository.getPagedTrips() } returns mockk<PagingSource<Int, Trip>>()
+		every {
+			tripPresentationRepository.getPagedTripsOverlapping(any(), any())
+		} returns mockk<PagingSource<Int, Trip>>()
+	}
+
+	@AfterEach
+	fun tearDown() {
+		Dispatchers.resetMain()
+	}
+
+	protected suspend fun StatsWindow.Subscription.collectUntilCancelled() {
 		try {
 			values.collect()
 		} finally {
@@ -902,10 +907,10 @@ class StatsPresenterViewModelSessionStatsTest {
 		}
 	}
 
-	private fun TestScope.subscribeCharts(vm: StatsPresenterViewModel) =
+	protected fun TestScope.subscribeCharts(vm: StatsPresenterViewModel) =
 		backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { vm.windows.open().collectUntilCancelled() }
 
-	private fun runManagedTest(testBody: suspend TestScope.() -> Unit) = runTest {
+	protected fun runManagedTest(testBody: suspend TestScope.() -> Unit) = runTest {
 		try {
 			testBody()
 		} finally {
@@ -913,7 +918,7 @@ class StatsPresenterViewModelSessionStatsTest {
 		}
 	}
 
-	private fun createViewModel(
+	protected fun createViewModel(
 		sessionStatsRepository: SessionStatsRepository = FakeSessionStatsRepository(
 			allTimeResult = sampleSnapshot().right(),
 			betweenResult = sampleSnapshot().right(),
@@ -938,7 +943,7 @@ class StatsPresenterViewModelSessionStatsTest {
 		).also { viewModelStore.put("stats-${nextViewModelId++}", it) }
 	}
 
-	private fun sampleSnapshot(): SessionStatsSnapshot {
+	protected fun sampleSnapshot(): SessionStatsSnapshot {
 		return SessionStatsSnapshot(
 			duration = DurationMs(12_000L),
 			collections = 42L,
@@ -952,7 +957,7 @@ class StatsPresenterViewModelSessionStatsTest {
 		)
 	}
 
-	private class FakeSessionStatsRepository(
+	protected class FakeSessionStatsRepository(
 		private val allTimeResult: arrow.core.Either<StatsError, SessionStatsSnapshot>,
 		private val betweenResult: arrow.core.Either<StatsError, SessionStatsSnapshot>,
 	) : SessionStatsRepository {
@@ -977,7 +982,7 @@ class StatsPresenterViewModelSessionStatsTest {
 		}
 	}
 
-	private class FakeStepsNumericSummaryRepository : StepsNumericSummaryRepository {
+	protected class FakeStepsNumericSummaryRepository : StepsNumericSummaryRepository {
 		override suspend fun readDisplay(request: StepsNumericSummaryRequest): StepsDailyDisplay = read(request).displayFor(request)
 
 		var displayResult: StepsDailyDisplay? = null

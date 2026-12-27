@@ -29,6 +29,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
+private const val WEEK_OFFSET = 6L
+private const val CHART_OFFSET = 181L
+
+/** Availability of structural evidence for the requested calendar window. */
 enum class StructuralStatus { Pending, Ready, Unavailable }
 
 /** A new generation owns the UI and callbacks after a real absence or a durable change. */
@@ -71,7 +75,7 @@ internal class StatsWindow(
 	init {
 		scope.launch {
 			admission.collectLatest { ticket ->
-				if (ticket == null) return@collectLatest
+				if (ticket == null) { return@collectLatest }
 				try {
 					lifecycle.snapshots.distinctUntilChanged()
 						.onEach { if (ticket === admission.value) {
@@ -82,7 +86,7 @@ internal class StatsWindow(
 				} catch (cancelled: CancellationException) {
 					throw cancelled
 				} catch (_: Exception) {
-					if (ticket === admission.value) clear(StructuralStatus.Unavailable)
+					if (ticket === admission.value) { clear(StructuralStatus.Unavailable) }
 				}
 			}
 		}
@@ -109,8 +113,9 @@ internal class StatsWindow(
 		return Subscription(
 			values = frames,
 			qualify = { value ->
-				if (owner === token && value.pages === current.pages && (activeWeek == null || activeWeek == week()))
-					current else StatsFrame()
+				if (owner === token && value.pages === current.pages && (activeWeek == null || activeWeek == week())) {
+					current
+				} else { StatsFrame() }
 			},
 			release = {
 				if (owner === token) {
@@ -131,20 +136,22 @@ internal class StatsWindow(
 
 	private fun replace() {
 		clear()
-		admission.value = if (owner == null) null else Any()
+		admission.value = if (owner == null) { null } else { Any() }
 	}
 
 	fun retryAdmission() = replace()
 
 	fun retryCharts() {
-		if (current.pages == null) return replace()
-		if (current.status != StructuralStatus.Ready) frames.value = current.copy(status = StructuralStatus.Pending)
+		if (current.pages == null) { return replace() }
+		if (current.status != StructuralStatus.Ready) { frames.value = current.copy(status = StructuralStatus.Pending) }
 		chartRetry.value++
 	}
 
 	fun retrySteps() {
-		if (current.pages == null) return replace()
-		if (current.steps !is StepsDailyDisplay.Snapshot) frames.value = current.copy(steps = StepsDailyDisplay.Materializing, retrySteps = true)
+		if (current.pages == null) { return replace() }
+		if (current.steps !is StepsDailyDisplay.Snapshot) {
+			frames.value = current.copy(steps = StepsDailyDisplay.Materializing, retrySteps = true)
+		}
 		stepRetry.value++
 	}
 
@@ -158,8 +165,8 @@ internal class StatsWindow(
 	}
 
 	fun withCurrentPages(page: StatsPages?, action: () -> Unit) {
-		if (page == null || page !== current.pages) return
-		scope.launch { if (accepts(page)) action() }
+		if (page == null || page !== current.pages) { return }
+		scope.launch { if (accepts(page)) { action() } }
 	}
 
 	private suspend fun admit(ticket: Any, durable: CollectedDataLifecycleSnapshot) = coroutineScope {
@@ -169,7 +176,7 @@ internal class StatsWindow(
 		check(history.epoch == durable.epoch && history.retainedFromMs == durable.retainedFromMs)
 		val latest = lifecycle.snapshot()
 		currentCoroutineContext().ensureActive()
-		if (ticket !== admission.value || durable != latest) return@coroutineScope
+		if (ticket !== admission.value || durable != latest) { return@coroutineScope }
 		val page = StatsPages(durable)
 		frames.value = StatsFrame(pages = page)
 		launch {
@@ -182,7 +189,7 @@ internal class StatsWindow(
 			}
 		}
 		calendar.map { week() to dayGeneration }.distinctUntilChanged().collectLatest { (request, _) ->
-			if (page !== current.pages) return@collectLatest
+			if (page !== current.pages) { return@collectLatest }
 			activeWeek = request
 			frames.value = StatsFrame(pages = page, retrySteps = true)
 			coroutineScope {
@@ -195,7 +202,7 @@ internal class StatsWindow(
 	private fun week(): StepsNumericSummaryRequest {
 		val zone = ZoneId.systemDefault()
 		val today = Instant.ofEpochMilli(clock.currentTimeMillis()).atZone(zone).toLocalDate().toEpochDay()
-		return StepsNumericSummaryRequest(today - 6, today, zone.id)
+		return StepsNumericSummaryRequest(today - WEEK_OFFSET, today, zone.id)
 	}
 
 	private suspend fun accepts(page: StatsPages, week: StepsNumericSummaryRequest? = null): Boolean {
@@ -211,44 +218,46 @@ internal class StatsWindow(
 			return false
 		}
 		currentCoroutineContext().ensureActive()
-		if (page !== current.pages || (week != null && week != activeWeek)) return false
-		if (page.history != durable) {
+		return if (page !== current.pages || (week != null && week != activeWeek)) {
+			false
+		} else if (page.history != durable) {
 			clear()
-			return false
-		}
-		if (week != null && week != this.week()) {
+			false
+		} else if (week != null && week != this.week()) {
 			refreshToday()
-			return false
+			false
+		} else {
+			true
 		}
-		return true
 	}
 
-	private fun ChartHistory.belongsTo(admitted: ChartHistory) =
-		epoch == admitted.epoch && retainedFromMs == admitted.retainedFromMs && revision >= admitted.revision
+
+	private fun observing(page: StatsPages, request: StepsNumericSummaryRequest, id: Long, retry: Long) =
+		current.pages === page && activeWeek == request && id == retry
 
 	private suspend fun charts(page: StatsPages, history: ChartHistory, request: StepsNumericSummaryRequest, id: Long) {
 		val today = request.lastEpochDayInclusive
 		try {
 			var received = false
-			daily.observeChartWindow(today - 181, today, request.fallbackCalendarZoneId).collect { read ->
-				if (!accepts(page, request) || id != chartRetry.value) return@collect
+			daily.observeChartWindow(today - CHART_OFFSET, today, request.fallbackCalendarZoneId).collect { read ->
+				if (!accepts(page, request) || id != chartRetry.value) { return@collect }
 				check(read.history.belongsTo(history))
 				received = true
 				frames.value = current.copy(
 					chartEnded = false,
-					status = if (read.available) StructuralStatus.Ready else StructuralStatus.Unavailable,
+					status = if (read.available) { StructuralStatus.Ready } else { StructuralStatus.Unavailable },
 					charts = project(read.days, today),
 					incompleteWeek = read.incompleteDays.any { it in request.firstEpochDay..today },
 				)
 			}
 			check(received)
-			if (current.pages === page && activeWeek == request && id == chartRetry.value) {
+			if (observing(page, request, id, chartRetry.value)) {
 				frames.value = current.copy(chartEnded = true)
 			}
 		} catch (cancelled: CancellationException) {
 			throw cancelled
 		} catch (_: Exception) {
-			if (current.pages === page && activeWeek == request && id == chartRetry.value) {
+			if (observing(page, request, id, chartRetry.value)) {
 				frames.value = current.copy(status = StructuralStatus.Unavailable, charts = null)
 			}
 		}
@@ -258,36 +267,46 @@ internal class StatsWindow(
 		var received = false
 		try {
 			steps.observeDisplay(request).collect { value ->
-				if (!accepts(page, request) || id != stepRetry.value) return@collect
+				if (!accepts(page, request) || id != stepRetry.value) { return@collect }
 				if (value is StepsDailyDisplay.Snapshot) {
-					val stamp = checkNotNull(value.history)
-					check(stamp.belongsTo(history) && stamp.revision == value.sourceEvidenceRevision)
-					check(value.days.first().epochDay == request.firstEpochDay &&
-						value.days.last().epochDay == request.lastEpochDayInclusive)
+					value.requireWindow(history, request)
 				}
 				received = true
-				frames.value = current.copy(steps = value, retrySteps = value !is StepsDailyDisplay.Snapshot ||
-					value.days.any {
-						when (val day = it.value) {
-							StepsDailyDisplayValue.Materializing -> true
-							is StepsDailyDisplayValue.Recorded -> AmbientStepsHistoryCause.MATERIALIZING in day.causes
-							is StepsDailyDisplayValue.Unavailable -> AmbientStepsHistoryCause.MATERIALIZING in day.causes
-							is StepsDailyDisplayValue.Complete -> false
-						}
-					})
+				frames.value = current.copy(steps = value, retrySteps = value.needsRetry())
 			}
 		} catch (cancelled: CancellationException) {
 			throw cancelled
 		} catch (_: Exception) {
-			if (current.pages === page && activeWeek == request && id == stepRetry.value) {
+			if (observing(page, request, id, stepRetry.value)) {
 				frames.value = current.copy(steps = StepsDailyDisplay.StorageUnavailable)
 			}
 		}
 		// A completed observer cannot deliver subsequent changes. Preserve a valid last
 		// snapshot, retire the collector and offer an independent restart.
-		if (current.pages === page && activeWeek == request && id == stepRetry.value) {
-			val last = (current.steps as? StepsDailyDisplay.Snapshot)?.takeIf { received } ?: StepsDailyDisplay.StorageUnavailable
+		if (observing(page, request, id, stepRetry.value)) {
+			val last = (current.steps as? StepsDailyDisplay.Snapshot)?.takeIf { received }
+				?: StepsDailyDisplay.StorageUnavailable
 			frames.value = current.copy(steps = last, retrySteps = true)
 		}
 	}
 }
+
+private fun ChartHistory.belongsTo(admitted: ChartHistory) =
+	epoch == admitted.epoch && retainedFromMs == admitted.retainedFromMs && revision >= admitted.revision
+
+private fun StepsDailyDisplay.Snapshot.requireWindow(admitted: ChartHistory, request: StepsNumericSummaryRequest) {
+	val stamp = checkNotNull(history)
+	check(stamp.belongsTo(admitted) && stamp.revision == sourceEvidenceRevision)
+	check(days.first().epochDay == request.firstEpochDay &&
+		days.last().epochDay == request.lastEpochDayInclusive)
+}
+
+private fun StepsDailyDisplay.needsRetry(): Boolean =
+	this !is StepsDailyDisplay.Snapshot || days.any {
+		when (val day = it.value) {
+			StepsDailyDisplayValue.Materializing -> true
+			is StepsDailyDisplayValue.Recorded -> AmbientStepsHistoryCause.MATERIALIZING in day.causes
+			is StepsDailyDisplayValue.Unavailable -> AmbientStepsHistoryCause.MATERIALIZING in day.causes
+			is StepsDailyDisplayValue.Complete -> false
+		}
+	}

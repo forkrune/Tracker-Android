@@ -131,6 +131,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotSame
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -140,6 +141,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.withTimeoutOrNull
@@ -1767,6 +1771,13 @@ class LocationWalQualificationAdapterTest {
 	fun `fallback receipt cancellation propagates after successful cleanup releases lifecycle`() =
 		roomTest {
 			assertFallbackReceiptCancellation(cleanupFails = false)
+		}
+
+	@Test
+	fun `fallback cancellation retains the permit until the cleanup transaction child has finished`() =
+		roomTest {
+			val tail = DelayedCleanupTransaction(RoomPersistenceTransactor(database))
+			assertFallbackReceiptCancellation(cleanupFails = false, cleanupTail = tail)
 		}
 
 	@Test
@@ -4290,10 +4301,48 @@ class LocationWalQualificationAdapterTest {
 		)
 	}
 
+	// Keep a child of the cleanup job alive after the real Room result, as when the transaction
+	// executor has resumed its caller but has not yet exited its runBlocking scope.
+	private class DelayedCleanupTransaction(
+		private val delegate: TrackingPersistenceTransactor,
+	) : TrackingPersistenceTransactor {
+		private val pending = CompletableDeferred<Boolean>()
+		private val release = CompletableDeferred<Unit>()
+		var armed = false
+
+		override suspend fun <R> inTransaction(block: suspend () -> R): R {
+			val result = delegate.inTransaction(block)
+			if (armed) {
+				armed = false
+				CoroutineScope(currentCoroutineContext()).launch {
+					pending.complete(true)
+					release.await()
+				}
+			}
+			return result
+		}
+
+		suspend fun assertPermitHeld(draining: Job, lease: ExclusiveTrackingPersistenceLifecycleLease) {
+			draining.invokeOnCompletion { pending.complete(false) }
+			try {
+				assertTrue(pending.await(), "The cleanup transaction must run before drain completion")
+				assertFalse(draining.isCompleted)
+				val premature = lease.tryAcquireOfflineLocationRecovery()
+				premature?.release()
+				assertNull(premature, "The offline permit must cover the transaction child")
+			} finally {
+				release.complete(Unit)
+			}
+		}
+	}
+
 	// Keep the real fallback receipt cancellation, retained failure chain, cleanup retry and lease-release
 	// assertions together.
 	@Suppress("LongMethod")
-	private suspend fun CoroutineScope.assertFallbackReceiptCancellation(cleanupFails: Boolean) {
+	private suspend fun CoroutineScope.assertFallbackReceiptCancellation(
+		cleanupFails: Boolean,
+		cleanupTail: DelayedCleanupTransaction? = null,
+	) {
 		installValidFixture(
 			payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
 			deliveryPayloads = listOf(locationPayload(isMock = false)),
@@ -4303,7 +4352,8 @@ class LocationWalQualificationAdapterTest {
 		installProtectedHandoffAuthority(ordinal)
 		val dispatchers = TestDispatchersProvider(Dispatchers.Unconfined)
 		val lifecycleLease = ExclusiveTrackingPersistenceLifecycleLease()
-		val persistence = spyk(newLocationPersistence(dispatchers, RoomPersistenceTransactor(database)))
+		val transactor = cleanupTail ?: RoomPersistenceTransactor(database)
+		val persistence = spyk(newLocationPersistence(dispatchers, transactor))
 		val originalWriteFailure = IllegalStateException("original offline write failure")
 		val cleanupRetryFailure = IllegalStateException("offline cleanup retry failure")
 		var stopCalls = 0
@@ -4363,7 +4413,9 @@ class LocationWalQualificationAdapterTest {
 		}
 		fallbackReceiptEntered.await()
 
+		cleanupTail?.armed = true
 		draining.cancel()
+		cleanupTail?.assertPermitHeld(draining, lifecycleLease)
 		draining.join()
 		assertFailsWith<CancellationException> { draining.await() }
 		val cancellation = propagatedCancellation.await()

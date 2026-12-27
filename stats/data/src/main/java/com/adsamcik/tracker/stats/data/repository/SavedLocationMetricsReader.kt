@@ -144,10 +144,9 @@ class SavedLocationMetricsReader @Inject constructor(
         // days keep their own measured state; dated qualification gaps mark their own day.
         val interrupted = (read as? SavedLocationSummaryRead.Snapshot)?.problem != null
         if (interrupted) {
-            val affectedDay = lastDay ?: fromDay.takeIf { fromDay == toDay }
-            affectedDay?.let { days.getOrPut(it) { SavedLocationDayAccumulator() }.gap() }
+            days.markInterruptedDay(lastDay, fromDay, toDay)
         }
-        if (interrupted || (summary.partial && days.isEmpty())) onIncomplete()
+        if (interrupted || (summary.partial && days.isEmpty())) { onIncomplete() }
         return days.mapValues { it.value.snapshot() }
     }
 
@@ -186,6 +185,13 @@ class SavedLocationMetricsReader @Inject constructor(
             "source_policy", "source_consent_epoch", "source_service_run", "session_manifest_version",
             "session_manifest_source", "ambient_location_retention_authority")
     }
+}
+
+private fun MutableMap<Long, SavedLocationDayAccumulator>.markInterruptedDay(
+    lastDay: Long?, fromDay: Long, toDay: Long,
+) {
+    val day = lastDay ?: fromDay.takeIf { fromDay == toDay }
+    day?.let { getOrPut(it) { SavedLocationDayAccumulator() }.gap() }
 }
 
 /** Per-read activity totals own the eight dependent accumulators; no cache, query or shared lifetime. */

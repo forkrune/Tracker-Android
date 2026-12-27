@@ -90,12 +90,16 @@ fun StatsRoute(
         else -> null
     }
 
-    val refreshState = if (pagingItems == null) RefreshUiState.Empty else when (pagingItems.loadState.refresh) {
-        is LoadState.Loading -> RefreshUiState.Loading
-        is LoadState.Error -> RefreshUiState.Error
-        is LoadState.NotLoading -> when {
-            pagingItems.itemCount > 0 -> RefreshUiState.Content
-            else -> RefreshUiState.Empty
+    val refreshState = if (pagingItems == null) {
+        RefreshUiState.Empty
+    } else {
+        when (pagingItems.loadState.refresh) {
+            is LoadState.Loading -> RefreshUiState.Loading
+            is LoadState.Error -> RefreshUiState.Error
+            is LoadState.NotLoading -> when {
+                pagingItems.itemCount > 0 -> RefreshUiState.Content
+                else -> RefreshUiState.Empty
+            }
         }
     }
     val appendState = when (pagingItems?.loadState?.append) {
@@ -124,8 +128,8 @@ fun StatsRoute(
             structuralStatus = frame.status,
             incompleteWeek = frame.incompleteWeek,
             chartEnded = frame.chartEnded,
-            onRetrySteps = if (frame.retrySteps) vm.windows::retrySteps else null,
-            onRetryCharts = if (pages == null) vm.windows::retryAdmission else vm.windows::retryCharts,
+            onRetrySteps = if (frame.retrySteps) { vm.windows::retrySteps } else { null },
+            onRetryCharts = if (pages == null) { vm.windows::retryAdmission } else { vm.windows::retryCharts },
             heatmapData = charts?.heatmapData.orEmpty(),
             onTripClick = onTripClick,
             onTripViewOnMap = onTripViewOnMap,

@@ -1996,7 +1996,11 @@ class LocationSourceRuntimeTest {
 			assertIs<SourceStartResult.Started>(fixture.runtime.start(fixture.plan, sink))
 			ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
 			val valid = location(1.0, SystemClock.elapsedRealtimeNanos())
-			val batch = if (poisonFirst) listOf(location(2.0, Long.MAX_VALUE), valid) else listOf(valid)
+			val batch = if (poisonFirst) {
+				listOf(location(2.0, Long.MAX_VALUE), valid)
+			} else {
+				listOf(valid)
+			}
 			fixture.providerCallback()(batch)
 			entered.await()
 			repeat(extra) { fixture.providerCallback()(listOf(valid)) }

@@ -1379,13 +1379,11 @@ class LocationSourceRuntime @Inject internal constructor(
 
 	private fun onLocationBatch(callbackGeneration: LocationCallbackToken, locations: List<Location>) {
 		val lease = uiLeaseEpoch
-		if (locations.isEmpty()) return
+		if (locations.isEmpty()) {
+			return
+		}
 		if (!hasCurrentLocationPermission()) {
-			synchronized(callbackLock) {
-				if (lease != null && lease === uiLeaseEpoch && callbackToken === callbackGeneration) {
-					uiEvents.tryEmit(UiLocationEvent.Unavailable)
-				}
-			}
+			notifyUiPermissionLoss(lease, callbackGeneration)
 			return
 		}
 		val receivedElapsed = SystemClock.elapsedRealtimeNanos()
@@ -1394,13 +1392,11 @@ class LocationSourceRuntime @Inject internal constructor(
 			val context = callbackContext
 			val pendingContext = callbackContextRefresh
 			if ((!acceptingCallbacks && pendingContext == null) || callbackToken !== callbackGeneration ||
-				context == null) return
-			if (lease != null && lease === uiLeaseEpoch) {
-				for (location in locations) {
-					if (lease !== uiLeaseEpoch) break
-					uiEvents.tryEmit(UiLocationEvent.Fix(Location(location)))
-				}
+				context == null
+			) {
+				return
 			}
+			emitUiFixesLocked(lease, locations)
 			val callbackSequence = ++callbackEntrySequence
 			val outcome = queue?.offer(
 				RawLocationBatch(
@@ -1415,6 +1411,26 @@ class LocationSourceRuntime @Inject internal constructor(
 				),
 			) ?: LocationLaneOffer.CLOSED
 			recordCallbackOfferFailure(outcome, callbackSequence)
+		}
+	}
+
+	private fun notifyUiPermissionLoss(lease: Any?, callbackGeneration: LocationCallbackToken) {
+		synchronized(callbackLock) {
+			if (lease != null && lease === uiLeaseEpoch && callbackToken === callbackGeneration) {
+				uiEvents.tryEmit(UiLocationEvent.Unavailable)
+			}
+		}
+	}
+
+	// Caller holds callbackLock. Recheck the original lease before each emission.
+	private fun emitUiFixesLocked(lease: Any?, locations: List<Location>) {
+		if (lease != null && lease === uiLeaseEpoch) {
+			for (location in locations) {
+				if (lease !== uiLeaseEpoch) {
+					break
+				}
+				uiEvents.tryEmit(UiLocationEvent.Fix(Location(location)))
+			}
 		}
 	}
 
@@ -1663,7 +1679,9 @@ private class LocationGapLedger(private val metrics: RuntimeAdmissionMetrics) {
 	fun durable(callback: Long, sequence: Long, ordinal: Long) {
 		metrics.recordDurable(sequence, ordinal)
 		val pending = prefix ?: return
-		if (callback <= pending.first) pending.second.recordDurable(sequence, ordinal)
+		if (callback <= pending.first) {
+			pending.second.recordDurable(sequence, ordinal)
+		}
 	}
 
 	@Synchronized
@@ -1695,7 +1713,11 @@ private class LocationGapLedger(private val metrics: RuntimeAdmissionMetrics) {
 	@Synchronized
 	fun closeTail(barrier: Long, joined: Boolean): Boolean {
 		val unfinished = rejected.unaccountedRanges(finishedThrough, barrier)
-		val reason = if (joined) RuntimeGapClassification.ADMISSION_FAILED else RuntimeGapClassification.DRAIN_TIMED_OUT
+		val reason = if (joined) {
+			RuntimeGapClassification.ADMISSION_FAILED
+		} else {
+			RuntimeGapClassification.DRAIN_TIMED_OUT
+		}
 		unfinished.forEach { claim(it, reason) }
 		return unfinished.isNotEmpty()
 	}

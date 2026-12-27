@@ -210,7 +210,9 @@ class TrackingFidelitySemanticsTest {
             compose.onAllNodes(tag and hasClickAction(), useUnmergedTree = true).assertCountEquals(1)
             compose.onAllNodes(hasAnyAncestor(tag) and hasClickAction(), useUnmergedTree = true)
                 .assertCountEquals(0)
-            if (level == 1) row.assertIsSelected()
+            if (level == 1) {
+                row.assertIsSelected()
+            }
         }
         compose.onNodeWithTag("trackingBalance-5").performClick()
         chosen shouldBe 5
@@ -274,7 +276,11 @@ class TrackingFidelitySemanticsTest {
             val radioOnly = mask != 0 && (mask and 15) == 0
             state.radioDefault shouldBe radioOnly
             detailChoices(state.radioDefault, level) shouldBe
-                if (radioOnly) listOf(minOf(3, level), 4, 5) else (1..5).toList()
+                if (radioOnly) {
+                    listOf(minOf(3, level), 4, 5)
+                } else {
+                    (1..5).toList()
+                }
             val params = TrackingParamsState(
                 sourcePolicyRevision = 3L, balanceProfileVersion = 1, overallBalanceLevel = level,
                 locationProfileVersion = 1, locationBalanceLevel = level,

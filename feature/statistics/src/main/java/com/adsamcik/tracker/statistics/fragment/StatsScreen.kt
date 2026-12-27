@@ -146,6 +146,8 @@ enum class StatsHeaderAction {
     Wifi,
 }
 
+private const val WEEK_START_OFFSET = 6L
+
 /** Test host expects this signature. */
 @Composable
 fun StatsScreen(
@@ -161,7 +163,7 @@ fun StatsScreen(
     weeklyBars: List<DayBar> = emptyList(),
     weeklyStepsSummary: StepsDailyDisplay = StepsDailyDisplay.Snapshot(
         0L, List(7) { offset ->
-            StepsDailyDisplayDay(LocalDate.now().toEpochDay() - 6L + offset,
+            StepsDailyDisplayDay(LocalDate.now().toEpochDay() - WEEK_START_OFFSET + offset,
                 StepsDailyDisplayValue.Unavailable(StepsNumericUnverifiableReason.NOT_CAPTURED))
         },
     ),
@@ -383,7 +385,8 @@ private fun ContentState(
             key(tripScroll, pagingItems, rows.first().source) {
                 RememberTripPosition(listState, tripScroll, rows, headers)
             }
-        } else if (sessionRefreshState == RefreshUiState.Empty && !showPrepend && appendState == AppendUiState.NotLoading) {
+        } else if (sessionRefreshState == RefreshUiState.Empty && !showPrepend &&
+            appendState == AppendUiState.NotLoading) {
             LaunchedEffect(tripScroll) { tripScroll.anchor = null }
         }
     }
@@ -490,10 +493,12 @@ private fun ContentState(
             RefreshUiState.Content -> Unit
         }
 
-        if (showPrepend && (sessionRefreshState == RefreshUiState.Content || sessionRefreshState == RefreshUiState.Empty)) {
+        if (showPrepend && (sessionRefreshState == RefreshUiState.Content ||
+                sessionRefreshState == RefreshUiState.Empty)) {
             item(key = "prepend_status") {
                 if (prepend is LoadState.Error) LoadMoreError(onRetry, "stats_prepend_error")
-                else Box(Modifier.fillMaxWidth().testTag("stats_prepend_loading"), contentAlignment = Alignment.Center) {
+                else Box(Modifier.fillMaxWidth().testTag("stats_prepend_loading"),
+                    contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
             }
@@ -906,7 +911,9 @@ private fun sparseDistanceText(
         digits = if (totalDistanceM >= 1000f) { 1 } else { 2 },
         unit = lengthSystem,
     )
-    return if (!completeStructure || weeklyBars.any { it.distanceIsPartial || !it.hasMeasuredDistance && it.hasNonStepTrackedActivity }) {
+    return if (!completeStructure || weeklyBars.any {
+            it.distanceIsPartial || !it.hasMeasuredDistance && it.hasNonStepTrackedActivity
+        }) {
         resources.getString(R.string.stats_recorded_partial_value, measured)
     } else {
         measured

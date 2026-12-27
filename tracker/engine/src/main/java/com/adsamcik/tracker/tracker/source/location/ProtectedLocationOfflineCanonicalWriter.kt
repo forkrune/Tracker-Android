@@ -24,6 +24,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -439,6 +440,17 @@ internal class ProtectedLocationOfflineCanonicalWriter private constructor(
 		fun owns(candidate: TrackingPersistenceLifecyclePermit): Boolean = permit === candidate
 
 		suspend fun attempt(context: Context): Exception? = withContext(NonCancellable) {
+			// Room can resume a transaction caller before its worker child exits. Join those children
+			// inside the active cleanup context so returning to a cancelled caller cannot replace
+			// the original receipt cancellation and its suppressed failures.
+			val failure = coroutineScope { stopAndDisable(context) }
+			if (!pipelineStopRequired && !componentDisableRequired) {
+				permit.release()
+			}
+			failure
+		}
+
+		private suspend fun stopAndDisable(context: Context): Exception? {
 			var cleanupFailure: Exception? = null
 			if (pipelineStopRequired) {
 				try {
@@ -460,10 +472,7 @@ internal class ProtectedLocationOfflineCanonicalWriter private constructor(
 					}
 				}
 			}
-			if (!pipelineStopRequired && !componentDisableRequired) {
-				permit.release()
-			}
-			cleanupFailure
+			return cleanupFailure
 		}
 	}
 

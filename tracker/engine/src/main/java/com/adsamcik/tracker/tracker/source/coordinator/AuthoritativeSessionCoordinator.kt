@@ -9581,22 +9581,6 @@ private fun SourceRunRetirementEntity.toStopAckOrNullForReplay(): SourceStopAck?
 	).takeIf { it.hasTerminalLifecycleSettlement() }
 }
 
-/** Recheck current capture authority independently of the planner, including on prepared starts. */
-private fun SourcePolicyEntity.allowsLegacyBalancedLocation(plan: LocationPlan): Boolean {
-	val seconds = locationMinTimeSeconds?.takeIf { it > 0 } ?: return false
-	val distance = locationMinDistanceMeters?.takeIf { it > 0 } ?: return false
-	val validPolicy = balanceProfileVersion == null && (locationRequiredAccuracyMeters ?: 0) > 0
-	val respectsBounds = plan.minimumUpdateIntervalMs >= seconds * 1_000L &&
-		plan.maximumBatchDelayMs >= LegacyBalancedLocationTiming.batchDelayMs(seconds) &&
-		plan.minimumDisplacementMeters >= distance.toFloat()
-	return validPolicy && plan.isLegacyBalancedCapture() && respectsBounds
-}
-
-private fun LocationPlan.isLegacyBalancedCapture(): Boolean =
-	(mode == LocationMode.LOW_POWER || mode == LocationMode.BALANCED) &&
-		adaptiveProfileVersion == null && probeDurationMs == null &&
-		minimumDisplacementMeters.isFinite() && LegacyBalancedLocationTiming.withinDeadline(this)
-
 /** Allows capability/power degradation while rejecting any plan stronger than policy QoS. */
 private fun SourcePolicyEntity.allows(plan: SourcePlan, requestedLevel: Int? = null): Boolean {
 	if (sourceKind != plan.source.stableCode) {

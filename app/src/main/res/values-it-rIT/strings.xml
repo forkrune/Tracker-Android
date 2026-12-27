@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">Mostra solo selezionato</string>
     <string name="tracking_preset_customized_summary">Hai regolato finemente il tracciamento. Scegli una preimpostazione sopra per reimpostare.</string>
     <string name="settings_tracking_section_start_stop">Tracciamento automatico</string>
-    <string name="settings_tracking_section_battery_detail">Qualità del tracciamento</string>
     <string name="settings_tracking_section_data_collected">Dati raccolti</string>
     <string name="settings_tracking_section_detail">Raccolta posizione</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Viaggi all\'esterno (opzionale)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">Context della torre vicina</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Statuto tecnico</string>
-    <string name="settings_technical_status_summary">Calcolo della batteria, autorizzazioni e stato di raccolta.</string>
     <string name="settings_technical_status_attention">Alcune fonti di raccolta hanno bisogno di attenzione. Aprite per i dettagli.</string>
     <string name="settings_simple_source_controls_title">Utilizzare semplici controlli</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Impostazioni di ottimizzazione della batteria aperta</string>
     <string name="settings_tracebox_title">Diagnostica degli arresti anomali</string>
     <string name="settings_tracebox_root_summary">Diagnostica locale di crash, ANR e struttura</string>
-    <string name="settings_tracking_changes_apply_live">Le modifiche aggiornano il tracciamento in corso</string>
     <string name="settings_balance_title">Energia e dettagli</string>
-    <string name="settings_balance_custom">Impostazioni personalizzate · Scegli il bilanciamento</string>
-    <string name="settings_balance_value">Bilanciamento: %1$s</string>
-    <string name="settings_balance_inherit_value">Dettagli · Bilanciamento generale: %1$s</string>
-    <string name="settings_balance_inherit">Usa il bilanciamento generale</string>
-    <string name="settings_balance_summary">Scegli la qualità abituale delle fonti selezionate. Le sessioni attive privilegiano i dettagli delle fonti partecipanti. Scegliere un bilanciamento sostituisce le frequenze di raccolta precedenti; le fonti scelte, il consenso in background e i filtri di precisione restano salvati.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Riprendi il monitoraggio</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Non sono riuscito a riprendere il tracciamento. Prova di nuovo.</string>
 </resources>
