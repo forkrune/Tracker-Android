@@ -1448,7 +1448,9 @@ class SourcePolicyObservationTest {
 	fun `retention failure retries even without a new policy`() = runTest {
 		var attempts = 0
 		val repository = repository(backgroundScope, RecordingRetentionAuthorityProducer {
-			if (++attempts == 1) throw IOException("injected failure")
+			if (++attempts == 1) {
+				throw IOException("injected failure")
+			}
 			true
 		})
 		policy.publish(1L)
@@ -1465,7 +1467,9 @@ class SourcePolicyObservationTest {
 	fun `equal policy after cancelled retention is eligible for another attempt`() = runTest {
 		var attempts = 0
 		val repository = repository(backgroundScope, RecordingRetentionAuthorityProducer {
-			if (++attempts == 1) throw kotlinx.coroutines.CancellationException("cancelled work")
+			if (++attempts == 1) {
+				throw kotlinx.coroutines.CancellationException("cancelled work")
+			}
 			true
 		})
 		policy.publish(1L)
@@ -1507,7 +1511,11 @@ class SourcePolicyObservationTest {
 				val location = source == TrackingSourceComponent.LOCATION
 				val steps = source == TrackingSourceComponent.STEPS
 				SourcePolicy(
-					source, steps, if (steps) SourceQos.BALANCED else SourceQos.OFF,
+					source, steps, if (steps) {
+						SourceQos.BALANCED
+					} else {
+						SourceQos.OFF
+					},
 					1.takeIf { location }, distance.takeIf { location }, 1.takeIf { location },
 					1L.takeIf { steps }, null, 1L.takeIf { steps }, steps, false, steps,
 					SourcePolicyEffectiveTime("boot", 1L, 1L), revision,
