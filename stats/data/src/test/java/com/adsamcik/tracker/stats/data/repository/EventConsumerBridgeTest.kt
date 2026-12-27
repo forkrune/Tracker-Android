@@ -1,6 +1,8 @@
 package com.adsamcik.tracker.stats.data.repository
 
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
+import app.cash.turbine.test
 import com.adsamcik.tracker.shared.base.database.AppDatabase
 import com.adsamcik.tracker.shared.base.database.aggregator.DailySummaryAggregator
 import com.adsamcik.tracker.shared.model.SegmentSource
@@ -20,6 +22,7 @@ import io.kotest.matchers.ints.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.longs.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -66,7 +69,7 @@ class EventConsumerBridgeTest {
 	@Before
 	fun setUp() {
 		database = AppDatabase.testDatabase(ApplicationProvider.getApplicationContext())
-		repository = DefaultDomainEventRepository(database.domainEventDao())
+		repository = DefaultDomainEventRepository(database)
 		aggregator = DailySummaryAggregator(
 			dailySummaryDao = database.dailySummaryDao(),
 			sessionSegmentDao = database.sessionSegmentDao(),
@@ -79,6 +82,45 @@ class EventConsumerBridgeTest {
 	}
 
 	// region domain-event bridge
+
+	@Test
+	fun `event wakes include subscription and committed rows but exclude cursor writes and rollback`() = runBlocking {
+		val events = repository.observeEventChanges()
+		events.test {
+			awaitItem()
+			repository.markBatchConsumed("reader", EpochMs(0L), 0L)
+			val rolledBack = runCatching {
+				database.withTransaction {
+					repository.persist(listOf(sessionStarted(10L, "rollback")))
+					error("rollback event")
+				}
+			}
+			rolledBack.exceptionOrNull()?.message shouldBe "rollback event"
+			repository.getUnconsumedBatchWithIds("reader", 10) shouldHaveSize 0
+			expectNoEvents()
+			database.withTransaction {
+				repository.persist(listOf(sessionStarted(20L, "one"), sessionStarted(20L, "two")))
+			}
+			awaitItem()
+			val batch = repository.getUnconsumedBatchWithIds("reader", 10)
+			batch.map { it.event.processorId } shouldBe listOf("one", "two")
+			repository.markBatchConsumed("reader", batch.last().event.timestampMs, batch.last().persistedId)
+			expectNoEvents()
+			cancelAndIgnoreRemainingEvents()
+		}
+
+		// Insert while unsubscribed, with an older timestamp than the acknowledged cluster.
+		repository.persist(listOf(sessionStarted(1L, "late")))
+		events.test {
+			awaitItem()
+			repository.getUnconsumedBatchWithIds("reader", 10).map { it.event.processorId } shouldBe listOf("late")
+			repository.getUnconsumedBatchWithIds("other", 10) shouldHaveSize 3
+			database.domainEventDao().deleteAll()
+			awaitItem()
+			repository.getUnconsumedBatchWithIds("reader", 10) shouldHaveSize 0
+			cancelAndIgnoreRemainingEvents()
+		}
+	}
 
 	@Test
 	fun `getUnconsumedBatchWithIds returns events in persisted id order across out-of-order timestamps`() = runTest {

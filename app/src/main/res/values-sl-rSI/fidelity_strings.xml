@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Podrobnost zapisa</string>
+    <string name="fidelity_sources">Po viru</string>
+    <string name="fidelity_overview">Pregled</string>
+    <string name="fidelity_main">Glavne spremembe</string>
+    <string name="fidelity_detailed">Podrobno</string>
+    <string name="fidelity_finest">Najbolj podrobno</string>
+    <string name="fidelity_passive">Spremljaj spremembe</string>
+    <string name="fidelity_regular">Občasna preverjanja</string>
+    <string name="fidelity_frequent">Pogostejša preverjanja</string>
+    <string name="fidelity_inherit">Uporabi privzeto</string>
+    <string name="fidelity_when_enabled">Ko je vklopljeno</string>
+    <string name="fidelity_preview">Shranjene zahteve · samo predogled</string>
+    <string name="fidelity_limited">Možne omejitve</string>
+    <string name="fidelity_unavailable">Ni na voljo</string>
+    <string name="fidelity_saving">Shranjevanje…</string>
+    <string name="fidelity_adopt">Zamenja prilagojene intervale. Viri, dostop, posamezne nastavitve in filtri natančnosti ostanejo enaki.</string>
+    <string name="fidelity_hint">Na poti se prve tri izbire lahko zvišajo na »%1$s«.</string>
+    <string name="fidelity_steps">Nastavitev posodobitev korakov. Način štetja ostane enak.</string>
+    <string name="fidelity_first_steps">Po preklopu se lahko koraki posodabljajo pogosteje.</string>
+    <string name="fidelity_radio">Na poti so možna dodatna preverjanja tudi med spremljanjem sprememb.</string>
+    <string name="fidelity_spacing">Zamenja časovne razmike in razdalje med točkami poti po meri. Dostop in meje natančnosti ostanejo enaki.</string>
+    <string name="fidelity_direct">Neposredni števec korakov</string>
+    <string name="fidelity_efficient">Redkeje</string>
+    <string name="fidelity_responsive">Hiter odziv</string>
+</resources>

@@ -5,13 +5,18 @@ import arrow.core.left
 import arrow.core.right
 import com.adsamcik.tracker.shared.base.database.dao.DailySummaryDao
 import com.adsamcik.tracker.stats.api.error.StatsError
+import com.adsamcik.tracker.stats.api.repository.DailyChartWindow
 import com.adsamcik.tracker.stats.api.repository.DailySummary
 import com.adsamcik.tracker.stats.api.repository.DailySummaryRepository
 import com.adsamcik.tracker.stats.api.value.DistanceM
 import com.adsamcik.tracker.stats.api.value.DurationMs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import com.adsamcik.tracker.stats.api.repository.ChartHistory
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
@@ -20,6 +25,39 @@ class DefaultDailySummaryRepository @Inject constructor(
 	private val dailySummaryDao: DailySummaryDao,
 	private val savedLocationMetrics: SavedLocationMetricsReader,
 ) : DailySummaryRepository {
+
+	override suspend fun awaitHistory(epoch: Long, retainedFromMs: Long?): ChartHistory {
+		suspend fun matching() = savedLocationMetrics.historyOrNull()?.takeIf {
+			it.epoch == epoch && it.retainedFromMs == retainedFromMs
+		}
+		// The initial Room notice closes the race between the probe and registration.
+		return matching() ?: savedLocationMetrics.authorityChanges().mapNotNull { matching() }.first()
+	}
+
+	override fun observeChartWindow(fromDay: Long, toDay: Long, zoneId: String): Flow<DailyChartWindow> =
+		savedLocationMetrics.chartChanges().map {
+			savedLocationMetrics.chartSnapshot {
+				val history = savedLocationMetrics.chartHistory()
+				val rows = dailySummaryDao.getBetween(fromDay, toDay)
+				val saved = rows.associateBy { it.dateEpochDay }
+				var available = true
+				val measured = try {
+					savedLocationMetrics.readDayMetrics(fromDay, toDay, ZoneId.of(zoneId), history) {
+						available = false
+					}
+				} catch (cancelled: CancellationException) {
+					throw cancelled
+				} catch (_: Exception) {
+					available = false
+					null
+				}
+				val days = mergeDays(fromDay, toDay, saved, measured)
+				// Keep damaged days even if measuredDay omits a gap-only row.
+				val gaps = measured.orEmpty().filterValues { it.partial }.keys
+				DailyChartWindow(history, days, available && (days.isNotEmpty() || measured.isNullOrEmpty()),
+					gaps)
+			}
+		}
 
 	override fun observeToday(): Flow<DailySummary?> {
 		val today = LocalDate.now().toEpochDay()
@@ -61,6 +99,14 @@ class DefaultDailySummaryRepository @Inject constructor(
 		val measured = try { savedLocationMetrics.readDays(fromDay, toDay, zone) }
 		catch (cancelled: CancellationException) { throw cancelled }
 		catch (_: Exception) { null }
+		return mergeDays(fromDay, toDay, saved, measured)
+	}
+
+	private fun mergeDays(
+		fromDay: Long, toDay: Long,
+		saved: Map<Long, com.adsamcik.tracker.shared.base.database.data.DailySummaryEntity>,
+		measured: Map<Long, SavedLocationDayMetrics>?,
+	): List<DailySummary> {
 		return (saved.keys + measured.orEmpty().keys).filter { it in fromDay..toDay }.sorted().mapNotNull { day ->
 			measuredDay(day, saved[day], measured?.get(day), measured == null)
 		}

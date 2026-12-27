@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Λεπτομέρεια καταγραφής</string>
+    <string name="fidelity_sources">Ανά πηγή</string>
+    <string name="fidelity_overview">Επισκόπηση</string>
+    <string name="fidelity_main">Κύριες αλλαγές</string>
+    <string name="fidelity_detailed">Αναλυτική</string>
+    <string name="fidelity_finest">Μέγιστη λεπτομέρεια</string>
+    <string name="fidelity_passive">Λήψη αλλαγών</string>
+    <string name="fidelity_regular">Περιστασιακοί έλεγχοι</string>
+    <string name="fidelity_frequent">Συχνότεροι έλεγχοι</string>
+    <string name="fidelity_inherit">Χρήση προεπιλογής</string>
+    <string name="fidelity_when_enabled">Όταν ενεργοποιηθεί</string>
+    <string name="fidelity_preview">Αποθηκευμένα αιτήματα · μόνο προεπισκόπηση</string>
+    <string name="fidelity_limited">Πιθανός περιορισμός</string>
+    <string name="fidelity_unavailable">Μη διαθέσιμο</string>
+    <string name="fidelity_saving">Αποθήκευση…</string>
+    <string name="fidelity_adopt">Αντικαθιστά τα προσαρμοσμένα διαστήματα. Διατηρούνται οι πηγές, η πρόσβαση, οι ειδικές ρυθμίσεις και τα φίλτρα ακρίβειας.</string>
+    <string name="fidelity_hint">Στις διαδρομές οι τρεις πρώτες επιλογές μπορεί να αυξηθούν σε «%1$s».</string>
+    <string name="fidelity_steps">Προτίμηση ενημέρωσης βημάτων. Ο τρόπος μέτρησης παραμένει ίδιος.</string>
+    <string name="fidelity_first_steps">Η αλλαγή μπορεί να φέρει συχνότερες ενημερώσεις βημάτων.</string>
+    <string name="fidelity_radio">Στις διαδρομές μπορεί να ζητηθούν επιπλέον έλεγχοι ακόμη και κατά τη λήψη αλλαγών.</string>
+    <string name="fidelity_spacing">Αντικαθιστά τα διαστήματα χρόνου και απόστασης στη διαδρομή. Διατηρούνται η πρόσβαση και τα όρια ακρίβειας.</string>
+    <string name="fidelity_direct">Άμεσος μετρητής βημάτων</string>
+    <string name="fidelity_efficient">Πιο αραιά</string>
+    <string name="fidelity_responsive">Γρήγορη απόκριση</string>
+</resources>

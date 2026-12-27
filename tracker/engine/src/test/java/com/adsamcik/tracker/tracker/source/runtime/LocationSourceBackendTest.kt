@@ -146,6 +146,31 @@ class LocationSourceBackendTest {
 		assertFalse(backend.hasRetainedRegistration)
 	}
 
+	@Test
+	@Config(sdk = [28])
+	@Suppress("DEPRECATION")
+	fun `framework callbacks on pre R devices keep the listener without manufacturing fixes`() = runTest {
+		var captured: LocationListener? = null
+		var removed: LocationListener? = null
+		var fixes = 0
+		val backend = FrameworkLocationSourceBackend(FrameworkLocationBackendOperations(
+			isProviderEnabled = { it == LocationManager.NETWORK_PROVIDER },
+			requestUpdates = { _, _, _, listener -> captured = listener },
+			removeUpdates = { removed = it },
+		))
+		val plan = locationPlan(LocationBackend.FRAMEWORK)
+		assertEquals(LocationBackendStartOutcome.STARTED, backend.start(plan) { fixes += it.size })
+		val listener = requireNotNull(captured)
+		val provider = LocationManager.NETWORK_PROVIDER
+		listener.onProviderDisabled(provider)
+		listener.onStatusChanged(provider, android.location.LocationProvider.TEMPORARILY_UNAVAILABLE, android.os.Bundle())
+		listener.onProviderEnabled(provider)
+		assertEquals(0, fixes)
+		assertTrue(backend.hasRetainedRegistration)
+		assertEquals(RegistrationRemovalOutcome.REMOVED, backend.stop())
+		assertSame(listener, removed)
+	}
+
 	private fun locationPlan(backend: LocationBackend) = LocationPlan(
 		revision = 1L,
 		backend = backend,

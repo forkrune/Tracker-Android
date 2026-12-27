@@ -1,5 +1,13 @@
 package com.adsamcik.tracker.app.settings.tracking
 
+import android.icu.text.MeasureFormat
+import android.icu.util.Measure
+import android.icu.util.MeasureUnit
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import com.adsamcik.tracker.shared.preferences.tracking.TrackingSourceComponent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -42,17 +50,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 import com.adsamcik.tracker.R
-import com.adsamcik.tracker.app.common.ui.BatteryImpact
-import com.adsamcik.tracker.app.common.ui.BatteryImpactIndicator
 import com.adsamcik.tracker.app.settings.TrackingSettingsUiState
 import com.adsamcik.tracker.shared.preferences.tracking.SourceCollectionFrequency
-import com.adsamcik.tracker.tracker.source.battery.BatteryImpactEstimate
-import com.adsamcik.tracker.tracker.source.battery.EstimateConfidence
-import com.adsamcik.tracker.tracker.source.battery.EstimateTarget
-import com.adsamcik.tracker.tracker.source.battery.ImpactLevel
 import com.adsamcik.tracker.tracker.source.coordinator.EffectiveSourceState
 import com.adsamcik.tracker.tracker.source.coordinator.EffectiveSourceStatus
 import com.adsamcik.tracker.tracker.source.model.SourceKind
+import com.adsamcik.tracker.tracker.source.model.SourceDegradedReason
+import com.adsamcik.tracker.tracker.source.model.LocationMode
+import com.adsamcik.tracker.tracker.api.AmbientTrackingSource
 import com.adsamcik.tracker.tracker.source.model.SourcePlan
 import com.adsamcik.tracker.tracker.source.model.ActivityMode
 import com.adsamcik.tracker.tracker.source.model.ActivityPlan
@@ -62,115 +67,36 @@ import com.adsamcik.tracker.tracker.source.model.PressurePlan
 import com.adsamcik.tracker.tracker.source.model.StepsPlan
 import com.adsamcik.tracker.tracker.source.model.WifiMode
 import com.adsamcik.tracker.tracker.source.model.WifiPlan
-import java.util.Locale
 
-@Composable
-internal fun BatteryEstimateCard(
-	estimate: BatteryImpactEstimate,
-	modifier: Modifier = Modifier,
-) {
-	var detailsExpanded by remember { mutableStateOf(false) }
-	Card(
-		modifier = modifier
-			.fillMaxWidth()
-			.padding(horizontal = 16.dp, vertical = 8.dp)
-			.testTag("batteryEstimateCard"),
-		colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-	) {
-		Column(
-			modifier = Modifier.padding(16.dp),
-			verticalArrangement = Arrangement.spacedBy(8.dp),
-		) {
-			Text(
-				text = stringResource(R.string.settings_battery_estimate_title),
-				style = MaterialTheme.typography.titleMedium,
-			)
-			BatteryImpactIndicator(impact = estimate.level.toUiImpact())
-			Text(
-				text = stringResource(R.string.settings_battery_estimate_summary),
-				style = MaterialTheme.typography.bodySmall,
-				color = MaterialTheme.colorScheme.onSurfaceVariant,
-			)
-			TextButton(onClick = { detailsExpanded = !detailsExpanded }) {
-				Text(
-					text = stringResource(
-						if (detailsExpanded) R.string.settings_battery_estimate_hide_details
-						else R.string.settings_battery_estimate_show_details,
-					),
-				)
-			}
-			if (detailsExpanded) {
-				Text(
-					text = stringResource(
-						R.string.settings_battery_confidence,
-						estimate.confidence.displayName(),
-					),
-					style = MaterialTheme.typography.bodyMedium,
-				)
-				val drivers = estimate.dominantDrivers.joinToString { driver ->
-					driver.name.humanize()
-				}
-				if (drivers.isNotBlank()) {
-					Text(
-						text = stringResource(R.string.settings_battery_drivers, drivers),
-						style = MaterialTheme.typography.bodySmall,
-						color = MaterialTheme.colorScheme.onSurfaceVariant,
-					)
-				}
-				estimate.comparisonBaselineId?.let { baseline ->
-					Text(
-						text = stringResource(R.string.settings_battery_comparison, baseline.humanize()),
-						style = MaterialTheme.typography.bodySmall,
-						color = MaterialTheme.colorScheme.onSurfaceVariant,
-					)
-				}
-				val range = estimate.estimatedPercentPerHour
-				Text(
-					text = if (range == null) {
-						stringResource(R.string.settings_battery_generic_prior)
-					} else {
-						when (estimate.estimateTarget) {
-							EstimateTarget.OBSERVED_TOTAL_DEVICE_DRAIN -> stringResource(
-								R.string.settings_battery_observed_range,
-								range.start,
-								range.endInclusive,
-							)
-							EstimateTarget.ESTIMATED_INCREMENTAL_TRACKER_DRAIN -> stringResource(
-								R.string.settings_battery_incremental_range,
-								range.start,
-								range.endInclusive,
-							)
-							EstimateTarget.QUALITATIVE_RELATIVE_TRACKER_IMPACT -> stringResource(
-								R.string.settings_battery_relative_range,
-								range.start,
-								range.endInclusive,
-							)
-						}
-					},
-					style = MaterialTheme.typography.bodySmall,
-					color = MaterialTheme.colorScheme.onSurfaceVariant,
-				)
-				Text(
-					text = stringResource(R.string.settings_battery_platform_caveat),
-					style = MaterialTheme.typography.bodySmall,
-					color = MaterialTheme.colorScheme.onSurfaceVariant,
-				)
-				val assumptions = estimate.assumptions.joinToString { assumption -> assumption.code.humanize() }
-				if (assumptions.isNotBlank()) {
-					Text(
-						text = stringResource(R.string.settings_battery_assumptions, assumptions),
-						style = MaterialTheme.typography.bodySmall,
-						color = MaterialTheme.colorScheme.onSurfaceVariant,
-					)
-				}
-			}
-		}
-	}
+internal val TrackingSettingsUiState.canDescribePreview: Boolean
+    get() = isLoaded && sourcePolicyAvailable && (sourcePolicyRevision ?: 0L) > 0L &&
+        !settingsEditPending && !settingsSaveFailed && !locationSettingsSaveFailed &&
+        sourcePolicyReconciliationDebt == null && !turnOffTrackingInProgress && !trackingTurnedOff &&
+        !turnOffTrackingFailed && !resumeTrackingInProgress && !resumeTrackingFailed
+
+internal val TrackingSettingsUiState.needsPreviewAttention: Boolean
+    get() = canDescribePreview && sourceStatuses.values.any { status ->
+        val stepsReady = status.source == SourceKind.STEPS &&
+            ambientSourceAvailability[AmbientTrackingSource.STEPS]?.isOperational == true
+        !stepsReady && status.previewConstraint() != null
+    }
+
+private val EffectiveSourceStatus.disabledLocationFloor: Boolean
+    get() = source == SourceKind.LOCATION && effectiveMode == LocationMode.DISABLED.name &&
+        SourceDegradedReason.DEMAND_FLOOR_UNSATISFIED.name in reasonCodes
+
+/** Preview constraints have no originating run. Ignore every revision-bearing result. */
+internal fun EffectiveSourceStatus.previewConstraint(): Int? {
+    if (desiredRevision != null || appliedRevision != null) return null
+    if (disabledLocationFloor && state == EffectiveSourceState.DEGRADED) return R.string.fidelity_unavailable
+    return when (state) {
+        EffectiveSourceState.BLOCKED -> R.string.fidelity_unavailable
+        EffectiveSourceState.DEGRADED -> R.string.fidelity_limited
+        else -> null
+    }
 }
 
 @Composable
-// Keep the finite source-status labels and their matching telemetry presentation together.
-@Suppress("CyclomaticComplexMethod", "LongMethod")
 internal fun EffectiveTrackingStatusCard(
 	uiState: TrackingSettingsUiState,
 	modifier: Modifier = Modifier,
@@ -181,73 +107,47 @@ internal fun EffectiveTrackingStatusCard(
 			.padding(horizontal = 16.dp, vertical = 8.dp)
 			.testTag("effectiveTrackingStatus"),
 		colors = CardDefaults.cardColors(
-			containerColor = if (uiState.runtimeFailureCode == null) {
-				MaterialTheme.colorScheme.secondaryContainer
-			} else {
-				MaterialTheme.colorScheme.errorContainer
-			},
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
 		),
 	) {
 		Column(
 			modifier = Modifier.padding(16.dp),
 			verticalArrangement = Arrangement.spacedBy(8.dp),
 		) {
+            if (uiState.canDescribePreview) {
+                Text(stringResource(R.string.fidelity_preview), style = MaterialTheme.typography.titleMedium)
+                uiState.sourceStatuses.values.sortedBy { it.source.ordinal }.forEach { status ->
+                    val message = status.previewConstraint() ?: return@forEach
+                    val source = TrackingSourceComponent.fromStableCode(status.source.stableCode)
+                    val title = if (status.source == SourceKind.STEPS) stringResource(R.string.fidelity_direct)
+                        else source.sourceTitle()
+                    Text(pairLabel(title, stringResource(message)), style = MaterialTheme.typography.bodyMedium)
+                    if (status.disabledLocationFloor && uiState.locationProfileVersion == null) {
+                        Text(pairLabel(stringResource(R.string.settings_advanced_source_controls_title),
+                            stringResource(com.adsamcik.tracker.tracker.R.string.settings_tracking_min_time_title)),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            // Process-wide counters retain their own scope, independent of trip or preview state.
+			val metrics = uiState.runtimeTelemetry
 			Text(
-				text = stringResource(R.string.settings_effective_status_title),
-				style = MaterialTheme.typography.titleMedium,
+				text = stringResource(R.string.settings_runtime_telemetry_title),
+				style = MaterialTheme.typography.labelLarge,
 			)
 			Text(
-				text = if (uiState.trackingActive) {
-					stringResource(
-						R.string.settings_effective_status_running,
-						uiState.desiredPlanRevision?.toString() ?: "–",
-						uiState.appliedPlanRevision?.toString() ?: "–",
-					)
-				} else {
-					stringResource(R.string.settings_effective_status_idle)
-				},
-				style = MaterialTheme.typography.bodyMedium,
+				text = stringResource(
+					R.string.settings_runtime_telemetry_summary,
+					metrics.projectedEventCount,
+					metrics.planRevisionCount,
+					metrics.trackingFrameCount,
+					metrics.trackingFrameWakeLockNanos / 1_000_000L,
+					metrics.sourceTimerWakeupCount,
+					metrics.sourceTimerRequestCount,
+				),
+				style = MaterialTheme.typography.bodySmall,
+				color = MaterialTheme.colorScheme.onSecondaryContainer,
 			)
-			uiState.sourceStatuses.values
-				.filter { status ->
-					uiState.trackingActive && status.requestedFrequency != SourceCollectionFrequency.OFF ||
-						status.state in setOf(
-							EffectiveSourceState.BLOCKED,
-							EffectiveSourceState.DEGRADED,
-							EffectiveSourceState.FAILED,
-						)
-				}
-				.sortedBy { it.source.ordinal }
-				.forEach { status ->
-					Text(
-						text =
-							"${status.source.displayName()}: " +
-								(status.requestedBalanceLevel?.let { locationBalanceLabel(it) }
-									?: status.requestedFrequency.displayName()) + " → " +
-								status.effectiveDescription(),
-						style = MaterialTheme.typography.bodySmall,
-					)
-				}
-			if (uiState.trackingActive) {
-				val metrics = uiState.runtimeTelemetry
-				Text(
-					text = stringResource(R.string.settings_runtime_telemetry_title),
-					style = MaterialTheme.typography.labelLarge,
-				)
-				Text(
-					text = stringResource(
-						R.string.settings_runtime_telemetry_summary,
-						metrics.projectedEventCount,
-						metrics.planRevisionCount,
-						metrics.trackingFrameCount,
-						metrics.trackingFrameWakeLockNanos / 1_000_000L,
-						metrics.sourceTimerWakeupCount,
-						metrics.sourceTimerRequestCount,
-					),
-					style = MaterialTheme.typography.bodySmall,
-					color = MaterialTheme.colorScheme.onSecondaryContainer,
-				)
-			}
 		}
 	}
 }
@@ -310,13 +210,11 @@ internal fun SourceFrequencySettingsItem(
 				style = MaterialTheme.typography.bodySmall,
 				color = MaterialTheme.colorScheme.onSurfaceVariant,
 			)
-			FlowRow(
-				horizontalArrangement = Arrangement.spacedBy(6.dp),
-				verticalArrangement = Arrangement.spacedBy(6.dp),
-			) {
-				val badges = plan?.cadenceBadges()
-					?: listOf(stringResource(R.string.settings_source_cadence_unavailable))
-				badges.forEach { label -> CadenceBadge(label) }
+            if (plan != null) FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                plan.cadenceBadges().forEach { label -> CadenceBadge(label) }
 			}
 		}
 	}
@@ -326,7 +224,7 @@ internal fun SourceFrequencySettingsItem(
 			title = { Text(stringResource(R.string.settings_source_frequency_dialog, title)) },
 			text = {
 				Column(
-					modifier = Modifier.selectableGroup(),
+                    modifier = Modifier.verticalScroll(rememberScrollState()).selectableGroup(),
 					verticalArrangement = Arrangement.spacedBy(6.dp),
 				) {
 					SourceCollectionFrequency.entries.forEach { option ->
@@ -345,11 +243,11 @@ internal fun SourceFrequencySettingsItem(
 										selected = option == frequency,
 										role = Role.RadioButton,
 										onClick = {
-										onFrequencySelected(option)
+                                        if (option != frequency) onFrequencySelected(option)
 										dialogOpen = false
 										},
 									)
-									.padding(horizontal = 10.dp, vertical = 10.dp),
+                                    .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 10.dp),
 								verticalAlignment = Alignment.CenterVertically,
 							) {
 								RadioButton(selected = option == frequency, onClick = null)
@@ -558,64 +456,27 @@ private fun SourcePlan.cadenceDescription(): String = when (this) {
 	}
 }
 
-private fun Long.cadenceDuration(): String = when {
-	this < 1_000L -> "${(this / 100L) / 10.0} sec"
-	this < 60_000L -> "${this / 1_000L} sec"
-	this % 60_000L == 0L -> "${this / 60_000L} min"
-	else -> "${this / 1_000L} sec"
+@Composable
+private fun cadenceMeasure(amount: Number, unit: MeasureUnit): String {
+    val locale = LocalConfiguration.current.locales[0]
+    val formatter = remember(locale) { MeasureFormat.getInstance(locale, MeasureFormat.FormatWidth.SHORT) }
+    return formatter.format(Measure(amount, unit))
 }
 
-private fun Float.cadenceDistance(): String = if (this % 1f == 0f) {
-	"${toInt()} m"
+@Composable
+private fun Long.cadenceDuration(): String = if (this >= 60_000L && this % 60_000L == 0L) {
+    cadenceMeasure(this / 60_000L, MeasureUnit.MINUTE)
 } else {
-	"$this m"
+    cadenceMeasure(this / 1_000.0, MeasureUnit.SECOND)
 }
 
-private fun EffectiveSourceStatus.effectiveDescription(): String {
-	val stateText = state.name.humanize()
-	val reasons = reasonCodes.joinToString { it.humanize() }
-	return buildString {
-		append(stateText)
-		if (effectiveMode != requestedMode && state != EffectiveSourceState.DISABLED) {
-			append(" (")
-			append(effectiveMode.humanize())
-			append(")")
-		}
-		if (reasons.isNotBlank()) {
-			append(": ")
-			append(reasons)
-		}
-	}
-}
+@Composable
+private fun Float.cadenceDistance(): String = cadenceMeasure(this, MeasureUnit.METER)
 
-private fun SourceCollectionFrequency.displayName(): String = when (this) {
-	SourceCollectionFrequency.OFF -> "Off"
-	SourceCollectionFrequency.BATTERY_SAVER -> "Efficient"
-	SourceCollectionFrequency.BALANCED -> "Balanced"
-	SourceCollectionFrequency.RESPONSIVE -> "Responsive"
-}
-
-private fun SourceKind.displayName(): String = when (this) {
-	SourceKind.LOCATION -> "Location"
-	SourceKind.ACTIVITY -> "Activity"
-	SourceKind.STEPS -> "Steps"
-	SourceKind.PRESSURE -> "Pressure"
-	SourceKind.WIFI -> "Wi-Fi"
-	SourceKind.CELL -> "Cell"
-}
-
-private fun EstimateConfidence.displayName(): String = when (this) {
-	EstimateConfidence.LOW -> "Low"
-	EstimateConfidence.MEDIUM -> "Medium"
-	EstimateConfidence.HIGHER -> "Higher"
-}
-
-private fun ImpactLevel.toUiImpact(): BatteryImpact = when (this) {
-	ImpactLevel.LOW -> BatteryImpact.LOW
-	ImpactLevel.MODERATE -> BatteryImpact.MODERATE
-	ImpactLevel.HIGH -> BatteryImpact.HIGH
-}
-
-private fun String.humanize(): String = lowercase(Locale.ROOT)
-	.replace('_', ' ')
-	.replaceFirstChar { character -> character.titlecase(Locale.ROOT) }
+@Composable
+private fun SourceCollectionFrequency.displayName(): String = stringResource(when (this) {
+    SourceCollectionFrequency.OFF -> R.string.switch_state_off
+    SourceCollectionFrequency.BATTERY_SAVER -> R.string.fidelity_efficient
+    SourceCollectionFrequency.BALANCED -> R.string.tracking_preset_balanced_name
+    SourceCollectionFrequency.RESPONSIVE -> R.string.fidelity_responsive
+})

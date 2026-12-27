@@ -90,7 +90,7 @@ class LocationSourceRuntime @Inject internal constructor(
 	@Volatile
 	private var cutoffElapsedNanos: Long? = null
 	private var metrics = RuntimeAdmissionMetrics()
-	private var callbackOfferFailureCoverage = LocationCallbackFailureCoverage()
+	private var gaps = LocationGapLedger(metrics)
 	private var terminalStopAck: SourceStopAck? = null
 	private var terminalStopCutoff: SessionCutoff? = null
 	private var retainedRetirementAck: SourceStopAck? = null
@@ -104,7 +104,24 @@ class LocationSourceRuntime @Inject internal constructor(
 		onBufferOverflow = BufferOverflow.DROP_OLDEST,
 	)
 	internal val uiLocationEvents: SharedFlow<UiLocationEvent> = uiEvents.asSharedFlow()
-	internal fun prepareUiLease() { uiEvents.tryEmit(UiLocationEvent.Ready) }
+	// SharedLocationSourceController serializes lease mutations. A provider can call back
+	// synchronously before the collector subscribes, so subscriptionCount is insufficient.
+	@Volatile
+	private var uiLeaseEpoch: Any? = null
+
+	internal fun prepareUiLease() {
+		synchronized(callbackLock) {
+			if (uiLeaseEpoch == null) uiLeaseEpoch = Any()
+			uiEvents.tryEmit(UiLocationEvent.Ready)
+		}
+	}
+
+	internal fun finishDurableUiReplay() {
+		synchronized(callbackLock) {
+			uiLeaseEpoch = null
+			uiEvents.tryEmit(UiLocationEvent.Ready)
+		}
+	}
 	internal fun failUiLeases() { uiEvents.tryEmit(UiLocationEvent.Unavailable) }
 	internal fun uiPermissionGranted(): Boolean = hasCurrentLocationPermission()
 	internal fun uiProviderAvailable(): Boolean = synchronized(callbackLock) {
@@ -365,8 +382,7 @@ class LocationSourceRuntime @Inject internal constructor(
 		if (!canSettleCachedSessionDrain(previous, cutoff) || !isCachedSessionProviderSettled()) {
 			return previous
 		}
-		if (callbackOfferFailureCoverage.unaccountedRanges(processedCallbackSequence.value,
-			previous.callbackEntryBarrierSequence).isNotEmpty()) {
+		if (!gaps.accountedThrough(previous.callbackEntryBarrierSequence)) {
 			return previous
 		}
 		val admission = metrics.snapshot()
@@ -430,17 +446,18 @@ class LocationSourceRuntime @Inject internal constructor(
 		val activeRegistration = registration ?: return@withLock unavailableAck(cutoff)
 		val barrier = synchronized(callbackLock) {
 			if (!acceptingCallbacks) return@withLock unavailableAck(cutoff)
-			// Freeze only the prefix to drain. Background callbacks keep entering the same FIFO.
-			callbackEntrySequence
+			// Freeze physical evidence under the same lock as FIFO entry. Run membership
+			// is a separate question when one registration serves multiple purposes.
+			callbackEntrySequence.also { gaps.beginPrefix(it) }
 		}
-		run {
+		try {
 			val remainingMs = ((cutoff.deadlineElapsedRealtimeNanos - SystemClock.elapsedRealtimeNanos()) /
 				LOCATION_NANOS_PER_MILLISECOND).coerceAtLeast(1L)
 			var drained = false
 			val boundaryPublished = TrackingPerformanceTrace.measure(Phase.LOCATION_SHARED_PREFIX) {
 				withTimeoutOrNull(remainingMs) {
 					processedCallbackSequence.first { processed ->
-						callbackOfferFailureCoverage.unaccountedRanges(processed, barrier).isEmpty()
+						gaps.prefixComplete(processed, barrier)
 					}
 					drained = true
 					runCatchingNonCancellation {
@@ -448,7 +465,7 @@ class LocationSourceRuntime @Inject internal constructor(
 					}.getOrDefault(false)
 				}
 			}
-			val admission = metrics.snapshot()
+			val admission = gaps.prefixSnapshot()
 			SourceStopAck(
 				source = source,
 				sourceInstanceId = SourceInstanceId(activeRegistration.state.sourceInstanceId),
@@ -470,6 +487,8 @@ class LocationSourceRuntime @Inject internal constructor(
 					false -> SourceStopStatus.PARTIAL_UNOBSERVABLE
 				},
 			)
+		} finally {
+			gaps.endPrefix()
 		}
 	}
 
@@ -727,7 +746,7 @@ class LocationSourceRuntime @Inject internal constructor(
 		processedCallbackSequence.value = 0L
 		cutoffElapsedNanos = null
 		metrics = RuntimeAdmissionMetrics()
-		callbackOfferFailureCoverage = LocationCallbackFailureCoverage()
+		gaps = LocationGapLedger(metrics)
 		// Provider start is apply-then-report: bind the explicit attempt before the call so a
 		// throwing or partially failed publication remains exactly claim-addressable.
 		ownerClaim = claim
@@ -999,23 +1018,8 @@ class LocationSourceRuntime @Inject internal constructor(
 		} else {
 			true
 		}
-		val unaccountedTail = callbackOfferFailureCoverage.unaccountedRanges(
-			processedCallbackSequence.value,
-			barrier,
-		)
-		unaccountedTail.forEach { unresolved ->
-			metrics.recordFailure(
-				unresolved.first,
-				unresolved.last,
-				if (actorSettledBeforeDeadline) {
-					RuntimeGapClassification.ADMISSION_FAILED
-				} else {
-					RuntimeGapClassification.DRAIN_TIMED_OUT
-				},
-			)
-			callbackOfferFailureCoverage.record(unresolved)
-		}
-		val drainComplete = actorSettledBeforeDeadline && unaccountedTail.isEmpty()
+		val unprocessed = gaps.closeTail(barrier, actorSettledBeforeDeadline)
+		val drainComplete = actorSettledBeforeDeadline && !unprocessed
 		val admission = metrics.snapshot()
 		val ack = SourceStopAck(
 			source = source,
@@ -1374,9 +1378,14 @@ class LocationSourceRuntime @Inject internal constructor(
 	}
 
 	private fun onLocationBatch(callbackGeneration: LocationCallbackToken, locations: List<Location>) {
+		val lease = uiLeaseEpoch
 		if (locations.isEmpty()) return
 		if (!hasCurrentLocationPermission()) {
-			uiEvents.tryEmit(UiLocationEvent.Unavailable)
+			synchronized(callbackLock) {
+				if (lease != null && lease === uiLeaseEpoch && callbackToken === callbackGeneration) {
+					uiEvents.tryEmit(UiLocationEvent.Unavailable)
+				}
+			}
 			return
 		}
 		val receivedElapsed = SystemClock.elapsedRealtimeNanos()
@@ -1385,8 +1394,13 @@ class LocationSourceRuntime @Inject internal constructor(
 			val context = callbackContext
 			val pendingContext = callbackContextRefresh
 			if ((!acceptingCallbacks && pendingContext == null) || callbackToken !== callbackGeneration ||
-                context == null) return
-			locations.forEach { location -> uiEvents.tryEmit(UiLocationEvent.Fix(Location(location))) }
+				context == null) return
+			if (lease != null && lease === uiLeaseEpoch) {
+				for (location in locations) {
+					if (lease !== uiLeaseEpoch) break
+					uiEvents.tryEmit(UiLocationEvent.Fix(Location(location)))
+				}
+			}
 			val callbackSequence = ++callbackEntrySequence
 			val outcome = queue?.offer(
 				RawLocationBatch(
@@ -1406,15 +1420,11 @@ class LocationSourceRuntime @Inject internal constructor(
 
 	private fun recordCallbackOfferFailure(outcome: LocationLaneOffer, callbackSequence: Long) {
 		if (outcome != LocationLaneOffer.ACCEPTED) {
-			metrics.recordFailure(
-				callbackSequence,
-				classification = if (outcome == LocationLaneOffer.CAPACITY_EXHAUSTED) {
-					RuntimeGapClassification.CALLBACK_BUFFER_OVERFLOW
-				} else {
-					RuntimeGapClassification.ADMISSION_FAILED
-				},
-			)
-			callbackOfferFailureCoverage.record(callbackSequence..callbackSequence)
+			gaps.reject(callbackSequence, if (outcome == LocationLaneOffer.CAPACITY_EXHAUSTED) {
+				RuntimeGapClassification.CALLBACK_BUFFER_OVERFLOW
+			} else {
+				RuntimeGapClassification.ADMISSION_FAILED
+			})
 		}
 	}
 
@@ -1424,14 +1434,8 @@ class LocationSourceRuntime @Inject internal constructor(
 		batches.consume { batch ->
 			try {
 				admitLocationBatch(batch)
-			} catch (cancelled: CancellationException) {
-				throw cancelled
-			} catch (fatal: Error) {
-				metrics.recordFailure(batch.callbackSequence)
-				throw fatal
-			} catch (_: Exception) {
-				metrics.recordFailure(batch.callbackSequence)
 			} finally {
+				gaps.finish(batch.callbackSequence)
 				processedCallbackSequence.value = maxOf(
 					processedCallbackSequence.value,
 					batch.callbackSequence,
@@ -1448,15 +1452,31 @@ class LocationSourceRuntime @Inject internal constructor(
 		var gapRecorded = false
 		fun recordGapOnce() {
 			if (!gapRecorded) {
-				metrics.recordFailure(batch.callbackSequence)
+				gaps.fail(batch.callbackSequence)
 				gapRecorded = true
 			}
 		}
-		val resolvedBatch = batch.contextsAfterRefresh?.await()?.let { batch.copy(contexts = it) } ?: batch
-		val partition = partitionLocationContexts(resolvedBatch)
-		if (partition.unattributedCount > 0) recordGapOnce()
-		for ((context, locations) in partition.groups) {
-			admitLocationContextBatch(batch, context, locations, ::recordGapOnce)
+		try {
+			val contexts = batch.contextsAfterRefresh?.await()
+			if (contexts != null && contexts.isEmpty()) {
+				// The refresh did not publish. Never fall back to the pre-refresh authorization.
+				recordGapOnce()
+				return
+			}
+			val resolvedBatch = if (contexts == null) batch else batch.copy(contexts = contexts)
+			val partition = partitionLocationContexts(resolvedBatch)
+			if (partition.unattributedCount > 0) recordGapOnce()
+			for ((context, locations) in partition.groups) {
+				admitLocationContextBatch(batch, context, locations, ::recordGapOnce)
+			}
+		} catch (cancelled: CancellationException) {
+			recordGapOnce()
+			throw cancelled
+		} catch (fatal: Error) {
+			recordGapOnce()
+			throw fatal
+		} catch (_: Exception) {
+			recordGapOnce()
 		}
 	}
 
@@ -1490,7 +1510,7 @@ class LocationSourceRuntime @Inject internal constructor(
 					approximate = context.approximate,
 				)
 				val handoff = context.sink.admit(delivery)
-				if (completeLocationAdmission(handoff, recordGapOnce)) return
+				if (completeLocationAdmission(batch.callbackSequence, handoff, recordGapOnce)) return
 				val retryDelay = locationAdmissionRetryDelayMs(retryIndex)
 				if (retryDelay == null) {
 					recordGapOnce()
@@ -1501,7 +1521,6 @@ class LocationSourceRuntime @Inject internal constructor(
 				delay(retryDelay)
 			}
 		} catch (cancelled: CancellationException) {
-			recordGapOnce()
 			throw cancelled
 		} catch (_: Exception) {
 			recordGapOnce()
@@ -1509,13 +1528,14 @@ class LocationSourceRuntime @Inject internal constructor(
 	}
 
 	private fun completeLocationAdmission(
+		callback: Long,
 		handoff: SourceDeliveryAdmissionHandoff, recordGapOnce: () -> Unit,
 	): Boolean {
 		when (handoff) {
 			is SourceDeliveryAdmissionHandoff.Durable ->
-				recordLocationAdmission(handoff.admissionOrdinals, handoff.lastSourceSequence, recordGapOnce)
+				recordLocationAdmission(callback, handoff.admissionOrdinals, handoff.lastSourceSequence, recordGapOnce)
 			is SourceDeliveryAdmissionHandoff.Duplicate ->
-				recordLocationAdmission(handoff.existingAdmissionOrdinals, handoff.lastSourceSequence, recordGapOnce)
+				recordLocationAdmission(callback, handoff.existingAdmissionOrdinals, handoff.lastSourceSequence, recordGapOnce)
 			is SourceDeliveryAdmissionHandoff.SessionCutoff -> {
 				// Location does not reinterpret an already-composed atomic delivery here.
 				recordGapOnce()
@@ -1528,11 +1548,12 @@ class LocationSourceRuntime @Inject internal constructor(
 	}
 
 	private fun recordLocationAdmission(
+		callback: Long,
 		ordinals: List<Long>, lastSourceSequence: Long?, recordGapOnce: () -> Unit,
 	) {
 		val lastOrdinal = ordinals.maxOrNull()
 		val sequence = lastSourceSequence?.takeIf { it >= 0L }
-		if (lastOrdinal != null && sequence != null) metrics.recordDurable(sequence, lastOrdinal)
+		if (lastOrdinal != null && sequence != null) gaps.durable(callback, sequence, lastOrdinal)
 		else recordGapOnce()
 	}
 
@@ -1606,26 +1627,115 @@ class LocationSourceRuntime @Inject internal constructor(
 	}
 }
 
-/** Compact coverage for callback offers rejected before the actor can process their sequence. */
+/**
+ * One ledger per physical generation. Only the FIFO reader moves finishedThrough.
+ * An earlier poison gap cannot satisfy a live prefix while a sink still owns that callback.
+ * Tail claims survive a timed-out join, so a late cancellation cannot claim them a second time.
+ * No provider, sink, flow publication or suspension occurs inside this monitor.
+ */
+private class LocationGapLedger(private val metrics: RuntimeAdmissionMetrics) {
+	private val rejected = LocationCallbackFailureCoverage()
+	private val counted = LocationCallbackFailureCoverage()
+	private var finishedThrough = 0L
+	private var prefix: Pair<Long, RuntimeAdmissionMetrics>? = null
+
+	// At most one publisher under lifecycleMutex. Seed once, then mirror only the
+	// outstanding part of its FIFO prefix. No suspended consumer or extra delivery.
+	@Synchronized
+	fun beginPrefix(barrier: Long) {
+		check(prefix == null)
+		val saved = metrics.snapshot()
+		prefix = barrier to RuntimeAdmissionMetrics(
+			saved.lastDurablyAdmittedSequence, saved.lastAdmissionOrdinal, saved.failedAdmissionCount,
+			saved.unresolvedSequenceStart, saved.unresolvedSequenceEndInclusive, saved.gapClassifications,
+		)
+	}
+
+	@Synchronized
+	fun prefixSnapshot(): RuntimeAdmissionSnapshot = checkNotNull(prefix).second.snapshot()
+
+	@Synchronized
+	fun endPrefix() {
+		prefix = null
+	}
+
+	@Synchronized
+	fun durable(callback: Long, sequence: Long, ordinal: Long) {
+		metrics.recordDurable(sequence, ordinal)
+		val pending = prefix ?: return
+		if (callback <= pending.first) pending.second.recordDurable(sequence, ordinal)
+	}
+
+	@Synchronized
+	fun reject(sequence: Long, reason: RuntimeGapClassification) {
+		rejected.record(sequence..sequence)
+		claim(sequence..sequence, reason)
+	}
+
+	@Synchronized
+	fun fail(sequence: Long) {
+		claim(sequence..sequence, RuntimeGapClassification.ADMISSION_FAILED)
+	}
+
+	@Synchronized
+	fun finish(sequence: Long) {
+		finishedThrough = maxOf(finishedThrough, sequence)
+		rejected.discardThrough(finishedThrough)
+		counted.discardThrough(finishedThrough)
+	}
+
+	@Synchronized
+	fun prefixComplete(processed: Long, barrier: Long): Boolean =
+		rejected.unaccountedRanges(maxOf(processed, finishedThrough), barrier).isEmpty()
+
+	@Synchronized
+	fun accountedThrough(barrier: Long): Boolean =
+		counted.unaccountedRanges(finishedThrough, barrier).isEmpty()
+
+	@Synchronized
+	fun closeTail(barrier: Long, joined: Boolean): Boolean {
+		val unfinished = rejected.unaccountedRanges(finishedThrough, barrier)
+		val reason = if (joined) RuntimeGapClassification.ADMISSION_FAILED else RuntimeGapClassification.DRAIN_TIMED_OUT
+		unfinished.forEach { claim(it, reason) }
+		return unfinished.isNotEmpty()
+	}
+
+	private fun claim(range: LongRange, reason: RuntimeGapClassification) {
+		counted.unaccountedRanges(maxOf(finishedThrough, range.first - 1L), range.last).forEach { fresh ->
+			metrics.recordFailure(fresh.first, fresh.last, reason)
+			val pending = prefix
+			if (pending != null && fresh.first <= pending.first) {
+				pending.second.recordFailure(fresh.first, minOf(fresh.last, pending.first), reason)
+			}
+			counted.record(fresh)
+		}
+	}
+}
+
+/** Compact pending ranges. Access is serialized by the generation's ledger. */
 private class LocationCallbackFailureCoverage {
-	private val lock = Any()
 	private val ranges = mutableListOf<LongRange>()
+
+	fun discardThrough(sequence: Long) {
+		while (ranges.isNotEmpty() && ranges.first().last <= sequence) ranges.removeAt(0)
+		if (ranges.isNotEmpty() && ranges.first().first <= sequence) {
+			ranges[0] = (sequence + 1L)..ranges.first().last
+		}
+	}
 
 	fun record(range: LongRange) {
 		require(range.first >= 0L && range.first <= range.last)
-		synchronized(lock) {
-			val merged = mutableListOf<LongRange>()
-			(ranges + listOf(range)).sortedBy { it.first }.forEach { candidate ->
-				val previous = merged.lastOrNull()
-				if (previous == null || candidate.first > previous.last + 1L) {
-					merged.add(candidate)
-				} else {
-					merged[merged.lastIndex] = previous.first..maxOf(previous.last, candidate.last)
-				}
+		val merged = mutableListOf<LongRange>()
+		(ranges + listOf(range)).sortedBy { it.first }.forEach { candidate ->
+			val previous = merged.lastOrNull()
+			if (previous == null || candidate.first > previous.last + 1L) {
+				merged.add(candidate)
+			} else {
+				merged[merged.lastIndex] = previous.first..maxOf(previous.last, candidate.last)
 			}
-			ranges.clear()
-			ranges.addAll(merged)
 		}
+		ranges.clear()
+		ranges.addAll(merged)
 	}
 
 	fun unaccountedRanges(processedSequence: Long, barrierSequence: Long): List<LongRange> {
@@ -1633,9 +1743,8 @@ private class LocationCallbackFailureCoverage {
 		require(barrierSequence >= 0L)
 		var cursor = processedSequence + 1L
 		if (cursor > barrierSequence) return emptyList()
-		val accounted = synchronized(lock) { ranges.toList() }
 		return buildList {
-			accounted.forEach { range ->
+			ranges.forEach { range ->
 				if (range.last < cursor) return@forEach
 				if (range.first > barrierSequence) return@forEach
 				if (range.first > cursor) add(cursor..minOf(barrierSequence, range.first - 1L))

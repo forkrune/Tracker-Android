@@ -43,12 +43,16 @@ interface SourceEventRetentionProofDao {
 	/**
 	 * Deletes `source_event_retention_proof` rows matching the supplied scope. Query conditions
 	 * include `source_kind = :sourceKind`. Returns the affected row count.
+	 * The per-source ordinal is unique and non-null. The first excluded proof bounds the
+	 * entire older range. A missing boundary deletes nothing, as does a negative limit.
 	 */
 	@Query(
 		"DELETE FROM source_event_retention_proof " +
-			"WHERE source_kind = :sourceKind AND source_admission_ordinal NOT IN (" +
+			"WHERE source_kind = :sourceKind AND :maximumCount >= 0 " +
+			"AND source_admission_ordinal <= (" +
 			"SELECT source_admission_ordinal FROM source_event_retention_proof " +
-			"WHERE source_kind = :sourceKind ORDER BY source_admission_ordinal DESC LIMIT :maximumCount)",
+			"WHERE source_kind = :sourceKind ORDER BY source_admission_ordinal DESC " +
+			"LIMIT 1 OFFSET :maximumCount)",
 	)
 	suspend fun trimSourceToNewest(sourceKind: Int, maximumCount: Int): Int
 

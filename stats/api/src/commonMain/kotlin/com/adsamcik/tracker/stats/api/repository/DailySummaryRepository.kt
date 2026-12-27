@@ -17,7 +17,21 @@ data class DailySummary(
 	val distanceIsPartial: Boolean = false,
 )
 
+/** Room authority for a chart read or a newly visible Statistics owner. */
+data class ChartHistory(val epoch: Long, val retainedFromMs: Long?, val revision: Long)
+
+/** Partial rows remain useful, but cannot establish an empty history. */
+data class DailyChartWindow(
+	val history: ChartHistory,
+	val days: List<DailySummary>,
+	val available: Boolean,
+	val incompleteDays: Set<Long> = emptySet(),
+)
+
 interface DailySummaryRepository {
+	/** Wait for Room to mirror the durable boundary without opening a measurement scan. */
+	suspend fun awaitHistory(epoch: Long, retainedFromMs: Long?): ChartHistory
+	fun observeChartWindow(fromDay: Long, toDay: Long, zoneId: String): Flow<DailyChartWindow>
 	fun observeToday(): Flow<DailySummary?>
 	fun observeWeek(): Flow<List<DailySummary>>
 	suspend fun getBetween(fromDay: Long, toDay: Long): Either<StatsError, List<DailySummary>>

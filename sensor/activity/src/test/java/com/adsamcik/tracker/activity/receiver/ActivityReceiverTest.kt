@@ -14,6 +14,7 @@ import com.adsamcik.tracker.activity.api.backend.GmsActivityRecognitionBackend.C
 import com.adsamcik.tracker.activity.api.backend.GmsActivityRecognitionBackend.Companion.EXTRA_CLOCK_DOMAIN_ID
 import com.adsamcik.tracker.activity.api.backend.GmsActivityRecognitionBackend.Companion.EXTRA_COLLECTED_DATA_EPOCH
 import com.adsamcik.tracker.activity.api.backend.GmsActivityRecognitionBackend.Companion.EXTRA_DURABLE_RECOGNITION_ELIGIBLE
+import com.adsamcik.tracker.activity.api.backend.GmsActivityRecognitionBackend.Companion.EXTRA_DURABLE_TRANSITION_FILTER
 import com.adsamcik.tracker.activity.api.backend.GmsActivityRecognitionBackend.Companion.EXTRA_PHYSICAL_CONFIGURATION_FINGERPRINT
 import com.adsamcik.tracker.activity.api.backend.GmsActivityRecognitionBackend.Companion.EXTRA_REGISTRATION_GENERATION
 import com.adsamcik.tracker.activity.api.backend.GmsActivityRecognitionBackend.Companion.EXTRA_SOURCE_INSTANCE_ID
@@ -73,6 +74,7 @@ class ActivityReceiverTest {
 	private val context: Context
 		get() = ApplicationProvider.getApplicationContext()
 
+	private lateinit var helper: DefaultActivityMotionAssistance
 	private lateinit var mockBackend: GmsActivityRecognitionBackend
 	private lateinit var mockIngress: ActivityRecognitionEventIngress
 	private lateinit var mockStartupGate: TrackingStartupGate
@@ -107,6 +109,8 @@ class ActivityReceiverTest {
 			0,
 			ActivityDurableSelection(recognitionIndexes = setOf(0)),
 		)
+		helper = mockk(relaxed = true)
+		every { helper.currentAuthority } returns null
 		val mockEntryPoint = mockk<ActivityReceiverEntryPoint> {
 			every { backend() } returns mockBackend
 			every { eventIngress() } returns mockIngress
@@ -114,9 +118,7 @@ class ActivityReceiverTest {
 			every { callbackAdmissionBarrier() } returns callbackAdmissionBarrier
 			every { callbackRetryOwner() } returns callbackRetryOwner
 			every { applicationScope() } answers { applicationScope }
-			every { motionAssistance() } returns mockk<DefaultActivityMotionAssistance> {
-				every { currentAuthority } returns null
-			}
+			every { motionAssistance() } returns helper
 		}
 		mockkStatic(EntryPointAccessors::class)
 		every {
@@ -239,6 +241,63 @@ class ActivityReceiverTest {
 		clockDomainId = "boot-4",
 		physicalConfigurationFingerprint = "physical-config",
 	)
+
+	private fun walkingEntry(): ActivityTransitionEvent = mockk {
+		every { activityType } returns com.google.android.gms.location.DetectedActivity.WALKING
+		every { elapsedRealTimeNanos } returns 4_500_000_000L
+		every { transitionType } returns ActivityTransitionType.ENTER.value
+	}
+
+	@Test
+	fun `recognition only skips helper while retaining each durable handoff and closing the fence`() = runTest {
+		every { helper.currentAuthority } returns mockk()
+		val identity = registrationIdentity()
+		repeat(2) { index ->
+			receiver.onReceive(context, intentWithActivityResult(
+				com.google.android.gms.location.DetectedActivity.WALKING, 85, 4_000L + index,
+			).withRegistrationIdentity(identity))
+		}
+		callbackAdmissionBarrier.fenceAndAwait(identity)
+		callbackAdmissionBarrier.reopen(identity) shouldBe true
+		coVerify(exactly = 2) { mockIngress.admit(match { it.transitions.isEmpty() }) }
+		coVerify(exactly = 2) { mockStartupGate.reconcileAdmission(any()) }
+		verify(exactly = 2) { mockBackend.onActivityResult(any(), any()) }
+		verify(exactly = 0) { helper.currentAuthority }
+		coVerify(exactly = 0) { helper.publish(any()) }
+	}
+
+	@Test
+	fun `physical transitions survive durable filtering even when mixed with recognition`() {
+		every { helper.currentAuthority } returns mockk()
+		val mixed = intentWithActivityAndTransitionResults(
+			com.google.android.gms.location.DetectedActivity.WALKING, 85, 4_000L, listOf(walkingEntry()),
+		)
+		val only = intentWithTransitionResult(listOf(walkingEntry()))
+		listOf(mixed, only).forEach { intent ->
+			every { intent.getBooleanExtra(EXTRA_DURABLE_TRANSITION_FILTER, false) } returns true
+			receiver.onReceive(context, intent.withRegistrationIdentity(registrationIdentity()))
+		}
+		coVerify(exactly = 1) { mockIngress.admit(match { it.transitions.isEmpty() && it.recognitions.size == 1 }) }
+		coVerify(exactly = 2) { helper.publish(match { it.transitions.size == 1 }) }
+		coVerify(exactly = 1) { helper.publish(match { it.recognitions.size == 1 }) }
+	}
+
+	@Test
+	fun `helper cancellation after durable selection releases ownership without retrying capture`() = runTest {
+		val identity = registrationIdentity()
+		val mixed = intentWithActivityAndTransitionResults(
+			com.google.android.gms.location.DetectedActivity.WALKING, 85, 4_000L, listOf(walkingEntry()),
+		).withRegistrationIdentity(identity)
+		every { helper.currentAuthority } returns mockk()
+		coEvery { helper.publish(any()) } throws CancellationException("cancelled after durable admission")
+		receiver.onReceive(context, mixed)
+		callbackAdmissionBarrier.fenceAndAwait(identity)
+		callbackAdmissionBarrier.reopen(identity) shouldBe true
+		coVerify(exactly = 1) { helper.publish(any()) }
+		coVerify(exactly = 1) { mockIngress.admit(any()) }
+		coVerify(exactly = 0) { callbackRetryOwner.retain(any()) }
+		coVerify(exactly = 0) { callbackRetryOwner.recordGap(any(), any()) }
+	}
 
 	// region onReceive with activity result
 	@Test

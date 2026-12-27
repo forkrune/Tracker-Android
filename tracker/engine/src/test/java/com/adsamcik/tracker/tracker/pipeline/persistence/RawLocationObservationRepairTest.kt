@@ -174,6 +174,19 @@ class RawLocationObservationRepairTest {
 	}
 
 	@Test
+	fun `empty legacy probe does not hide a later released provider row`() = runTest {
+		val dao = database.sourceEventWalDao()
+		val source = SourceKind.LOCATION.stableCode
+		insertWal("modern", payloadVersion = 2, isMock = false, protectedBinding = true)
+		dao.locationEventsMissingCanonicalObservation(source, 0L, 1) shouldBe emptyList()
+		insertWal("later-v1", payloadVersion = 1, isMock = null, unitIndex = 1)
+		dao.locationEventsMissingCanonicalObservation(source, 0L, 0) shouldBe emptyList()
+		val row = dao.locationEventsMissingCanonicalObservation(source, 0L, 1).single()
+		row.eventId shouldBe "later-v1"
+		dao.locationEventsMissingCanonicalObservation(source, row.admissionOrdinal, 1) shouldBe emptyList()
+	}
+
+	@Test
 	fun `legacy repair pages skip protected carriers while preserving both released checksum states`() = runTest {
 		insertWal("protected-current", payloadVersion = 2, isMock = false, protectedBinding = true)
 		insertWal("partially-bound-v1", payloadVersion = 1, isMock = null, unitIndex = 1)

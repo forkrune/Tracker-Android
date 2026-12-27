@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Detalle del registro</string>
+    <string name="fidelity_sources">Por fuente</string>
+    <string name="fidelity_overview">Resumen</string>
+    <string name="fidelity_main">Cambios principales</string>
+    <string name="fidelity_detailed">Detallado</string>
+    <string name="fidelity_finest">Máximo detalle</string>
+    <string name="fidelity_passive">Recibir cambios</string>
+    <string name="fidelity_regular">Comprobaciones ocasionales</string>
+    <string name="fidelity_frequent">Comprobaciones más frecuentes</string>
+    <string name="fidelity_inherit">Usar valor predeterminado</string>
+    <string name="fidelity_when_enabled">Al activar</string>
+    <string name="fidelity_preview">Solicitudes guardadas · solo vista previa</string>
+    <string name="fidelity_limited">Puede haber limitaciones</string>
+    <string name="fidelity_unavailable">No disponible</string>
+    <string name="fidelity_saving">Guardando…</string>
+    <string name="fidelity_adopt">Sustituye los intervalos personalizados. Se conservan las fuentes, el acceso, los ajustes por fuente y los filtros de precisión.</string>
+    <string name="fidelity_hint">En un trayecto, las tres primeras opciones pueden subir a «%1$s».</string>
+    <string name="fidelity_steps">Preferencia de actualización de pasos. Se cuentan de la misma manera.</string>
+    <string name="fidelity_first_steps">El cambio puede hacer que los pasos se actualicen más a menudo.</string>
+    <string name="fidelity_radio">En un trayecto se pueden solicitar comprobaciones adicionales incluso al recibir cambios.</string>
+    <string name="fidelity_spacing">Sustituye los intervalos de tiempo y distancia personalizados de la ruta. Se mantienen el acceso y los límites de precisión.</string>
+    <string name="fidelity_direct">Contador de pasos directo</string>
+    <string name="fidelity_efficient">Menos frecuente</string>
+    <string name="fidelity_responsive">Respuesta rápida</string>
+</resources>

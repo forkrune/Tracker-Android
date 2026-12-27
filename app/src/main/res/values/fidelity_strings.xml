@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_pair" translatable="false">%1$s · %2$s</string>
+    <string name="fidelity_title">Recording detail</string>
+    <string name="fidelity_sources">By source</string>
+    <string name="fidelity_overview">Overview</string>
+    <string name="fidelity_main">Main changes</string>
+    <string name="fidelity_detailed">Detailed</string>
+    <string name="fidelity_finest">Finest detail</string>
+    <string name="fidelity_passive">Listen for changes</string>
+    <string name="fidelity_regular">Occasional checks</string>
+    <string name="fidelity_frequent">More frequent checks</string>
+    <string name="fidelity_inherit">Use default</string>
+    <string name="fidelity_when_enabled">When enabled</string>
+    <string name="fidelity_preview">Saved requests · preview only</string>
+    <string name="fidelity_limited">May be limited</string>
+    <string name="fidelity_unavailable">Unavailable</string>
+    <string name="fidelity_saving">Saving…</string>
+    <string name="fidelity_adopt">This replaces custom timing. Source choices, access, overrides and accuracy filters stay the same.</string>
+    <string name="fidelity_hint">Trips may raise the first three choices to %1$s.</string>
+    <string name="fidelity_steps">This sets a preference for step updates. Steps are counted the same way.</string>
+    <string name="fidelity_first_steps">Switching may make step updates more frequent.</string>
+    <string name="fidelity_radio">Trips may request extra checks even when listening for changes.</string>
+    <string name="fidelity_spacing">Replaces custom timing and route spacing. Access and accuracy limits stay the same.</string>
+    <string name="fidelity_direct">Direct step counter</string>
+    <string name="fidelity_efficient">Less frequent</string>
+    <string name="fidelity_responsive">Responsive</string>
+</resources>

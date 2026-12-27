@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Rögzítés részletessége</string>
+    <string name="fidelity_sources">Forrásonként</string>
+    <string name="fidelity_overview">Áttekintés</string>
+    <string name="fidelity_main">Fő változások</string>
+    <string name="fidelity_detailed">Részletes</string>
+    <string name="fidelity_finest">Legrészletesebb</string>
+    <string name="fidelity_passive">Változások figyelése</string>
+    <string name="fidelity_regular">Alkalmi ellenőrzés</string>
+    <string name="fidelity_frequent">Gyakoribb ellenőrzés</string>
+    <string name="fidelity_inherit">Alapértelmezés</string>
+    <string name="fidelity_when_enabled">Bekapcsoláskor</string>
+    <string name="fidelity_preview">Mentett kérések · csak előnézet</string>
+    <string name="fidelity_limited">Korlátozott lehet</string>
+    <string name="fidelity_unavailable">Nem érhető el</string>
+    <string name="fidelity_saving">Mentés…</string>
+    <string name="fidelity_adopt">Felváltja az egyéni időközöket. A források, a hozzáférés, az egyedi beállítások és a pontossági szűrők megmaradnak.</string>
+    <string name="fidelity_hint">Útközben az első három választás „%1$s” szintre emelkedhet.</string>
+    <string name="fidelity_steps">A lépések frissítési beállítása. A számlálás módja változatlan.</string>
+    <string name="fidelity_first_steps">Váltáskor gyakoribb lehet a lépések frissítése.</string>
+    <string name="fidelity_radio">Útközben változásfigyeléskor is lehetnek további ellenőrzések.</string>
+    <string name="fidelity_spacing">Felváltja az egyéni időközöket és az útvonalpontok távolságát. A hozzáférés és a pontossági határok megmaradnak.</string>
+    <string name="fidelity_direct">Közvetlen lépésszámláló</string>
+    <string name="fidelity_efficient">Ritkábban</string>
+    <string name="fidelity_responsive">Gyors válasz</string>
+</resources>

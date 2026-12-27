@@ -69,6 +69,45 @@ class RibbonTest {
 		}
 
 		@Test
+		fun `keeps newest drawable runs in stable order across singleton gaps and equal times`() {
+			val gap = SegmentsAggregator.DEFAULT_MAX_GAP_MS
+			val old = listOf(fix(0, 0.1, 0L), fix(1, 0.2, 1L))
+			val a = fix(2, 0.3, 2 * gap)
+			val b = fix(3, 0.4, 3 * gap)
+			val stop = b.copy(weight = 0.5)
+			val c = fix(4, 0.6, 5 * gap + 2)
+			val d = fix(5, 0.7, 5 * gap + 3)
+			val source = (old + listOf(
+				b, stop, a, fix(6, 0.8, 4 * gap + 1), d, c, fix(7, 0.9, 7 * gap),
+			)).toMutableList()
+			val paths = SegmentsAggregator(maxPaths = 2).aggregate(source, ctx()).paths
+			source.clear()
+			paths shouldBe listOf(listOf(a, b, stop), listOf(c, d))
+			(paths.first().last() === stop) shouldBe true
+		}
+
+		@Test
+		fun `assigns remainder to earliest retained run and detaches both sampled and whole paths`() {
+			val source = (0..11).map { i ->
+				fix(i, i / 12.0, i / 5 * 1_000_000L + i)
+			}.toMutableList()
+			val expected = listOf(listOf(0, 2, 4), listOf(5, 9), listOf(10, 11))
+				.map { run -> run.map { source[it] } }
+			val paths = SegmentsAggregator().aggregate(source, ctx(maxPoints = 7)).paths
+			source.clear()
+			paths shouldBe expected
+		}
+
+		@Test
+		fun `zero cap and histories with no qualifying pair stay empty`() {
+			val pair = listOf(fix(0, 0.1), fix(1, 0.2))
+			SegmentsAggregator(maxPaths = 0).aggregate(pair, ctx()).paths.isEmpty() shouldBe true
+			val isolated = pair + fix(2, 0.3, 2_000_000L)
+			SegmentsAggregator(maxGapMs = 0L).aggregate(isolated, ctx()).paths.isEmpty() shouldBe true
+			SegmentsAggregator().aggregate(pair.take(1), ctx()).paths shouldBe listOf(pair.take(1))
+		}
+
+		@Test
 		fun `caps fragmented histories to a bounded number of render paths`() {
 			val fixes = (0 until 200).flatMap { path ->
 				listOf(
@@ -118,6 +157,19 @@ class RibbonTest {
 			config.shouldBeInstanceOf<MapLibreLayerConfig.Composite>()
 			config.layers shouldHaveSize 2
 			config.layers.forEach { it.shouldBeInstanceOf<MapLibreLayerConfig.GradientLine>() }
+		}
+
+		@Test
+		fun `retained pairs encode with the original colors bounds and separate geometry`() {
+			val first = listOf(fix(0, 0.1, 0L), fix(1, 0.2, 1L))
+			val crossing = listOf(
+				fix(2, 0.3, 500_000L).copy(lon = 179.0),
+				fix(3, 0.9, 500_001L).copy(lon = -179.0),
+			)
+			val last = listOf(fix(4, 0.4, 900_000L), fix(5, 0.5, 900_001L))
+			val field = SegmentsAggregator().aggregate(first + crossing + last, ctx(maxPoints = 4))
+			val expected = SpatialData.Segments(listOf(crossing, last))
+			encoder.encode(field, RenderContext(1f)) shouldBe encoder.encode(expected, RenderContext(1f))
 		}
 
 		@Test

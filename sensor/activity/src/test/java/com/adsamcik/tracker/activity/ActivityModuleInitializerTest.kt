@@ -6,14 +6,13 @@ import com.adsamcik.tracker.activity.receiver.ActivityCallbackRetryOwner
 import com.adsamcik.tracker.shared.base.concurrency.DispatchersProvider
 import com.adsamcik.tracker.shared.base.data.SessionActivity
 import com.adsamcik.tracker.shared.base.database.dao.ActivityDao
-import com.adsamcik.tracker.stats.api.event.DomainEvent
 import com.adsamcik.tracker.stats.api.repository.DomainEventRepository
-import com.adsamcik.tracker.stats.api.value.EpochMs
 import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -50,7 +49,7 @@ class ActivityModuleInitializerTest {
 	inner class Initialize {
 		@Test
 		fun `drains backlog on initialization`() = runTest {
-			val eventFlow = MutableSharedFlow<List<DomainEvent>>()
+			val eventFlow = MutableSharedFlow<Unit>()
 			val initializer = initializer(eventFlow, UnconfinedTestDispatcher(testScheduler))
 
 			initializer.initialize()
@@ -61,25 +60,47 @@ class ActivityModuleInitializerTest {
 
 		@Test
 		fun `observes live domain events and drains backlog again`() = runTest {
-			val eventFlow = MutableSharedFlow<List<DomainEvent>>()
+			val eventFlow = MutableSharedFlow<Unit>()
 			val initializer = initializer(eventFlow, UnconfinedTestDispatcher(testScheduler))
 
 			initializer.initialize()
 			advanceUntilIdle()
-			eventFlow.emit(emptyList())
+			eventFlow.emit(Unit)
 			advanceUntilIdle()
 
 			coVerify(atLeast = 2) { consumer.processUnconsumed() }
-			coVerify { domainEventRepository.observeEvents(EpochMs(0L)) }
+			coVerify { domainEventRepository.observeEventChanges() }
 		}
 	}
 
+	@Test
+	fun `overlapping wakes finish the accepted activity batch before the next drain`() = runTest {
+		val events = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+		val release = CompletableDeferred<Unit>()
+		val completed = mutableListOf<Int>()
+		var starts = 0
+		coEvery { consumer.processUnconsumed() } coAnswers {
+			val attempt = ++starts
+			if (attempt == 2) release.await()
+			completed.add(attempt)
+			Unit
+		}
+		initializer(events, UnconfinedTestDispatcher(testScheduler)).initialize()
+		events.emit(Unit)
+		events.emit(Unit)
+		completed shouldBe listOf(1)
+		release.complete(Unit)
+		advanceUntilIdle()
+		completed shouldBe listOf(1, 2, 3)
+		coVerify(exactly = 0) { domainEventRepository.observeEvents(any()) }
+	}
+
 	private fun TestScope.initializer(
-		eventFlow: MutableSharedFlow<List<DomainEvent>>,
+		eventFlow: MutableSharedFlow<Unit>,
 		dispatcher: CoroutineDispatcher,
 	): ActivityModuleInitializer {
 		coEvery { activityDao.insert(any<Collection<SessionActivity>>()) } returns emptyList()
-		every { domainEventRepository.observeEvents(EpochMs(0L)) } returns eventFlow
+		every { domainEventRepository.observeEventChanges() } returns eventFlow
 		return ActivityModuleInitializer(
 			context = context,
 			appScope = backgroundScope,

@@ -8,6 +8,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationListenerCompat
 import com.adsamcik.tracker.tracker.source.runCatchingNonCancellation
 import com.adsamcik.tracker.tracker.source.model.LocationBackend
 import com.adsamcik.tracker.tracker.source.model.LocationMode
@@ -193,7 +194,8 @@ internal class FrameworkLocationSourceBackend internal constructor(
 		if (resolvePlan(plan) != plan) {
 			return LocationBackendStartOutcome.CLEANUP_REQUIRED
 		}
-		val nextListener = object : LocationListener {
+		// Provider and status callbacks are abstract before Android R.
+		val nextListener = object : LocationListenerCompat {
 			override fun onLocationChanged(location: Location) = onLocations(listOf(Location(location)))
 		}
 		// LocationManager throws synchronously on many failures, but the exact listener is still

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Детайлност на записа</string>
+    <string name="fidelity_sources">По източник</string>
+    <string name="fidelity_overview">Общ преглед</string>
+    <string name="fidelity_main">Основни промени</string>
+    <string name="fidelity_detailed">Подробно</string>
+    <string name="fidelity_finest">Най-подробно</string>
+    <string name="fidelity_passive">Следене за промени</string>
+    <string name="fidelity_regular">Проверки от време на време</string>
+    <string name="fidelity_frequent">По-чести проверки</string>
+    <string name="fidelity_inherit">По подразбиране</string>
+    <string name="fidelity_when_enabled">При включване</string>
+    <string name="fidelity_preview">Запазени заявки · само преглед</string>
+    <string name="fidelity_limited">Възможни ограничения</string>
+    <string name="fidelity_unavailable">Недостъпно</string>
+    <string name="fidelity_saving">Запазване…</string>
+    <string name="fidelity_adopt">Заменя зададените интервали. Източниците, достъпът, отделните настройки и филтрите за точност се запазват.</string>
+    <string name="fidelity_hint">При пътуване първите три нива може да се повишат до „%1$s“.</string>
+    <string name="fidelity_steps">Настройка за обновяване на крачките. Броенето не се променя.</string>
+    <string name="fidelity_first_steps">След промяната крачките може да се обновяват по-често.</string>
+    <string name="fidelity_radio">При пътуване може да се заявят допълнителни проверки дори при следене за промени.</string>
+    <string name="fidelity_spacing">Заменя зададените интервали по време и разстояние. Достъпът и ограниченията за точност се запазват.</string>
+    <string name="fidelity_direct">Директен брояч на крачки</string>
+    <string name="fidelity_efficient">По-рядко</string>
+    <string name="fidelity_responsive">Бърза реакция</string>
+</resources>

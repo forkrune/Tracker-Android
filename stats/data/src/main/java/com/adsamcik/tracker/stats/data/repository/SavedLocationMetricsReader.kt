@@ -4,6 +4,7 @@ import androidx.room.InvalidationTracker
 import com.adsamcik.tracker.shared.base.concurrency.DispatchersProvider
 import com.adsamcik.tracker.shared.base.data.SessionActivityIds
 import com.adsamcik.tracker.shared.base.database.AppDatabase
+import com.adsamcik.tracker.stats.api.repository.ChartHistory
 import com.adsamcik.tracker.stats.api.repository.HistoryObservationWindow
 import com.adsamcik.tracker.stats.api.repository.SavedLocationSummary
 import com.adsamcik.tracker.stats.api.repository.SavedLocationSummaryRead
@@ -92,36 +93,63 @@ class SavedLocationMetricsReader @Inject constructor(
     suspend fun readDays(fromDay: Long, toDay: Long, zone: ZoneId = ZoneId.systemDefault()): Map<Long,
         SavedLocationDayMetrics> =
         database.withSavedLocationReadSnapshot(dispatchers.io) {
-            require(fromDay <= toDay)
-            val from =
-                java.time.LocalDate.ofEpochDay(fromDay).atStartOfDay(zone).toInstant().toEpochMilli().coerceAtLeast(0L)
-            val to = java.time.LocalDate.ofEpochDay(toDay).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            if (to <= from) {
-                return@withSavedLocationReadSnapshot emptyMap()
-            }
-            val state = checkNotNull(database.sourceEvidenceStateDao().get())
-            val days = linkedMapOf<Long, SavedLocationDayAccumulator>()
-            var lastDay: Long? = null
-            fun dayAt(timeMs: Long): SavedLocationDayAccumulator {
-                val day = Instant.ofEpochMilli(timeMs).atZone(zone).toLocalDate().toEpochDay()
-                lastDay = day
-                return days.getOrPut(day) { SavedLocationDayAccumulator() }
-            }
-            val read = summaries.readWindowInTransaction(HistoryObservationWindow(from, to),
-                TrackingHistoryReadSnapshot(state.collectedDataEpoch, state.revision),
-                onGap = { time -> dayAt(time).gap() },
-                onPoint = { point -> if (point != null) {
-                    dayAt(point.sample.timeMs).add(point)
-                } })
-            read.measuredSummary()
-            // A failed continuation can leave more of the last day unread. Completed earlier
-            // days keep their own measured state; dated qualification gaps mark their own day.
-            if ((read as? SavedLocationSummaryRead.Snapshot)?.problem != null) {
-                val affectedDay = lastDay ?: fromDay.takeIf { fromDay == toDay }
-                affectedDay?.let { days.getOrPut(it) { SavedLocationDayAccumulator() }.gap() }
-            }
-            days.mapValues { it.value.snapshot() }
+            readDayMetrics(fromDay, toDay, zone) { }
         }
+
+    internal fun authorityChanges() = database.invalidationTracker.createFlow("source_evidence_state")
+
+    internal suspend fun chartHistory(): ChartHistory = checkNotNull(historyOrNull())
+
+    internal suspend fun historyOrNull(): ChartHistory? {
+        val state = database.sourceEvidenceStateDao().get() ?: return null
+        return ChartHistory(state.collectedDataEpoch, state.retainedFromMs, state.revision)
+    }
+
+    // One observer for both inputs. The existing day DAO and bounded point stream must
+    // see the same generation even if a deletion commits while the read is running.
+    internal fun chartChanges() = database.invalidationTracker.createFlow(
+        "daily_summary", *SAVED_LOCATION_TABLES, emitInitialState = true,
+    )
+
+    internal suspend fun <T> chartSnapshot(block: suspend () -> T): T =
+        database.withSavedLocationReadSnapshot(dispatchers.io, block)
+
+    internal suspend fun readDayMetrics(
+        fromDay: Long, toDay: Long, zone: ZoneId,
+        history: ChartHistory? = null, onIncomplete: () -> Unit,
+    ): Map<Long, SavedLocationDayMetrics> {
+        require(fromDay <= toDay)
+        val from =
+            java.time.LocalDate.ofEpochDay(fromDay).atStartOfDay(zone).toInstant().toEpochMilli().coerceAtLeast(0L)
+        val to = java.time.LocalDate.ofEpochDay(toDay).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        if (to <= from) {
+            return emptyMap()
+        }
+        val state = history ?: chartHistory()
+        val days = linkedMapOf<Long, SavedLocationDayAccumulator>()
+        var lastDay: Long? = null
+        fun dayAt(timeMs: Long): SavedLocationDayAccumulator {
+            val day = Instant.ofEpochMilli(timeMs).atZone(zone).toLocalDate().toEpochDay()
+            lastDay = day
+            return days.getOrPut(day) { SavedLocationDayAccumulator() }
+        }
+        val read = summaries.readWindowInTransaction(HistoryObservationWindow(from, to),
+            TrackingHistoryReadSnapshot(state.epoch, state.revision),
+            onGap = { time -> dayAt(time).gap() },
+            onPoint = { point -> if (point != null) {
+                dayAt(point.sample.timeMs).add(point)
+            } })
+        val summary = read.measuredSummary()
+        // A failed continuation can leave more of the last day unread. Completed earlier
+        // days keep their own measured state; dated qualification gaps mark their own day.
+        val interrupted = (read as? SavedLocationSummaryRead.Snapshot)?.problem != null
+        if (interrupted) {
+            val affectedDay = lastDay ?: fromDay.takeIf { fromDay == toDay }
+            affectedDay?.let { days.getOrPut(it) { SavedLocationDayAccumulator() }.gap() }
+        }
+        if (interrupted || (summary.partial && days.isEmpty())) onIncomplete()
+        return days.mapValues { it.value.snapshot() }
+    }
 
     /** Emits on saved Location, correction, ownership or deletion changes so existing summaries can be refreshed. */
     fun observeChanges(): Flow<Unit> = database.invalidationTracker.createFlow(*SAVED_LOCATION_TABLES).map { }

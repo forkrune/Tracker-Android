@@ -154,7 +154,7 @@ class SemanticAcquisitionPlanFactory @Inject constructor() : SourceAcquisitionPl
 				settings.minTimeSeconds * 1_000L,
 				settings.minTimeSeconds * 1_000L,
 				settings.minDistanceMeters.toFloat(),
-				maxOf(10_000L, settings.minTimeSeconds * 5_000L),
+				LegacyBalancedLocationTiming.batchDelayMs(settings.minTimeSeconds),
 			)
 			SourceCollectionFrequency.RESPONSIVE -> LocationValues(LocationMode.HIGH_ACCURACY, 1_000, 500, 2f, 2_000)
 		}

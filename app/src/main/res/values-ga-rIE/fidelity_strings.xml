@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Mionsonraí an taifeadta</string>
+    <string name="fidelity_sources">De réir foinse</string>
+    <string name="fidelity_overview">Forbhreathnú</string>
+    <string name="fidelity_main">Príomhathruithe</string>
+    <string name="fidelity_detailed">Mionsonraithe</string>
+    <string name="fidelity_finest">An méid is mó sonraí</string>
+    <string name="fidelity_passive">Éist le hathruithe</string>
+    <string name="fidelity_regular">Seiceálacha ó am go chéile</string>
+    <string name="fidelity_frequent">Seiceálacha níos minice</string>
+    <string name="fidelity_inherit">Úsáid an réamhshocrú</string>
+    <string name="fidelity_when_enabled">Nuair atá sé cumasaithe</string>
+    <string name="fidelity_preview">Iarratais sábháilte · réamhamharc amháin</string>
+    <string name="fidelity_limited">Seans go mbeidh srian air</string>
+    <string name="fidelity_unavailable">Níl ar fáil</string>
+    <string name="fidelity_saving">Á shábháil…</string>
+    <string name="fidelity_adopt">Cuirtear na heatraimh shaincheaptha in ionad. Coinnítear na foinsí, an rochtain, na socruithe ar leith agus na scagairí cruinnis.</string>
+    <string name="fidelity_hint">Ar thuras, féadfar na chéad trí rogha a ardú go %1$s.</string>
+    <string name="fidelity_steps">Rogha nuashonraithe céimeanna. Fanann an comhaireamh mar a bhí.</string>
+    <string name="fidelity_first_steps">D’fhéadfadh nuashonruithe céimeanna teacht níos minice tar éis an athraithe.</string>
+    <string name="fidelity_radio">Ar thuras féadfar seiceálacha breise a iarraidh fiú agus tú ag éisteacht le hathruithe.</string>
+    <string name="fidelity_spacing">Tagann sé in áit eatraimh ama agus spásáil shaincheaptha an bhealaigh. Fanann rochtain agus teorainneacha cruinnis mar a bhí.</string>
+    <string name="fidelity_direct">Áiritheoir díreach céimeanna</string>
+    <string name="fidelity_efficient">Níos annamha</string>
+    <string name="fidelity_responsive">Mearfhreagairt</string>
+</resources>

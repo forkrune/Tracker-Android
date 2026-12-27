@@ -162,12 +162,18 @@ private val SourceRunRetirementEntity.hasNoAdmissionEndpoint: Boolean
 	get() = (lastAdmissionOrdinal == null || lastAdmissionOrdinal == 0L) &&
 		(lastSourceSequence == null || lastSourceSequence == 0L)
 
-private fun SourceRunRetirementEntity.matchesRetirementMembership(membership: SourceDrainMembership): Boolean =
-	SourceDrainMembership(
+private fun SourceRunRetirementEntity.matchesRetirementMembership(membership: SourceDrainMembership): Boolean {
+	val recorded = SourceDrainMembership(
 		sourceInstanceId, registrationGeneration, lastAdmissionOrdinal, lastSourceSequence,
 		appDrainComplete == true, requireNotNull(providerCoverage), requireNotNull(stopStatus),
 		unresolvedSequenceStart, unresolvedSequenceEnd,
-	) == membership
+	)
+	if (recorded == membership) return true
+	// The compact Location table deliberately represents a completed drain with
+	// callback loss as partial. Match only that projection of a proved finite gap.
+	return sourceKind == SourceKind.LOCATION.stableCode && stopStatus == "COMPLETE" &&
+		hasSettledRetiredGap() && recorded.copy(stopStatus = "PARTIAL_UNOBSERVABLE") == membership
+}
 
 private fun SourceRunRetirementEntity.hasSettledRetiredGap(): Boolean =
 	hasSettledActor() && stopStatus in setOf("COMPLETE", "PARTIAL_UNOBSERVABLE") &&

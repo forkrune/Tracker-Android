@@ -626,6 +626,67 @@ class LocationSourceRuntimeTest {
 		}
 	}
 	@Test
+	fun `durable callback crossing last release and reacquire reaches FIFO but cannot refill new replay`() = runTest {
+		var duringPermissionCheck: (() -> Unit)? = null
+		val fixture = locationRuntimeFixture(backgroundScope, readDeviceState = {
+			val action = duringPermissionCheck
+			duringPermissionCheck = null
+			action?.invoke()
+			locationState()
+		})
+		assertIs<SourceStartResult.Started>(fixture.runtime.start(fixture.plan, fixture.sink))
+		fixture.runtime.prepareUiLease()
+		val replay = fixture.runtime.uiLocationEvents
+		val callback = fixture.providerCallback()
+		ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+		duringPermissionCheck = {
+			fixture.runtime.finishDurableUiReplay()
+			fixture.runtime.prepareUiLease()
+		}
+		callback(listOf(location(1.0, SystemClock.elapsedRealtimeNanos())))
+		runCurrent()
+		assertEquals(UiLocationEvent.Ready, replay.replayCache.single())
+		assertEquals(1, fixture.sink.deliveries.size)
+		ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+		callback(listOf(location(2.0, SystemClock.elapsedRealtimeNanos())))
+		runCurrent()
+		val fix = assertIs<UiLocationEvent.Fix>(replay.replayCache.single())
+		assertEquals(2.0, fix.location.latitude, 0.0)
+		assertEquals(2, fixture.sink.deliveries.size)
+		coVerify(exactly = 1) { fixture.fusedBackend.start(any(), any()) }
+		coVerify(exactly = 0) { fixture.fusedBackend.stop() }
+		fixture.runtime.finishDurableUiReplay()
+		fixture.runtime.close()
+	}
+
+	@Test
+	fun `durable fixes always reach the sink but only active leases receive replay`() = runTest {
+		val fixture = locationRuntimeFixture(backgroundScope)
+		assertTrue(fixture.runtime.start(fixture.plan, fixture.sink) is SourceStartResult.Started)
+		try {
+			fun fix(value: Double) {
+				ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+				fixture.providerCallback()(listOf(location(value, SystemClock.elapsedRealtimeNanos())))
+			}
+			val replay = fixture.runtime.uiLocationEvents
+			fix(1.0)
+			runCurrent()
+			assertTrue(replay.replayCache.none { it is UiLocationEvent.Fix })
+			fixture.runtime.prepareUiLease()
+			fix(2.0)
+			runCurrent()
+			assertEquals(2.0, (replay.first() as UiLocationEvent.Fix).location.latitude, 0.0)
+			fixture.runtime.finishDurableUiReplay()
+			fix(3.0)
+			runCurrent()
+			assertTrue(replay.replayCache.none { it is UiLocationEvent.Fix })
+			assertEquals(3, fixture.sink.deliveries.size)
+		} finally {
+			fixture.runtime.close()
+		}
+	}
+
+	@Test
 	fun `synchronous first UI fix remains available when feature collector subscribes after start`() = runTest {
 		val fixture = locationRuntimeFixture(backgroundScope, callbacksDuringStart = 1)
 		fixture.runtime.prepareUiLease()
@@ -723,7 +784,11 @@ class LocationSourceRuntimeTest {
 		fixture.providerCallback()(listOf(location(51.0, SystemClock.elapsedRealtimeNanos())))
 		releaseAdmission.complete(Unit)
 		runCurrent()
-		assertTrue(ended.await().appDrainComplete)
+		val frozen = ended.await()
+		assertTrue(frozen.appDrainComplete)
+		assertEquals(1L, frozen.callbackEntryBarrierSequence)
+		assertEquals(1L, frozen.lastAdmissionOrdinal)
+		assertEquals(1L, frozen.lastDurablyAdmittedSequence)
 		assertEquals(2, sink.deliveries.size)
 		coVerify(exactly = 0) { fixture.fusedBackend.stop() }
 		fixture.providerCallback()(listOf(location(52.0, SystemClock.elapsedRealtimeNanos())))
@@ -732,6 +797,44 @@ class LocationSourceRuntimeTest {
 		fixture.runtime.close()
 	}
 
+
+	@Test
+	fun `ambient poison overflow and WAL movement during publication cannot change capture evidence`() = runTest {
+		for (before in listOf(0, 1)) {
+			val fixture = locationRuntimeFixture(backgroundScope)
+			val entered = CompletableDeferred<Unit>()
+			val release = CompletableDeferred<Unit>()
+			coEvery { fixture.registrations.publishLocationSessionCaptureCallbackBarrier(any()) } coAnswers {
+				entered.complete(Unit)
+				release.await()
+				true
+			}
+			assertIs<SourceStartResult.Started>(fixture.runtime.start(fixture.plan, fixture.sink))
+			ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+			val callback = fixture.providerCallback()
+			repeat(before) { callback(listOf(location(50.0, SystemClock.elapsedRealtimeNanos()))) }
+			val ending = async { fixture.runtime.sharedSessionCutoff(sessionCutoff(Long.MAX_VALUE)) }
+			entered.await()
+			callback(listOf(location(51.0, Long.MAX_VALUE)))
+			repeat(65) { callback(listOf(location(52.0 + it / 1_000.0, SystemClock.elapsedRealtimeNanos()))) }
+			runCurrent()
+			assertTrue(fixture.sink.deliveries.size > before)
+			release.complete(Unit)
+			val prefix = ending.await()
+			assertTrue(prefix.appDrainComplete)
+			assertEquals(before.toLong(), prefix.callbackEntryBarrierSequence)
+			assertEquals(0L, prefix.failedAdmissionCount)
+			assertNull(prefix.unresolvedSequenceStart)
+			assertNull(prefix.unresolvedSequenceEndInclusive)
+			val endpoint = 1L.takeIf { before != 0 }
+			assertEquals(endpoint, prefix.lastAdmissionOrdinal)
+			assertEquals(endpoint, prefix.lastDurablyAdmittedSequence)
+			coVerify(exactly = 0) { fixture.fusedBackend.stop() }
+			val live = fixture.runtime.quiesce(sessionCutoff(Long.MAX_VALUE))
+			assertTrue(live.failedAdmissionCount >= 2L)
+			assertTrue(requireNotNull(live.lastAdmissionOrdinal) > before.toLong())
+		}
+	}
 
 	@Test
 	fun `shared Location callback boundary is published only after the frozen prefix drains`() = runTest {
@@ -1819,6 +1922,25 @@ class LocationSourceRuntimeTest {
 	}
 
 	@Test
+	fun `poison and cancelled sink in the same callback produce one gap`() = runTest {
+		val sink = RecordingLocationSink { _, _ -> throw CancellationException("admission interrupted") }
+		val fixture = locationRuntimeFixture(backgroundScope, sink = sink)
+		assertIs<SourceStartResult.Started>(fixture.runtime.start(fixture.plan, sink))
+		ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+		fixture.providerCallback()(listOf(
+			location(1.0, SystemClock.elapsedRealtimeNanos()),
+			location(2.0, Long.MAX_VALUE),
+		))
+		runCurrent()
+		assertEquals(1, sink.deliveries.size)
+		val ack = fixture.runtime.quiesce(sessionCutoff(Long.MAX_VALUE))
+		assertEquals(1L, ack.callbackEntryBarrierSequence)
+		assertEquals(1L, ack.failedAdmissionCount)
+		assertEquals(1L, ack.unresolvedSequenceStart)
+		assertEquals(1L, ack.unresolvedSequenceEndInclusive)
+	}
+
+	@Test
 	fun `actor local cancellation fences callbacks retires once and replays terminal ack`() = runTest {
 		val providerStopEntered = CompletableDeferred<Unit>()
 		val releaseProviderStop = CompletableDeferred<Unit>()
@@ -1857,6 +1979,57 @@ class LocationSourceRuntimeTest {
 		coVerify(exactly = 1) { fixture.fusedBackend.stop() }
 		coVerify(exactly = 1) { fixture.registrations.completeRetirement(any()) }
 		sourceScope.cancel()
+	}
+
+	@Test
+	fun `poison and late cancellation cannot count the timed out callback twice or release a live prefix`() = runTest {
+		for ((poisonFirst, extra) in listOf(false to 0, true to 0, true to 65)) {
+			val sourceScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+			val entered = CompletableDeferred<Unit>()
+			val release = CompletableDeferred<Unit>()
+			val sink = RecordingLocationSink { _, _ ->
+				entered.complete(Unit)
+				withContext(NonCancellable) { release.await() }
+				throw CancellationException("late cancellation")
+			}
+			val fixture = locationRuntimeFixture(sourceScope, sink = sink)
+			assertIs<SourceStartResult.Started>(fixture.runtime.start(fixture.plan, sink))
+			ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+			val valid = location(1.0, SystemClock.elapsedRealtimeNanos())
+			val batch = if (poisonFirst) listOf(location(2.0, Long.MAX_VALUE), valid) else listOf(valid)
+			fixture.providerCallback()(batch)
+			entered.await()
+			repeat(extra) { fixture.providerCallback()(listOf(valid)) }
+			val total = 1L + extra
+			val cutoff = immediateSessionCutoff()
+			val prefix = fixture.runtime.sharedSessionCutoff(cutoff)
+			assertFalse(prefix.appDrainComplete)
+			coVerify(exactly = 0) { fixture.registrations.publishLocationSessionCaptureCallbackBarrier(any()) }
+			val stopped = async { fixture.runtime.quiesce(cutoff) }
+			advanceUntilIdle()
+			val initial = stopped.await()
+			assertFalse(initial.appDrainComplete)
+			assertEquals(total, initial.callbackEntryBarrierSequence)
+			assertEquals(total, initial.failedAdmissionCount)
+			assertEquals(initial, fixture.runtime.quiesce(cutoff))
+			release.complete(Unit)
+			advanceUntilIdle()
+			val settled = fixture.runtime.quiesce(cutoff.copy(deadlineElapsedRealtimeNanos = Long.MAX_VALUE))
+			assertEquals(SourceStopStatus.PARTIAL_UNOBSERVABLE, settled.status)
+			assertEquals(total, settled.failedAdmissionCount)
+			assertEquals(1L, settled.unresolvedSequenceStart)
+			assertEquals(total, settled.unresolvedSequenceEndInclusive)
+			assertEquals(settled, fixture.runtime.quiesce(cutoff))
+			coEvery { fixture.registrations.begin(any(), any(), any(), any(), any()) } returns
+				registration(fixture.plan, 1L, generation = 10L)
+			assertIs<SourceStartResult.Started>(fixture.runtime.start(fixture.plan, RecordingLocationSink()))
+			fixture.providerCallback()(listOf(location(3.0, Long.MAX_VALUE)))
+			runCurrent()
+			val next = fixture.runtime.quiesce(sessionCutoff(Long.MAX_VALUE))
+			assertEquals(10L, next.registrationGeneration)
+			assertEquals(1L, next.failedAdmissionCount)
+			sourceScope.cancel()
+		}
 	}
 
 	@Test
@@ -2053,9 +2226,13 @@ class LocationSourceRuntimeTest {
 			)
 		}
 
+		val publishing = async { fixture.runtime.sharedSessionCutoff(sessionCutoff(Long.MAX_VALUE)) }
+		runCurrent()
+		// Still full. This rejected offer follows the frozen prefix, even before publication.
+		callback(listOf(location(51.0, SystemClock.elapsedRealtimeNanos())))
 		releaseFirstAdmission.complete(Unit)
 		advanceUntilIdle()
-		val ack = fixture.runtime.quiesce(sessionCutoff(Long.MAX_VALUE))
+		val ack = publishing.await()
 
 		assertTrue(ack.appDrainComplete)
 		assertEquals(SourceStopStatus.COMPLETE, ack.status)
@@ -2063,7 +2240,12 @@ class LocationSourceRuntimeTest {
 		assertEquals(1L, ack.failedAdmissionCount)
 		assertEquals(66L, ack.unresolvedSequenceStart)
 		assertEquals(66L, ack.unresolvedSequenceEndInclusive)
+		assertEquals(65L, ack.lastAdmissionOrdinal)
 		assertEquals(65, sink.deliveries.size)
+		val whole = fixture.runtime.quiesce(sessionCutoff(Long.MAX_VALUE))
+		assertTrue(whole.appDrainComplete)
+		assertEquals(2L, whole.failedAdmissionCount)
+		assertEquals(67L, whole.unresolvedSequenceEndInclusive)
 	}
 
 	@Test

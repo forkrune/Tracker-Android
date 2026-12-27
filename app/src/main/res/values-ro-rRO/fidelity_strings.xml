@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Nivel de detaliu al înregistrării</string>
+    <string name="fidelity_sources">După sursă</string>
+    <string name="fidelity_overview">Prezentare generală</string>
+    <string name="fidelity_main">Schimbări principale</string>
+    <string name="fidelity_detailed">Detaliat</string>
+    <string name="fidelity_finest">Detaliu maxim</string>
+    <string name="fidelity_passive">Ascultă schimbările</string>
+    <string name="fidelity_regular">Verificări ocazionale</string>
+    <string name="fidelity_frequent">Verificări mai frecvente</string>
+    <string name="fidelity_inherit">Folosește valoarea implicită</string>
+    <string name="fidelity_when_enabled">La activare</string>
+    <string name="fidelity_preview">Solicitări salvate · doar previzualizare</string>
+    <string name="fidelity_limited">Pot exista limitări</string>
+    <string name="fidelity_unavailable">Indisponibil</string>
+    <string name="fidelity_saving">Se salvează…</string>
+    <string name="fidelity_adopt">Înlocuiește intervalele personalizate. Sursele, accesul, setările individuale și filtrele de precizie se păstrează.</string>
+    <string name="fidelity_hint">În călătorii primele trei opțiuni pot urca la „%1$s”.</string>
+    <string name="fidelity_steps">Preferință pentru actualizarea pașilor. Modul de numărare rămâne același.</string>
+    <string name="fidelity_first_steps">După schimbare, pașii se pot actualiza mai des.</string>
+    <string name="fidelity_radio">În călătorii se pot solicita verificări suplimentare chiar și la ascultarea schimbărilor.</string>
+    <string name="fidelity_spacing">Înlocuiește intervalele personalizate de timp și distanță pe traseu. Accesul și limitele de precizie rămân aceleași.</string>
+    <string name="fidelity_direct">Contor direct de pași</string>
+    <string name="fidelity_efficient">Mai rar</string>
+    <string name="fidelity_responsive">Răspuns rapid</string>
+</resources>

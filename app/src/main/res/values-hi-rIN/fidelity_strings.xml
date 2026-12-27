@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">रिकॉर्डिंग का विवरण स्तर</string>
+    <string name="fidelity_sources">स्रोत के अनुसार</string>
+    <string name="fidelity_overview">सारांश</string>
+    <string name="fidelity_main">मुख्य बदलाव</string>
+    <string name="fidelity_detailed">विस्तृत</string>
+    <string name="fidelity_finest">सबसे विस्तृत</string>
+    <string name="fidelity_passive">बदलाव की सूचना लें</string>
+    <string name="fidelity_regular">कभी-कभी जाँचें</string>
+    <string name="fidelity_frequent">ज़्यादा बार जाँचें</string>
+    <string name="fidelity_inherit">डिफ़ॉल्ट इस्तेमाल करें</string>
+    <string name="fidelity_when_enabled">चालू होने पर</string>
+    <string name="fidelity_preview">सेव किए गए अनुरोध · सिर्फ़ झलक</string>
+    <string name="fidelity_limited">सीमित हो सकता है</string>
+    <string name="fidelity_unavailable">उपलब्ध नहीं</string>
+    <string name="fidelity_saving">सेव हो रहा है…</string>
+    <string name="fidelity_adopt">यह आपके चुने समय अंतराल की जगह लेगा। स्रोत, ऐक्सेस, अलग सेटिंग और सटीकता के फ़िल्टर वही रहेंगे।</string>
+    <string name="fidelity_hint">यात्रा में पहले तीन विकल्पों का स्तर बढ़कर %1$s हो सकता है।</string>
+    <string name="fidelity_steps">यह कदमों के अपडेट की प्राथमिकता है। गिनने का तरीका वही रहता है।</string>
+    <string name="fidelity_first_steps">बदलने पर कदमों के अपडेट ज़्यादा बार मिल सकते हैं।</string>
+    <string name="fidelity_radio">यात्रा में बदलाव की सूचना लेते समय भी अतिरिक्त जाँच का अनुरोध हो सकता है।</string>
+    <string name="fidelity_spacing">समय और रास्ते के बिंदुओं के बीच की दूरी की आपकी सेटिंग बदल जाएगी। ऐक्सेस और सटीकता की सीमाएँ वही रहेंगी।</string>
+    <string name="fidelity_direct">सीधा कदम काउंटर</string>
+    <string name="fidelity_efficient">कम बार</string>
+    <string name="fidelity_responsive">तेज़ प्रतिक्रिया</string>
+</resources>

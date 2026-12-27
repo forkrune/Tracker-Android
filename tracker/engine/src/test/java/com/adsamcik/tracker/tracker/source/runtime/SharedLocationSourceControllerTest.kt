@@ -45,6 +45,7 @@ class SharedLocationSourceControllerTest {
 		)
 		every { sinkFactory.unbound } returns sink
 		every { physical.prepareUiLease() } returns Unit
+		every { physical.finishDurableUiReplay() } returns Unit
 		every { physical.failUiLeases() } returns Unit
 		coEvery { physical.shutdownIfOwned(any(), any()) } returns OwnedSourceShutdown.NotOwned
 		coEvery { broker.authorizationDemands(SourceKind.LOCATION) } answers { demands }

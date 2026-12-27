@@ -20,6 +20,7 @@ import com.adsamcik.tracker.stats.api.repository.AmbientStepsNumericRangeRead
 import com.adsamcik.tracker.stats.api.repository.AmbientStepsNumericRangeReader
 import com.adsamcik.tracker.stats.api.repository.AmbientStepsNumericStructuralDayRead
 import com.adsamcik.tracker.stats.api.repository.AmbientStepsStructuralDay
+import com.adsamcik.tracker.stats.api.repository.ChartHistory
 import com.adsamcik.tracker.stats.api.repository.StepsDailyDisplay
 import com.adsamcik.tracker.stats.api.repository.StepsDailyDisplayDay
 import com.adsamcik.tracker.stats.api.repository.StepsDailyDisplayValue
@@ -92,7 +93,14 @@ class RoomStepsNumericSummaryRepository @Inject constructor(
 		withContext(ioDispatcher) {
 			try {
 				database.useReaderConnection { connection ->
-					connection.deferredTransaction<StepsDailyDisplay> { readDisplayInCurrentTransaction(request) }
+					connection.deferredTransaction<StepsDailyDisplay> {
+						val evidence = database.sourceEvidenceStateDao().get()
+							?: return@deferredTransaction StepsDailyDisplay.StorageUnavailable
+						val result = readDisplayInCurrentTransaction(request, evidence)
+						if (result is StepsDailyDisplay.Snapshot) result.copy(
+							history = ChartHistory(evidence.collectedDataEpoch, evidence.retainedFromMs, evidence.revision),
+						) else result
+					}
 				}
 			} catch (cancellation: CancellationException) {
 				currentCoroutineContext().ensureActive()
@@ -108,8 +116,8 @@ class RoomStepsNumericSummaryRepository @Inject constructor(
 	@Suppress("CyclomaticComplexMethod", "LongMethod", "ReturnCount")
 	private suspend fun readDisplayInCurrentTransaction(
 		request: StepsNumericSummaryRequest,
+		evidence: SourceEvidenceState,
 	): StepsDailyDisplay {
-		val evidence = database.sourceEvidenceStateDao().get() ?: return StepsDailyDisplay.StorageUnavailable
 		val summaries = database.dailySummaryDao().getBetween(request.firstEpochDay, request.lastEpochDayInclusive)
 		val summariesByDay = summaries.groupBy(DailySummaryEntity::dateEpochDay)
 		val composer = StepsDailySummaryRepairComposer(database)

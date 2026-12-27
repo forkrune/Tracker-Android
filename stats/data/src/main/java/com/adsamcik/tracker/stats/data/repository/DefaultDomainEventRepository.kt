@@ -1,6 +1,6 @@
 package com.adsamcik.tracker.stats.data.repository
 
-import com.adsamcik.tracker.shared.base.database.dao.DomainEventDao
+import com.adsamcik.tracker.shared.base.database.AppDatabase
 import com.adsamcik.tracker.shared.base.database.data.DomainEventEntity
 import com.adsamcik.tracker.stats.api.DetectedActivityType
 import com.adsamcik.tracker.stats.api.PolicyTier
@@ -21,8 +21,15 @@ import javax.inject.Inject
  * Serializes polymorphic [DomainEvent] subtypes via JSON payload.
  */
 class DefaultDomainEventRepository @Inject constructor(
-	private val dao: DomainEventDao,
+	private val database: AppDatabase,
 ) : DomainEventRepository {
+	private val dao = database.domainEventDao()
+
+	// Register before the initial wake to cover writes racing startup or resubscription.
+	// Cursor acknowledgements must never trigger another drain.
+	override fun observeEventChanges(): Flow<Unit> = database.invalidationTracker
+		.createFlow("domain_event", emitInitialState = true)
+		.map { Unit }
 
 	override suspend fun persist(events: List<DomainEvent>) {
 		if (events.isEmpty()) return

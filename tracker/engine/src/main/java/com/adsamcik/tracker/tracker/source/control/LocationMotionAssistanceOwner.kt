@@ -3,6 +3,7 @@ package com.adsamcik.tracker.tracker.source.control
 import androidx.room.withTransaction
 import com.adsamcik.tracker.activity.ActivityTransitionData
 import com.adsamcik.tracker.activity.ActivityTransitionType
+import com.adsamcik.tracker.activity.api.registration.ActivityMotionHint
 import com.adsamcik.tracker.activity.api.registration.ActivityMotionAssistance
 import com.adsamcik.tracker.activity.api.registration.ActivityMotionAssistanceAuthority
 import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationArbiter
@@ -73,13 +74,18 @@ class LocationMotionAssistanceOwner @Inject constructor(
 						return@withLock
 					}
 					val authority = try {
-						optionalAuthority(scope)
+						optionalAuthority(scope, hint)
 					} catch (cancelled: CancellationException) {
 						throw cancelled
 					} catch (_: Exception) {
 						null
 					}
-					if (authority != hint.authority) {
+					if (authority != hint.authority || assistance.currentAuthority != hint.authority ||
+						arbiter.snapshot().let { latest ->
+							!latest.active || latest.identity != hint.registrationIdentity ||
+								ActivityRegistrationOwner.LOCATION_MOTION_ASSISTANCE !in latest.owners
+						}
+					) {
 						return@withLock
 					}
 					controller.onMotionAssistance(scope.scopeId, scope.clockDomainId,
@@ -135,9 +141,12 @@ class LocationMotionAssistanceOwner @Inject constructor(
 		}
 	}
 
-	private suspend fun optionalAuthority(scope: LocationMotionScope): ActivityMotionAssistanceAuthority? =
+	private suspend fun optionalAuthority(
+		scope: LocationMotionScope,
+		hint: ActivityMotionHint? = null,
+	): ActivityMotionAssistanceAuthority? =
 		database.withTransaction {
-			if (clock.current() != scope.clockDomainId) {
+			if (clock.current() != scope.clockDomainId || (hint != null && !assistance.acceptsQueuedHint(hint))) {
 				return@withTransaction null
 			}
 			val dao = database.sourcePolicyDao()

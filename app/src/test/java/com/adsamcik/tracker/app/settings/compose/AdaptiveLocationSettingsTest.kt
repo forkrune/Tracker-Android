@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.adsamcik.tracker.app.settings.TrackingSettingsUiState
 import com.adsamcik.tracker.app.settings.tracking.AdaptiveLocationSettings
 import com.adsamcik.tracker.shared.utils.style.compose.AppTheme
@@ -53,12 +54,13 @@ class AdaptiveLocationSettingsTest {
 		var selected: Int? = null
 		compose.setContent {
 			AppTheme {
-				AdaptiveLocationSettings(TrackingSettingsUiState(), {}, {}, { selected = it }, {}, {}, {})
+                AdaptiveLocationSettings(TrackingSettingsUiState(advancedSourceControlsEnabled = true),
+                    {}, {}, { selected = it }, {}, {}, {})
 			}
 		}
 		compose.onNodeWithTag("locationBalance").performClick()
 		(1..5).forEach { compose.onNodeWithTag("locationBalance-$it").assertExists() }
-		compose.onNodeWithTag("locationBalance-3").performClick()
+        compose.onNodeWithTag("locationBalance-3").performScrollTo().performClick()
 		selected shouldBe 3
 	}
 	@Test fun captureOnlyAdoptedProfileExposesOptionalMotionWithoutEnablingBackground() {

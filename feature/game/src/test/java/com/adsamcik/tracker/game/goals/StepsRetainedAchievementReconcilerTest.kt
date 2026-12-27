@@ -253,7 +253,7 @@ class StepsRetainedAchievementReconcilerTest {
 	fun `qualified rows and exact unlock outbox commit together in Room`() = runTest {
 		database.sourceEvidenceStateDao().ensure(SourceEvidenceState(revision = 1L))
 		val source = FakeRetainedMetricsRepository(ready(1L, 5_000L, 5_000L, 'a'))
-		val events = DefaultDomainEventRepository(database.domainEventDao())
+		val events = DefaultDomainEventRepository(database)
 		val reconciler = reconciler(testScheduler, source, events)
 		reconciler.reconcile(100L) shouldBe StepsRetainedAchievementReconcileResult.Applied(true)
 		database.sourceEvidenceStateDao().incrementRevision(150L) shouldBe 1

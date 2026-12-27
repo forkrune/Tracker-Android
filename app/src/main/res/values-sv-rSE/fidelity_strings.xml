@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Detaljnivå för registrering</string>
+    <string name="fidelity_sources">Per källa</string>
+    <string name="fidelity_overview">Översikt</string>
+    <string name="fidelity_main">Viktiga ändringar</string>
+    <string name="fidelity_detailed">Detaljerad</string>
+    <string name="fidelity_finest">Flest detaljer</string>
+    <string name="fidelity_passive">Lyssna efter ändringar</string>
+    <string name="fidelity_regular">Enstaka kontroller</string>
+    <string name="fidelity_frequent">Tätare kontroller</string>
+    <string name="fidelity_inherit">Använd standard</string>
+    <string name="fidelity_when_enabled">När aktiverad</string>
+    <string name="fidelity_preview">Sparade begäranden · endast förhandsvisning</string>
+    <string name="fidelity_limited">Kan vara begränsad</string>
+    <string name="fidelity_unavailable">Inte tillgänglig</string>
+    <string name="fidelity_saving">Sparar…</string>
+    <string name="fidelity_adopt">Ersätter anpassade intervall. Källor, åtkomst, enskilda inställningar och noggrannhetsfilter behålls.</string>
+    <string name="fidelity_hint">Under resor kan de tre första valen höjas till %1$s.</string>
+    <string name="fidelity_steps">Inställning för steguppdateringar. Stegen räknas på samma sätt.</string>
+    <string name="fidelity_first_steps">Efter bytet kan stegen uppdateras oftare.</string>
+    <string name="fidelity_radio">Resor kan begära extra kontroller även vid lyssning efter ändringar.</string>
+    <string name="fidelity_spacing">Ersätter egna tidsintervall och avstånd mellan ruttpunkter. Åtkomst och noggrannhetsgränser bevaras.</string>
+    <string name="fidelity_direct">Direkt stegräknare</string>
+    <string name="fidelity_efficient">Mer sällan</string>
+    <string name="fidelity_responsive">Snabb respons</string>
+</resources>

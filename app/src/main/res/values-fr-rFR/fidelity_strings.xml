@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Détail de l’enregistrement</string>
+    <string name="fidelity_sources">Par source</string>
+    <string name="fidelity_overview">Aperçu</string>
+    <string name="fidelity_main">Changements principaux</string>
+    <string name="fidelity_detailed">Détaillé</string>
+    <string name="fidelity_finest">Détail maximal</string>
+    <string name="fidelity_passive">Écouter les changements</string>
+    <string name="fidelity_regular">Vérifications ponctuelles</string>
+    <string name="fidelity_frequent">Vérifications plus fréquentes</string>
+    <string name="fidelity_inherit">Par défaut</string>
+    <string name="fidelity_when_enabled">À l’activation</string>
+    <string name="fidelity_preview">Demandes enregistrées · aperçu uniquement</string>
+    <string name="fidelity_limited">Limitation possible</string>
+    <string name="fidelity_unavailable">Indisponible</string>
+    <string name="fidelity_saving">Enregistrement…</string>
+    <string name="fidelity_adopt">Remplace les intervalles personnalisés. Les sources, les accès, les réglages par source et les filtres de précision sont conservés.</string>
+    <string name="fidelity_hint">En trajet, les trois premiers choix peuvent passer à « %1$s ».</string>
+    <string name="fidelity_steps">Préférence de mise à jour des pas. Le comptage reste identique.</string>
+    <string name="fidelity_first_steps">Ce changement peut entraîner des mises à jour plus fréquentes des pas.</string>
+    <string name="fidelity_radio">En trajet, des vérifications supplémentaires sont possibles même à l’écoute des changements.</string>
+    <string name="fidelity_spacing">Remplace les intervalles de temps et les espacements personnalisés du trajet. Les accès et les seuils de précision restent identiques.</string>
+    <string name="fidelity_direct">Compteur de pas direct</string>
+    <string name="fidelity_efficient">Moins fréquent</string>
+    <string name="fidelity_responsive">Réactif</string>
+</resources>

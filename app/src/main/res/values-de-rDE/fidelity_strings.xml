@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Aufzeichnungsdetails</string>
+    <string name="fidelity_sources">Nach Quelle</string>
+    <string name="fidelity_overview">Überblick</string>
+    <string name="fidelity_main">Wichtige Änderungen</string>
+    <string name="fidelity_detailed">Detailliert</string>
+    <string name="fidelity_finest">Höchste Detailstufe</string>
+    <string name="fidelity_passive">Änderungen empfangen</string>
+    <string name="fidelity_regular">Gelegentlich prüfen</string>
+    <string name="fidelity_frequent">Häufiger prüfen</string>
+    <string name="fidelity_inherit">Standard verwenden</string>
+    <string name="fidelity_when_enabled">Wenn aktiviert</string>
+    <string name="fidelity_preview">Gespeicherte Anfragen · nur Vorschau</string>
+    <string name="fidelity_limited">Eventuell eingeschränkt</string>
+    <string name="fidelity_unavailable">Nicht verfügbar</string>
+    <string name="fidelity_saving">Speichern…</string>
+    <string name="fidelity_adopt">Ersetzt eigene Zeitintervalle. Quellenauswahl, Zugriff, individuelle Einstellungen und Genauigkeitsfilter bleiben erhalten.</string>
+    <string name="fidelity_hint">Auf Touren können die ersten drei Stufen auf „%1$s“ angehoben werden.</string>
+    <string name="fidelity_steps">Voreinstellung für Schrittaktualisierungen. Die Zählweise bleibt gleich.</string>
+    <string name="fidelity_first_steps">Nach dem Wechsel können Schritte häufiger aktualisiert werden.</string>
+    <string name="fidelity_radio">Auf Touren sind auch beim Empfang von Änderungen weitere Prüfungen möglich.</string>
+    <string name="fidelity_spacing">Ersetzt eigene Zeitintervalle und Abstände zwischen Routenpunkten. Zugriff und Genauigkeitsgrenzen bleiben erhalten.</string>
+    <string name="fidelity_direct">Direkter Schrittzähler</string>
+    <string name="fidelity_efficient">Seltener</string>
+    <string name="fidelity_responsive">Schnelle Reaktion</string>
+</resources>

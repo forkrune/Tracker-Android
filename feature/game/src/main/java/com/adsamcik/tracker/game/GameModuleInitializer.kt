@@ -10,7 +10,6 @@ import com.adsamcik.tracker.shared.base.di.ApplicationScope
 import com.adsamcik.tracker.shared.base.startup.ModuleInitializer
 import com.adsamcik.tracker.shared.base.startup.TrackingStartupGate
 import com.adsamcik.tracker.stats.api.repository.DomainEventRepository
-import com.adsamcik.tracker.stats.api.value.EpochMs
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collect
@@ -53,7 +52,7 @@ class GameModuleInitializer @Inject constructor(
 			explorationConsumer.processUnconsumed()
 			// Each consumer drains durable work. A newer invalidation must not cancel an accepted
 			// transaction between its commit/acknowledgement and its mark-after-commit handoff.
-			domainEventRepository.observeEvents(EpochMs(0L)).collect {
+			domainEventRepository.observeEventChanges().collect {
 				consumer.processUnconsumed()
 				explorationConsumer.processUnconsumed()
 			}

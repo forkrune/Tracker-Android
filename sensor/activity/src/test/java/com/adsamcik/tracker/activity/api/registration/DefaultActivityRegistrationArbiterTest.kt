@@ -558,6 +558,26 @@ class DefaultActivityRegistrationArbiterTest {
 	}
 
 	@Test
+	fun `queued helper hint checks live registration lease and startup without another delivery`() = runTest {
+		val authority = enableLocationAssistance()
+		val result = subject.setDemand(ActivityRegistrationOwner.LOCATION_MOTION_ASSISTANCE,
+			ActivityRegistrationDemand(transitions = helperTransitions(), motionAssistanceAuthority = authority))
+		val identity = requireNotNull(result.snapshot.identity)
+		val observed = SystemClock.elapsedRealtimeNanos() + 1L
+		val hint = ActivityMotionHint(authority, identity, DetectedActivityType.WALKING,
+			ActivityTransitionType.ENTER, observed, observed)
+		motionAssistance.acceptsQueuedHint(hint) shouldBe true
+		motionAssistance.acceptsQueuedHint(hint.copy(authority = authority.copy(hostLeaseId = "old"))) shouldBe false
+		motionAssistance.acceptsQueuedHint(hint.copy(
+			registrationIdentity = identity.copy(registrationGeneration = 999L))) shouldBe false
+		startupGate.ready = false
+		motionAssistance.acceptsQueuedHint(hint) shouldBe false
+		startupGate.ready = true
+		subject.clearDemand(ActivityRegistrationOwner.LOCATION_MOTION_ASSISTANCE)
+		motionAssistance.acceptsQueuedHint(hint) shouldBe false
+	}
+
+	@Test
 	fun `helper never acknowledges provider rejection or wrong consent epoch`() = runTest {
 		val authority = enableLocationAssistance()
 		val invalid = subject.setDemand(ActivityRegistrationOwner.LOCATION_MOTION_ASSISTANCE,

@@ -111,6 +111,34 @@ class LocationEvidenceNormalizerTest {
         assertFalse(clean.hasBearingAccuracy())
     }
 
+	@Test
+	fun `strict provider order still owns sanitized copies and matches reversed input`() {
+		val early = location(elapsedNanos = 100L, wallTimeMs = 20L).apply {
+			speedAccuracyMetersPerSecond = Float.NaN
+		}
+		val late = location(elapsedNanos = 200L, wallTimeMs = 10L).apply {
+			bearingAccuracyDegrees = 3f
+		}
+		assertTrue(normalizeLocationBatch(emptyList()).isEmpty())
+		for (batch in listOf(listOf(early, late), listOf(late, early))) {
+			val result = normalizeLocationBatch(batch)
+			assertEquals(listOf(100L, 200L), result.map { it.elapsedRealtimeNanos })
+			assertEquals(listOf(20L, 10L), result.map { it.time })
+			assertTrue(result.first() !== early && result.last() !== late)
+			assertFalse(result.first().hasSpeedAccuracy())
+			assertEquals(3f, result.last().bearingAccuracyDegrees)
+		}
+	}
+
+	@Test
+	fun `late tie still applies full canonical order and exact deduplication`() {
+		val early = location(elapsedNanos = 1L)
+		val second = location("b", 2L)
+		val first = location("a", 2L)
+		val result = normalizeLocationBatch(listOf(early, second, first, second))
+		assertEquals(listOf("gps", "a", "b"), result.map { it.provider })
+	}
+
 	private fun location(
 		provider: String = "gps",
 		elapsedNanos: Long,

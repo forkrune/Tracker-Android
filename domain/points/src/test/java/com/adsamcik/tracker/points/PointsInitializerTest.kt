@@ -2,9 +2,7 @@ package com.adsamcik.tracker.points
 
 import com.adsamcik.tracker.points.event.PointsDomainEventConsumer
 import com.adsamcik.tracker.shared.base.concurrency.DispatchersProvider
-import com.adsamcik.tracker.stats.api.event.DomainEvent
 import com.adsamcik.tracker.stats.api.repository.DomainEventRepository
-import com.adsamcik.tracker.stats.api.value.EpochMs
 import io.kotest.matchers.shouldBe
 import io.mockk.coVerify
 import io.mockk.every
@@ -50,8 +48,8 @@ class PointsInitializerTest {
 		fun `calls processUnconsumed on initialization`() = runTest {
 			val dispatcher = UnconfinedTestDispatcher(testScheduler)
 			val dispatchers = testDispatchers(dispatcher)
-			val eventFlow = MutableSharedFlow<List<DomainEvent>>()
-			every { domainEventRepository.observeEvents(EpochMs(0L)) } returns eventFlow
+			val eventFlow = MutableSharedFlow<Unit>()
+			every { domainEventRepository.observeEventChanges() } returns eventFlow
 
 			val initializer = PointsInitializer(
 				appScope = backgroundScope,
@@ -72,8 +70,8 @@ class PointsInitializerTest {
 		fun `calls processUnconsumed again when events are emitted`() = runTest {
 			val dispatcher = UnconfinedTestDispatcher(testScheduler)
 			val dispatchers = testDispatchers(dispatcher)
-			val eventFlow = MutableSharedFlow<List<DomainEvent>>()
-			every { domainEventRepository.observeEvents(EpochMs(0L)) } returns eventFlow
+			val eventFlow = MutableSharedFlow<Unit>()
+			every { domainEventRepository.observeEventChanges() } returns eventFlow
 
 			val initializer = PointsInitializer(
 				appScope = backgroundScope,
@@ -87,18 +85,18 @@ class PointsInitializerTest {
 			initializer.initialize()
 			advanceUntilIdle()
 
-			eventFlow.emit(emptyList())
+			eventFlow.emit(Unit)
 			advanceUntilIdle()
 
 			coVerify(atLeast = 2) { consumer.processUnconsumed() }
 		}
 
 		@Test
-		fun `observes events from epoch zero`() = runTest {
+		fun `uses the wake signal without reading a payload window`() = runTest {
 			val dispatcher = UnconfinedTestDispatcher(testScheduler)
 			val dispatchers = testDispatchers(dispatcher)
-			val eventFlow = MutableSharedFlow<List<DomainEvent>>()
-			every { domainEventRepository.observeEvents(EpochMs(0L)) } returns eventFlow
+			val eventFlow = MutableSharedFlow<Unit>()
+			every { domainEventRepository.observeEventChanges() } returns eventFlow
 
 			val initializer = PointsInitializer(
 				appScope = backgroundScope,
@@ -112,15 +110,16 @@ class PointsInitializerTest {
 			initializer.initialize()
 			advanceUntilIdle()
 
-			coVerify { domainEventRepository.observeEvents(EpochMs(0L)) }
+			coVerify { domainEventRepository.observeEventChanges() }
+			coVerify(exactly = 0) { domainEventRepository.observeEvents(any()) }
 		}
 	}
 
     @Test fun `reopening storage retries reward work even without another saved-data change`() = runTest {
         val changes = MutableSharedFlow<Unit>(replay = 1)
         val readiness = MutableSharedFlow<Unit>(replay = 1)
-        val events = MutableSharedFlow<List<DomainEvent>>()
-        every { domainEventRepository.observeEvents(EpochMs(0)) } returns events
+        val events = MutableSharedFlow<Unit>()
+        every { domainEventRepository.observeEventChanges() } returns events
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val initializer = PointsInitializer(backgroundScope, testDispatchers(dispatcher), consumer, domainEventRepository,
             mockk { every { observeSessionRewardChanges() } returns changes },

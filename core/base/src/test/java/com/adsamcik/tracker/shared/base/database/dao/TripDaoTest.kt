@@ -2,6 +2,8 @@ package com.adsamcik.tracker.shared.base.database.dao
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import androidx.paging.PagingSource
+import com.adsamcik.tracker.shared.base.database.data.Trip
 import com.adsamcik.tracker.shared.base.database.AppDatabase
 import com.adsamcik.tracker.shared.model.SegmentSource
 import com.adsamcik.tracker.shared.base.database.data.SessionSegment
@@ -115,6 +117,35 @@ class TripDaoTest {
 		// Should be newest first
 		assertEquals(5000L, trips[0].startTimeMs)
 		assertEquals(4000L, trips[1].startTimeMs)
+	}
+
+	@Test
+	fun tiedStartsKeepAllIdsAcrossPresentationAndExportPageBoundaries() = runBlocking {
+		val expected = List(241) { n ->
+			segmentDao.insert(createSegment(1_000L, 4_000L - n))
+		}.reversed()
+		segmentDao.insert(createSegment(1_000L, 5_000L).copy(sampleCount = 0))
+		suspend fun ids(source: PagingSource<Int, Trip>, size: Int): List<Long> {
+			val result = mutableListOf<Long>()
+			try {
+				var params: PagingSource.LoadParams<Int> = PagingSource.LoadParams.Refresh(null, size, false)
+				while (true) {
+					val page = source.load(params)
+					check(page is PagingSource.LoadResult.Page)
+					result.addAll(page.data.map { it.id })
+					val next = page.nextKey ?: break
+					check(next > (params.key ?: 0))
+					params = PagingSource.LoadParams.Append(next, size, false)
+				}
+			} finally {
+				source.invalidate()
+			}
+			return result
+		}
+		assertEquals(expected, ids(tripDao.getAllPaged(), 20))
+		assertEquals(expected, ids(tripDao.getPagedOverlapping(1_000L, 1_000L), 40))
+		// JsonExporter.forEachOverlappingTrip uses a 200-row Refresh followed by Append.
+		assertEquals(expected, ids(tripDao.getPagedOverlapping(1_000L, 1_000L), 200))
 	}
 
 	@Test

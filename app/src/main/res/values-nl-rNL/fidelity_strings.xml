@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Opnamedetail</string>
+    <string name="fidelity_sources">Per bron</string>
+    <string name="fidelity_overview">Overzicht</string>
+    <string name="fidelity_main">Belangrijkste wijzigingen</string>
+    <string name="fidelity_detailed">Gedetailleerd</string>
+    <string name="fidelity_finest">Meeste details</string>
+    <string name="fidelity_passive">Wijzigingen ontvangen</string>
+    <string name="fidelity_regular">Af en toe controleren</string>
+    <string name="fidelity_frequent">Vaker controleren</string>
+    <string name="fidelity_inherit">Standaard gebruiken</string>
+    <string name="fidelity_when_enabled">Indien ingeschakeld</string>
+    <string name="fidelity_preview">Opgeslagen verzoeken · alleen voorbeeld</string>
+    <string name="fidelity_limited">Mogelijk beperkt</string>
+    <string name="fidelity_unavailable">Niet beschikbaar</string>
+    <string name="fidelity_saving">Opslaan…</string>
+    <string name="fidelity_adopt">Vervangt aangepaste intervallen. Bronkeuze, toegang, individuele instellingen en nauwkeurigheidsfilters blijven behouden.</string>
+    <string name="fidelity_hint">Tijdens ritten kunnen de eerste drie keuzes worden verhoogd naar %1$s.</string>
+    <string name="fidelity_steps">Voorkeur voor stapupdates. Stappen worden op dezelfde manier geteld.</string>
+    <string name="fidelity_first_steps">Na de overstap kunnen stapupdates vaker komen.</string>
+    <string name="fidelity_radio">Tijdens ritten kunnen ook bij het ontvangen van wijzigingen extra controles worden gevraagd.</string>
+    <string name="fidelity_spacing">Vervangt aangepaste tijdsintervallen en afstanden tussen routepunten. Toegang en nauwkeurigheidsgrenzen blijven gelijk.</string>
+    <string name="fidelity_direct">Directe stappenteller</string>
+    <string name="fidelity_efficient">Minder vaak</string>
+    <string name="fidelity_responsive">Snelle reactie</string>
+</resources>

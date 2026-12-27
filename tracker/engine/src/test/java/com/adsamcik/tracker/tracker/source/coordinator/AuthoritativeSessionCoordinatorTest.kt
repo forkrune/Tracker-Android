@@ -11295,6 +11295,81 @@ class AuthoritativeSessionCoordinatorTest {
 	}
 
 	@Test
+	fun `legacy Balanced long cadence prepares without changing consent or historical accuracy`() = runRoomTest {
+		val source = SourceKind.LOCATION
+		val dao = database.sourcePolicyDao()
+		val initial = requireNotNull(dao.policyAtRevision(1L, source.stableCode))
+		val settings = TrackingParamsState(
+			legacySettingsMigrationCompleted = true, minTimeSeconds = 60,
+			minDistanceMeters = 43, requiredAccuracyMeters = 70,
+		)
+		val snapshot = policy.replaceCaptureSettings(1L, settings, "BALANCED_TIMING")
+		val saved = requireNotNull(dao.policyAtRevision(snapshot.revision, source.stableCode))
+		saved.captureConsentEpoch shouldBe initial.captureConsentEpoch
+		saved.ambientConsentEpoch shouldBe null
+		saved.locationRequiredAccuracyMeters shouldBe 70
+		val env = SourcePlanEnvironment(LocationBackend.FUSED, true, emptySet(), setOf(source))
+		val desired = SemanticAcquisitionPlanFactory().create(
+			settings.copy(sourcePolicyRevision = snapshot.revision), 2L, 2_000L, env,
+		)
+		val location = desired.plans.getValue(source) as LocationPlan
+		location.maximumBatchDelayMs shouldBe 120_000L
+		val plan = desired.copy(plans = mapOf(source to location))
+		val request = startRequest().copy(
+			plan = plan,
+			wallTimeMs = 2_000L,
+			elapsedRealtimeNanos = 2_000_000L,
+			logicalTrackingId = "legacy-balanced-location",
+			serviceRunId = "legacy-balanced-run",
+		)
+		val delivery = AndroidStartDeliveryMetadata(
+			token = PreparedTrackingStartToken("legacy-balanced-location"), commandGeneration = 1L,
+			isUserInitiated = true, isAmbient = false,
+		)
+		val prepared = subject.prepareAndroidStart(request, delivery)
+			.shouldBeInstanceOf<SessionStartPreparationResult.Prepared>().start
+		val binding = database.sourceSessionDao().manifestSources(prepared.logicalTrackingId, prepared.manifestRevision)
+			.single()
+		binding.sourceKind shouldBe source.stableCode
+		binding.purpose shouldBe SessionManifestPurpose.SESSION_CAPTURE.name
+		binding.consentEpoch shouldBe initial.captureConsentEpoch
+		RoomSourcePlanStore(database, SourcePlanCodec()).load(plan.revision) shouldBe plan
+		dao.policyAtRevision(1L, source.stableCode) shouldBe initial
+	}
+
+	@Test
+	fun `Balanced boundary rejects too frequent overlong or disguised targets before durable intent`() = runRoomTest {
+		val settings = TrackingParamsState(legacySettingsMigrationCompleted = true, minTimeSeconds = 25)
+		val snapshot = policy.replaceCaptureSettings(1L, settings, "BALANCED_BOUNDARY")
+		val source = SourceKind.LOCATION
+		val desired = locationOnlyPlan(snapshot.revision)
+		val valid = (desired.plans.getValue(source) as LocationPlan).copy(
+			requestedIntervalMs = 25_000L, minimumUpdateIntervalMs = 25_000L, maximumBatchDelayMs = 120_000L,
+		)
+		for (invalid in listOf(
+			valid.copy(maximumBatchDelayMs = 119_999L),
+			valid.copy(maximumBatchDelayMs = 120_001L),
+			valid.copy(maximumBatchDelayMs = 125_000L),
+			valid.copy(requestedIntervalMs = 24_999L),
+			valid.copy(requestedIntervalMs = 120_001L),
+			valid.copy(minimumUpdateIntervalMs = 24_999L),
+			valid.copy(minimumUpdateIntervalMs = 25_001L),
+			valid.copy(minimumDisplacementMeters = 9f),
+			valid.copy(minimumDisplacementMeters = Float.POSITIVE_INFINITY),
+			valid.copy(probeDurationMs = 1_000L),
+			valid.copy(mode = LocationMode.HIGH_ACCURACY),
+			valid.copy(mode = LocationMode.PASSIVE),
+			valid.copy(adaptiveProfileVersion = 1),
+		)) {
+			val forged = desired.copy(plans = mapOf(source to invalid))
+			subject.start(startRequest().copy(plan = forged)) shouldBe
+				SessionStartResult.InvalidPolicy("SOURCE_PLAN_EXCEEDS_POLICY")
+		}
+		database.sourceSessionDao().activeSession() shouldBe null
+		database.sourcePlanStateDao().latestRevision() shouldBe null
+	}
+
+	@Test
 	fun `manual location capture keeps its consent epoch after unrelated wifi policy change`() = runRoomTest {
 		val unchanged = advancePolicyForUnrelatedWifiQos()
 		val request = startRequest().copy(

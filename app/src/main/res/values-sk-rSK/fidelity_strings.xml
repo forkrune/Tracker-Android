@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Podrobnosť záznamu</string>
+    <string name="fidelity_sources">Podľa zdroja</string>
+    <string name="fidelity_overview">Prehľad</string>
+    <string name="fidelity_main">Hlavné zmeny</string>
+    <string name="fidelity_detailed">Podrobne</string>
+    <string name="fidelity_finest">Najpodrobnejšie</string>
+    <string name="fidelity_passive">Sledovať zmeny</string>
+    <string name="fidelity_regular">Občasné kontroly</string>
+    <string name="fidelity_frequent">Častejšie kontroly</string>
+    <string name="fidelity_inherit">Použiť predvolené</string>
+    <string name="fidelity_when_enabled">Po zapnutí</string>
+    <string name="fidelity_preview">Uložené požiadavky · iba ukážka</string>
+    <string name="fidelity_limited">Môže byť obmedzené</string>
+    <string name="fidelity_unavailable">Nedostupné</string>
+    <string name="fidelity_saving">Ukladá sa…</string>
+    <string name="fidelity_adopt">Nahradí vlastné intervaly. Výber zdrojov, prístup, individuálne nastavenia a filtre presnosti zostanú zachované.</string>
+    <string name="fidelity_hint">Počas cesty sa prvé tri možnosti môžu zvýšiť na „%1$s“.</string>
+    <string name="fidelity_steps">Predvoľba aktualizácie krokov. Spôsob počítania sa nemení.</string>
+    <string name="fidelity_first_steps">Po prepnutí sa môžu kroky aktualizovať častejšie.</string>
+    <string name="fidelity_radio">Na ceste sa môžu vyžiadať ďalšie kontroly aj pri sledovaní zmien.</string>
+    <string name="fidelity_spacing">Nahradí vlastné časové odstupy a vzdialenosti medzi bodmi trasy. Prístup a limity presnosti sa nezmenia.</string>
+    <string name="fidelity_direct">Priame počítadlo krokov</string>
+    <string name="fidelity_efficient">Menej často</string>
+    <string name="fidelity_responsive">Rýchla odozva</string>
+</resources>

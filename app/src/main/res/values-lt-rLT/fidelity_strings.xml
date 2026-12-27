@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Įrašo išsamumas</string>
+    <string name="fidelity_sources">Pagal šaltinį</string>
+    <string name="fidelity_overview">Apžvalga</string>
+    <string name="fidelity_main">Pagrindiniai pokyčiai</string>
+    <string name="fidelity_detailed">Išsamus</string>
+    <string name="fidelity_finest">Išsamiausias</string>
+    <string name="fidelity_passive">Stebėti pokyčius</string>
+    <string name="fidelity_regular">Retkarčiais tikrinti</string>
+    <string name="fidelity_frequent">Dažniau tikrinti</string>
+    <string name="fidelity_inherit">Naudoti numatytąją vertę</string>
+    <string name="fidelity_when_enabled">Įjungus</string>
+    <string name="fidelity_preview">Išsaugotos užklausos · tik peržiūra</string>
+    <string name="fidelity_limited">Gali būti ribojama</string>
+    <string name="fidelity_unavailable">Nepasiekiama</string>
+    <string name="fidelity_saving">Išsaugoma…</string>
+    <string name="fidelity_adopt">Pakeičia pasirinktus intervalus. Šaltiniai, prieiga, atskiros nuostatos ir tikslumo filtrai išlieka.</string>
+    <string name="fidelity_hint">Kelionėje pirmi trys pasirinkimai gali būti pakelti iki „%1$s“.</string>
+    <string name="fidelity_steps">Žingsnių atnaujinimo nuostata. Skaičiavimo būdas nesikeičia.</string>
+    <string name="fidelity_first_steps">Pakeitus nuostatą žingsniai gali būti atnaujinami dažniau.</string>
+    <string name="fidelity_radio">Kelionėje gali būti prašoma papildomų patikrų net stebint pokyčius.</string>
+    <string name="fidelity_spacing">Pakeičia pasirinktus laiko tarpus ir atstumus tarp maršruto taškų. Prieiga ir tikslumo ribos išlieka.</string>
+    <string name="fidelity_direct">Tiesioginis žingsnių skaitiklis</string>
+    <string name="fidelity_efficient">Rečiau</string>
+    <string name="fidelity_responsive">Greita reakcija</string>
+</resources>

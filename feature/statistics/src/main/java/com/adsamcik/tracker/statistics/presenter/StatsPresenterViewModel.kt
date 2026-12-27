@@ -6,16 +6,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
-import androidx.paging.cachedIn
+import androidx.paging.PagingSource
+import androidx.paging.PagingState
 import com.adsamcik.tracker.shared.base.concurrency.DispatchersProvider
 import com.adsamcik.tracker.shared.base.time.Clock
 import com.adsamcik.tracker.shared.model.Trip
+import com.adsamcik.tracker.shared.preferences.lifecycle.CollectedDataLifecycleStore
+import com.adsamcik.tracker.shared.preferences.lifecycle.CollectedDataLifecycleSnapshot
 import com.adsamcik.tracker.stats.api.repository.CellSignalRepository
 import com.adsamcik.tracker.stats.api.repository.DailySummaryRepository
 import com.adsamcik.tracker.stats.api.repository.SessionStatsRepository
-import com.adsamcik.tracker.stats.api.repository.StepsDailyDisplay
 import com.adsamcik.tracker.stats.api.repository.StepsNumericSummaryRepository
-import com.adsamcik.tracker.stats.api.repository.StepsNumericSummaryRequest
 import com.adsamcik.tracker.stats.api.repository.TripPresentationRepository
 import com.adsamcik.tracker.stats.api.repository.WifiObservationRepository
 import com.adsamcik.tracker.stats.api.value.EpochMs
@@ -25,23 +26,15 @@ import com.adsamcik.tracker.statistics.viewmodel.DayBar
 import com.adsamcik.tracker.statistics.viewmodel.StatsLoadState
 import com.adsamcik.tracker.statistics.viewmodel.WifiStatsLoadState
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Calendar
 import java.util.Locale
@@ -68,6 +61,7 @@ class StatsPresenterViewModel @Inject constructor(
 	private val sessionStatsUiFormatter: SessionStatsUiFormatter,
 	private val savedStateHandle: SavedStateHandle,
 	private val clock: Clock,
+	private val lifecycle: CollectedDataLifecycleStore,
 	private val dispatchers: DispatchersProvider,
 ) : ViewModel() {
 
@@ -76,33 +70,40 @@ class StatsPresenterViewModel @Inject constructor(
 		val endMs: Long,
 	)
 
-	/** Pager producing trips ordered by start_time_ms DESC. */
-	private val _activeDateFilter = MutableStateFlow(
-		savedStateHandle.toDateFilter(),
-	)
-	val activeDateFilter: StateFlow<DateFilter?> = _activeDateFilter.asStateFlow()
+	internal class Query(val filter: DateFilter?, private var history: CollectedDataLifecycleSnapshot? = null) {
+		var scroll = TripScroll()
 
-	val tripsFlow = activeDateFilter
-		.flatMapLatest { dateFilter ->
-			Pager(
-				config = PagingConfig(
-					pageSize = 20,
-					prefetchDistance = 5,
-					initialLoadSize = 40,
-					enablePlaceholders = false,
-				),
-			) {
-				if (dateFilter == null) {
-					tripPresentationRepository.getPagedTrips()
-				} else {
-					tripPresentationRepository.getPagedTripsOverlapping(
-						dateFilter.startMs,
-						dateFilter.endMs,
-					)
-				}
-			}.flow
+		fun admit(next: CollectedDataLifecycleSnapshot) {
+			if (history != next) scroll = TripScroll()
+			history = next
 		}
-		.cachedIn(viewModelScope)
+	}
+
+	private val selection = MutableStateFlow(Query(savedStateHandle.toDateFilter()))
+	internal val query = selection.asStateFlow()
+
+	@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+	internal fun trips(page: StatsPages, selected: Query) = kotlinx.coroutines.flow.flow<androidx.paging.PagingData<StatsRow>> {
+		val current = java.util.concurrent.atomic.AtomicReference<TripSource?>()
+		val filter = selected.filter
+		val scroll = selected.scroll
+		val pager = Pager(
+			config = PagingConfig(pageSize = 20, prefetchDistance = 5, initialLoadSize = 40, enablePlaceholders = false),
+			initialKey = scroll.anchor?.let { (it.position - 20).coerceAtLeast(0) },
+		) {
+			val raw = if (filter == null) tripPresentationRepository.getPagedTrips()
+				else tripPresentationRepository.getPagedTripsOverlapping(filter.startMs, filter.endMs)
+			TripSource(raw, scroll) { source, action ->
+				windows.withCurrentPages(page) {
+					if (selection.value === selected && current.get() === source && !source.invalid && !raw.invalid) action()
+				}
+			}.also { current.set(it) }
+		}
+		emitAll(page.active.flatMapLatest { visible ->
+			if (!visible) emptyFlow()
+			else pager.flow.onCompletion { current.getAndSet(null)?.invalidate() }
+		})
+	}
 
 	private val _summaryStatsState = MutableStateFlow<StatsLoadState>(StatsLoadState.Idle)
 	val summaryStatsState: StateFlow<StatsLoadState> = _summaryStatsState.asStateFlow()
@@ -118,85 +119,16 @@ class StatsPresenterViewModel @Inject constructor(
 	val cellSignalReportState: StateFlow<CellSignalReportLoadState> =
 		_cellSignalReportState.asStateFlow()
 
-	private val _weeklyBars = MutableStateFlow<List<DayBar>>(emptyList())
-	val weeklyBars: StateFlow<List<DayBar>> = _weeklyBars.asStateFlow()
+	internal data class StructuralSummary(
+		val weeklyBars: List<DayBar>,
+		val heatmapData: Map<LocalDate, Float>,
+	)
 
-	private val _heatmapData = MutableStateFlow<Map<LocalDate, Float>>(emptyMap())
-	val heatmapData: StateFlow<Map<LocalDate, Float>> = _heatmapData.asStateFlow()
-
-	private val currentStepsWeek = MutableStateFlow(currentStepsWeekRequest())
-	@OptIn(ExperimentalCoroutinesApi::class)
-	val weeklyStepsSummary: StateFlow<StepsDailyDisplay> = currentStepsWeek
-		.flatMapLatest { request ->
-			stepsNumericSummaryRepository.observeDisplay(request).onStart {
-				emit(StepsDailyDisplay.Materializing)
-			}
+	internal val windows by lazy {
+		StatsWindow(viewModelScope, clock, lifecycle, dailySummaryRepository, stepsNumericSummaryRepository,
+			onHistory = { selection.value.admit(it) }) { days, today ->
+			StructuralSummary(buildWeeklyBars(days, today), buildHeatmapData(days))
 		}
-		.stateIn(
-			scope = viewModelScope,
-			started = SharingStarted.WhileSubscribed(
-				stopTimeoutMillis = 0L,
-				replayExpirationMillis = 0L,
-			),
-			initialValue = StepsDailyDisplay.Materializing,
-		)
-	private lateinit var dayRolloverJob: Job
-
-	init {
-		observeStructuralSummaryWindow()
-		dayRolloverJob = observeDayRollovers()
-	}
-
-	private fun observeStructuralSummaryWindow() {
-		viewModelScope.launch {
-			currentStepsWeek.map { it.lastEpochDayInclusive }.distinctUntilChanged()
-				.flatMapLatest { currentTodayEpochDay ->
-					val fromDay = currentTodayEpochDay - HEATMAP_DAYS + 1
-					dailySummaryRepository.observeBetween(fromDay, currentTodayEpochDay)
-						.map { summaries -> currentTodayEpochDay to summaries }
-				}.collect { (currentTodayEpochDay, summaries) ->
-				_weeklyBars.value = buildWeeklyBars(
-					summaries = summaries,
-					todayEpochDay = currentTodayEpochDay,
-				)
-				_heatmapData.value = buildHeatmapData(summaries)
-			}
-		}
-	}
-
-	private fun observeDayRollovers() = viewModelScope.launch {
-		while (true) {
-			val nowMs = clock.currentTimeMillis()
-			val zone = ZoneId.systemDefault()
-			val currentDate = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-			val nextDayStartMs = currentDate.plusDays(1)
-				.atStartOfDay(zone)
-				.toInstant()
-				.toEpochMilli()
-			delay((nextDayStartMs - nowMs).coerceAtLeast(1L))
-			currentStepsWeek.value = currentStepsWeekRequest()
-		}
-	}
-
-	internal fun refreshToday() {
-		currentStepsWeek.value = currentStepsWeekRequest()
-		// A resumed screen may have a different clock or zone. Recalculate its next midnight.
-		dayRolloverJob.cancel()
-		dayRolloverJob = observeDayRollovers()
-	}
-
-	internal fun cancelDayRolloverObservation() {
-		dayRolloverJob.cancel()
-	}
-
-	private fun currentStepsWeekRequest(): StepsNumericSummaryRequest {
-		val zone = ZoneId.systemDefault()
-		val today = Instant.ofEpochMilli(clock.currentTimeMillis()).atZone(zone).toLocalDate().toEpochDay()
-		return StepsNumericSummaryRequest(
-			firstEpochDay = today - WEEKLY_SUMMARY_DAY_COUNT + 1,
-			lastEpochDayInclusive = today,
-			fallbackCalendarZoneId = zone.id,
-		)
 	}
 
 	private fun buildWeeklyBars(
@@ -333,13 +265,14 @@ class StatsPresenterViewModel @Inject constructor(
 	}
 
 	fun setDateRange(startMs: Long, endMs: Long) {
-		_activeDateFilter.value = DateFilter(startMs = startMs, endMs = endMs)
+		val next = DateFilter(startMs, endMs)
+		if (selection.value.filter != next) selection.value = Query(next, windows.current.pages?.history)
 		savedStateHandle[KEY_DATE_FILTER_START_MS] = startMs
 		savedStateHandle[KEY_DATE_FILTER_END_MS] = endMs
 	}
 
 	fun clearDateRange() {
-		_activeDateFilter.value = null
+		if (selection.value.filter != null) selection.value = Query(null, windows.current.pages?.history)
 		savedStateHandle[KEY_DATE_FILTER_START_MS] = null
 		savedStateHandle[KEY_DATE_FILTER_END_MS] = null
 	}
@@ -351,10 +284,55 @@ class StatsPresenterViewModel @Inject constructor(
 	}
 
 	companion object {
-		/** ~26 weeks of heatmap history. */
-		private const val HEATMAP_DAYS = 182L
-		private const val WEEKLY_SUMMARY_DAY_COUNT = 7L
 		private const val KEY_DATE_FILTER_START_MS = "stats_date_filter_start_ms"
 		private const val KEY_DATE_FILTER_END_MS = "stats_date_filter_end_ms"
 	}
+}
+
+/** The presenter retains one in-memory position, never a page or a trip payload. */
+class TripScroll {
+	internal data class Anchor(val id: Long, val position: Int, val offset: Int)
+	@Volatile internal var anchor: Anchor? = null
+}
+
+class StatsRow(
+	val trip: Trip,
+	val position: Int = 0,
+	val source: Any? = null,
+	val act: (() -> Unit) -> Unit = { it() },
+)
+
+/** Stamp at load time, before a replacement source can supply another generation. */
+private class TripSource(
+	private val raw: PagingSource<Int, Trip>,
+	private val scroll: TripScroll,
+	private val dispatch: (TripSource, () -> Unit) -> Unit,
+) : PagingSource<Int, StatsRow>() {
+	init {
+		registerInvalidatedCallback { raw.invalidate() }
+		raw.registerInvalidatedCallback { invalidate() }
+	}
+
+	override fun getRefreshKey(state: PagingState<Int, StatsRow>): Int? {
+		// Paging's last access hint can be several rows ahead of the first visible trip.
+		val position = scroll.anchor?.position
+			?: state.anchorPosition?.let { state.closestItemToPosition(it)?.position }
+			?: return null
+		return (position - state.config.initialLoadSize / 2).coerceAtLeast(0)
+	}
+
+	override suspend fun load(params: LoadParams<Int>): LoadResult<Int, StatsRow> =
+		when (val page = raw.load(params)) {
+			is LoadResult.Invalid -> LoadResult.Invalid()
+			is LoadResult.Error -> LoadResult.Error(page.throwable)
+			is LoadResult.Page -> {
+				val first = page.itemsBefore.takeIf { it >= 0 } ?: when (params) {
+					is LoadParams.Prepend -> (params.key - page.data.size).coerceAtLeast(0)
+					else -> params.key ?: 0
+				}
+				LoadResult.Page(page.data.mapIndexed { index, trip ->
+					StatsRow(trip, first + index, this) { action -> dispatch(this, action) }
+				}, page.prevKey, page.nextKey, page.itemsBefore, page.itemsAfter)
+			}
+		}
 }
