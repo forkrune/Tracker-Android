@@ -107,7 +107,7 @@ jobs:
           fi
       - name: Run repository quality gates
         id: quality_gates
-        run: ./gradlew ciCheck --continue --no-daemon --stacktrace --console=plain
+        run: ./gradlew ciCheck --continue --no-daemon --stacktrace --console=plain --max-workers=1 -Dorg.gradle.jvmargs=-Xmx5g -Pkotlin.compiler.execution.strategy=in-process
       - name: Verify unit-test report classes
         if: ${{ !cancelled() && steps.quality_gates.outcome == 'success' }}
         run: |
