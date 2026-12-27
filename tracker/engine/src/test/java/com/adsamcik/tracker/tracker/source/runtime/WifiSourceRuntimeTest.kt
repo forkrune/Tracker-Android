@@ -1403,6 +1403,36 @@ class WifiSourceRuntimeTest {
 	}
 
 	@Test
+	fun `legacy Saver receiver admits a passive result without scheduling or spending a scan`() = runTest {
+		val saver = WifiPlan(
+			1L, WifiMode.BROADCAST_DRIVEN, 900_000L, 600_000L, 1_800_000L, RetryBackoff(30_000L, 1_800_000L, 2.0),
+		)
+		val allowance = testRadioActiveRequestAllowance()
+		val fixture = runtimeFixture(this, saver,
+			listOf(registration(saver, 1L, demandMaximumAgeMs = saver.maximumAcceptableResultAgeMs)), allowance)
+		val admitted = mutableListOf<SourceEvidenceCandidate<*>>()
+		try {
+			fixture.start(wifiCandidateSink { admitted += it; SourceAdmissionHandoff.Durable(1L) })
+			runCurrent()
+			fixture.emit(WifiBackendEvent.IdleStateChanged)
+			fixture.emit(resultEvent(receivedNanos = 10_000_000L))
+			runCurrent()
+			assertEquals(1, admitted.size)
+			fixture.state = fixture.state.copy(fineLocationPermission = false, apiLevel = 34)
+			fixture.emit(resultEvent(frequencyMhz = 5_180, receivedNanos = 20_000_000L))
+			runCurrent()
+			assertEquals(1, admitted.size)
+			verify(exactly = 1) { fixture.backend.start(any()) }
+			verify(exactly = 0) { fixture.backend.requestScan() }
+			coVerify(exactly = 0) { fixture.wakeups.schedule(any(), any()) }
+			coVerify(exactly = 0) { allowance.inspect(any(), any(), any(), any(), any(), any()) }
+			coVerify(exactly = 0) { allowance.reserve(any(), any(), any(), any(), any(), any()) }
+		} finally {
+			fixture.runtime.close()
+		}
+	}
+
+	@Test
 	fun `passive broadcast plan never requests an active scan`() = runTest {
 		val fixture = runtimeFixture(this, runtimePlan = plan(1L).copy(mode = WifiMode.BROADCAST_DRIVEN))
 

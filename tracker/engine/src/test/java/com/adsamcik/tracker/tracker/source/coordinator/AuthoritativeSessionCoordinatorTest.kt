@@ -6078,6 +6078,271 @@ class AuthoritativeSessionCoordinatorTest {
 		control.writerProjectionId shouldBe null
 	}
 
+	private fun resolvedLegacyCapture(
+		settings: TrackingParamsState,
+		reachable: Set<SourceKind>,
+		denied: Set<SourceKind> = emptySet(),
+	): AcquisitionPlanRevision {
+		val live = reachable - denied
+		val env = SourcePlanEnvironment(LocationBackend.FUSED, true, emptySet(), live)
+		val context = PlanResolutionContext(
+			constraints = denied.associateWith { SourceConstraint(permissionGranted = false) },
+			powerSaver = false, doze = false, severeThermalPressure = false,
+		)
+		val inputs = SourceSessionPlanInputs(settings, env, context, emptyList(), "boot-1")
+		val desired = SemanticAcquisitionPlanFactory().create(settings, 1L, 1_000L, env)
+		val demands = reachable.filter { desired.plans.getValue(it).enabled }.map(inputs::captureDemand)
+		val resolver = SourcePlanResolver()
+		val stationary = context.copy(powerSaver = true, motionProfile = context.motionProfile.copy(stationary = true))
+		val resolved = resolver.resolve(desired, demands, stationary)
+		val ordinary = resolver.resolve(desired, demands, context)
+		for (source in reachable.intersect(setOf(SourceKind.ACTIVITY, SourceKind.WIFI))) {
+			resolved.applicablePlans.getValue(source) shouldBe ordinary.applicablePlans.getValue(source)
+		}
+		return desired.copy(plans = resolved.applicablePlans.filterKeys { it in reachable })
+	}
+
+	@Test
+	fun `legacy Saver prepares both Location and Activity without changing the consent epoch`() = runRoomTest {
+		val source = SourceKind.ACTIVITY
+		val sources = setOf(SourceKind.LOCATION, source)
+		val dao = database.sourcePolicyDao()
+		val initial = requireNotNull(dao.policyAtRevision(1L, source.stableCode))
+		val base = TrackingParamsState(legacySettingsMigrationCompleted = true)
+		val settings = base.copy(
+			presetName = "POWER_SAVE", stepsEnabled = false, ambientStepsEnabled = false, barometerEnabled = false,
+			minTimeSeconds = 10, minDistanceMeters = 30, requiredAccuracyMeters = 100,
+			sourceCollectionSettings = base.sourceCollectionSettings.copy(
+				location = SourceCollectionFrequency.BATTERY_SAVER, activity = SourceCollectionFrequency.BATTERY_SAVER,
+				steps = SourceCollectionFrequency.OFF, pressure = SourceCollectionFrequency.OFF,
+			),
+		)
+		val snapshot = policy.replaceCaptureSettings(1L, settings, "LEGACY_SAVER")
+		installExactCandidateRollout(SourceWriterTransitionSpec.ACTIVITY)
+		rolloutSnapshot = TrackingRolloutState.eventCanonical(sources, revision = 3L)
+		database.trackingRolloutStateDao().save(rolloutSnapshot.toEntity(updatedAtMs = 2L))
+		val plan = resolvedLegacyCapture(settings.copy(sourcePolicyRevision = snapshot.revision), sources)
+		plan.plans.getValue(source) shouldBe
+			ActivityPlan(1L, ActivityMode.CONTINUOUS_RECOGNITION, 60_000L, 75, setOf(0, 1))
+		val prepared = prepareAndroidStart("saver-token", 1L, "saver", "saver-run",
+			startRequest().copy(plan = plan, rolloutRevision = rolloutSnapshot.revision))
+		val rows = database.sourceSessionDao().manifestSources(prepared.logicalTrackingId, prepared.manifestRevision)
+		rows.map { it.sourceKind }.toSet() shouldBe sources.map { it.stableCode }.toSet()
+		val capture = rows.single { it.sourceKind == source.stableCode }
+		capture.purpose shouldBe SessionManifestPurpose.SESSION_CAPTURE.name
+		capture.consentEpoch shouldBe initial.captureConsentEpoch
+		capture.qosCode shouldBe 1
+		RoomSourcePlanStore(database, SourcePlanCodec()).load(plan.revision) shouldBe plan
+	}
+
+	@Test
+	fun `denied Activity does not enter a legacy Location manifest or change saved consent`() = runRoomTest {
+		val source = SourceKind.ACTIVITY
+		val sources = setOf(SourceKind.LOCATION, source)
+		val dao = database.sourcePolicyDao()
+		val before = requireNotNull(dao.policyAtRevision(1L, source.stableCode))
+		val settings = TrackingParamsState(legacySettingsMigrationCompleted = true, sourcePolicyRevision = 1L)
+		val plan = resolvedLegacyCapture(settings, sources, denied = setOf(source))
+		plan.plans.getValue(source).enabled shouldBe false
+		val prepared = prepareAndroidStart("denied-token", 1L, "denied", "denied-run", startRequest().copy(plan = plan))
+		val rows = database.sourceSessionDao().manifestSources(prepared.logicalTrackingId, prepared.manifestRevision)
+		rows.single().sourceKind shouldBe SourceKind.LOCATION.stableCode
+		dao.policyAtRevision(1L, source.stableCode) shouldBe before
+	}
+
+	@Test
+	fun `legacy Activity rejects changed capture parameters before intent and never elevates Off`() = runRoomTest {
+		val source = SourceKind.ACTIVITY
+		val base = TrackingParamsState(legacySettingsMigrationCompleted = true)
+		var revision = 1L
+		val delivery = AndroidStartDeliveryMetadata(PreparedTrackingStartToken("invalid-activity"), 1L, true, false)
+		for (frequency in listOf(SourceCollectionFrequency.BALANCED, SourceCollectionFrequency.BATTERY_SAVER)) {
+			val settings = base.copy(
+				sourceCollectionSettings = base.sourceCollectionSettings.copy(activity = frequency),
+			)
+			revision = policy.replaceCaptureSettings(revision, settings, "CHECK_ACTIVITY").revision
+			val plan = resolvedLegacyCapture(settings.copy(sourcePolicyRevision = revision), setOf(source))
+			val valid = plan.plans.getValue(source) as ActivityPlan
+			for (invalid in listOf(
+				valid.copy(mode = ActivityMode.TRANSITIONS_ONLY),
+				valid.copy(desiredDetectionLatencyMs = valid.desiredDetectionLatencyMs - 1L),
+				valid.copy(desiredDetectionLatencyMs = valid.desiredDetectionLatencyMs + 1L),
+				valid.copy(confidenceThresholdPercent = valid.confidenceThresholdPercent - 1),
+				valid.copy(confidenceThresholdPercent = valid.confidenceThresholdPercent + 1),
+				valid.copy(adaptiveProfileVersion = 1),
+				valid.copy(transitionTypes = emptySet()),
+			)) {
+				val forged = plan.copy(plans = mapOf(source to invalid))
+				subject.prepareAndroidStart(startRequest().copy(plan = forged), delivery) shouldBe
+					SessionStartPreparationResult.Rejected("SOURCE_PLAN_EXCEEDS_POLICY")
+			}
+		}
+		val off = base.copy(
+			sourceCollectionSettings = base.sourceCollectionSettings.copy(activity = SourceCollectionFrequency.OFF),
+		)
+		val disabled = policy.replaceCaptureSettings(revision, off, "EXPLICIT_OFF")
+		val disabledPlan = resolvedLegacyCapture(off.copy(sourcePolicyRevision = disabled.revision), setOf(source))
+		disabledPlan.plans.getValue(source).enabled shouldBe false
+		val intent = base.copy(sourcePolicyRevision = disabled.revision)
+		val forged = resolvedLegacyCapture(intent, setOf(source))
+		subject.prepareAndroidStart(startRequest().copy(plan = forged), delivery) shouldBe
+			SessionStartPreparationResult.Rejected("SOURCE_PLAN_EXCEEDS_POLICY")
+		database.sourceSessionDao().activeSession() shouldBe null
+		database.sourcePlanStateDao().latestRevision() shouldBe null
+	}
+
+	private fun legacyWifiSaver(withActivity: Boolean): TrackingParamsState {
+		val base = TrackingParamsState(legacySettingsMigrationCompleted = true)
+		return base.copy(
+			presetName = "CUSTOM", locationEnabled = false, activityEnabled = withActivity,
+			wifiEnabled = true, stepsEnabled = false, ambientStepsEnabled = false, barometerEnabled = false,
+			sourceCollectionSettings = base.sourceCollectionSettings.copy(
+				location = SourceCollectionFrequency.OFF, steps = SourceCollectionFrequency.OFF,
+				activity = if (withActivity) SourceCollectionFrequency.BATTERY_SAVER else SourceCollectionFrequency.OFF,
+				pressure = SourceCollectionFrequency.OFF, wifi = SourceCollectionFrequency.BATTERY_SAVER,
+			),
+		)
+	}
+
+	private suspend fun installLegacyActivityAndWifiRollout() {
+		val sources = setOf(SourceKind.ACTIVITY, SourceKind.WIFI)
+		installExactCandidateRollout(SourceWriterTransitionSpec.ACTIVITY)
+		installExactCandidateRollout(SourceWriterTransitionSpec.WIFI)
+		rolloutSnapshot = TrackingRolloutState.eventCanonical(sources, revision = 3L)
+		database.trackingRolloutStateDao().save(rolloutSnapshot.toEntity(updatedAtMs = 2L))
+	}
+
+	private fun saverWifiTarget() = WifiPlan(
+		1L, WifiMode.BROADCAST_DRIVEN, 900_000L, 600_000L, 1_800_000L, RetryBackoff(30_000L, 1_800_000L, 2.0),
+	)
+
+	@Test
+	fun `legacy Saver Activity and passive Wi-Fi prepare together`() = runRoomTest {
+		val wifi = SourceKind.WIFI
+		val sources = setOf(SourceKind.ACTIVITY, wifi)
+		val settings = legacyWifiSaver(withActivity = true)
+		val snapshot = policy.replaceCaptureSettings(1L, settings, "MIXED_SAVER")
+		val saved = requireNotNull(database.sourcePolicyDao().policyAtRevision(snapshot.revision, wifi.stableCode))
+		saved.ambientConsentEpoch shouldBe null
+		installLegacyActivityAndWifiRollout()
+		val plan = resolvedLegacyCapture(settings.copy(sourcePolicyRevision = snapshot.revision), sources)
+		plan.plans.getValue(wifi) shouldBe saverWifiTarget()
+		val prepared = prepareAndroidStart("mixed-token", 1L, "mixed", "mixed-run",
+			startRequest().copy(plan = plan, rolloutRevision = rolloutSnapshot.revision))
+		val rows = database.sourceSessionDao().manifestSources(prepared.logicalTrackingId, prepared.manifestRevision)
+		rows.size shouldBe 2
+		rows.map { it.sourceKind }.toSet() shouldBe sources.map { it.stableCode }.toSet()
+		rows.forEach { row ->
+			row.purpose shouldBe SessionManifestPurpose.SESSION_CAPTURE.name
+			row.qosCode shouldBe 1
+		}
+		rows.single { it.sourceKind == wifi.stableCode }.consentEpoch shouldBe saved.captureConsentEpoch
+		RoomSourcePlanStore(database, SourcePlanCodec()).load(plan.revision) shouldBe plan
+	}
+
+	@Test
+	fun `legacy Saver Wi-Fi automatic capture keeps Activity control independent`() = runRoomTest {
+		val wifi = SourceKind.WIFI
+		val settings = legacyWifiSaver(withActivity = false)
+		val snapshot = policy.replaceCaptureSettings(1L, settings, "WIFI_ONLY_SAVER")
+		val spec = SourceWriterTransitionSpec.WIFI
+		val binding = installExactCandidateRollout(spec, ExecutableSourceLaneCatalog.PREFERRED_WIFI_SESSION_FACTS)
+		rolloutSnapshot = TrackingRolloutState.eventCanonical(
+			setOf(wifi), revision = 3L, controlSources = setOf(SourceKind.ACTIVITY),
+			captureModes = mapOf(wifi to binding.captureModes),
+		)
+		database.trackingRolloutStateDao().save(rolloutSnapshot.toEntity(updatedAtMs = 2L))
+		val mask = 1L shl (wifi.stableCode - 1)
+		val trigger = automaticTrigger(sourcePolicyRevision = snapshot.revision).copy(
+			requestedCaptureSourceMask = mask, intendedCaptureSourceMask = mask,
+		)
+		seedAutomaticStartAction(trigger)
+		val plan = resolvedLegacyCapture(settings.copy(sourcePolicyRevision = snapshot.revision), setOf(wifi))
+		plan.plans.getValue(wifi) shouldBe saverWifiTarget()
+		val request = startRequest().copy(
+			origin = SessionStartOrigin.AUTOMATIC_BACKGROUND_START, plan = plan,
+			rolloutRevision = rolloutSnapshot.revision, controlDependencies = setOf(SourceKind.ACTIVITY),
+			automaticTrigger = trigger,
+		)
+		val prepared = prepareAndroidStart("wifi-token", 1L, "wifi-only", "wifi-only-run", request)
+		assertExactCandidateManifestSource(prepared, spec, binding)
+		val rows = database.sourceSessionDao().manifestSources(prepared.logicalTrackingId, prepared.manifestRevision)
+		rows.size shouldBe 2
+		val control = rows.single { it.purpose == SessionManifestPurpose.CONTROL.name }
+		control.sourceKind shouldBe SourceKind.ACTIVITY.stableCode
+		control.persistenceEligible shouldBe false
+	}
+
+	@Test
+	fun `denied Saver Wi-Fi leaves the selected Activity capture available`() = runRoomTest {
+		val wifi = SourceKind.WIFI
+		val sources = setOf(SourceKind.ACTIVITY, wifi)
+		val settings = legacyWifiSaver(withActivity = true)
+		val snapshot = policy.replaceCaptureSettings(1L, settings, "WIFI_DENIED")
+		val saved = requireNotNull(database.sourcePolicyDao().policyAtRevision(snapshot.revision, wifi.stableCode))
+		installLegacyActivityAndWifiRollout()
+		val current = settings.copy(sourcePolicyRevision = snapshot.revision)
+		val deniedAll = resolvedLegacyCapture(current, sources, denied = sources)
+		deniedAll.plans.values.any { it.enabled } shouldBe false
+		val delivery = AndroidStartDeliveryMetadata(PreparedTrackingStartToken("neither"), 1L, true, false)
+		subject.prepareAndroidStart(startRequest().copy(plan = deniedAll, rolloutRevision = rolloutSnapshot.revision),
+			delivery) shouldBe SessionStartPreparationResult.Rejected("ZERO_CAPTURE_SOURCES")
+		val wifiOnly = resolvedLegacyCapture(current, sources, denied = setOf(SourceKind.ACTIVITY))
+		wifiOnly.plans.getValue(SourceKind.ACTIVITY).enabled shouldBe false
+		wifiOnly.plans.getValue(wifi) shouldBe saverWifiTarget()
+		val plan = resolvedLegacyCapture(current, sources, denied = setOf(wifi))
+		plan.plans.getValue(wifi).enabled shouldBe false
+		val prepared = prepareAndroidStart("no-wifi-token", 1L, "no-wifi", "no-wifi-run",
+			startRequest().copy(plan = plan, rolloutRevision = rolloutSnapshot.revision))
+		val rows = database.sourceSessionDao().manifestSources(prepared.logicalTrackingId, prepared.manifestRevision)
+		rows.single().sourceKind shouldBe SourceKind.ACTIVITY.stableCode
+		database.sourcePolicyDao().policyAtRevision(snapshot.revision, wifi.stableCode) shouldBe saved
+	}
+
+	@Test
+	fun `legacy Saver Wi-Fi rejects active attempts cached substitutes changed bounds and Off bypass`() = runRoomTest {
+		val wifi = SourceKind.WIFI
+		val settings = legacyWifiSaver(withActivity = false)
+		val snapshot = policy.replaceCaptureSettings(1L, settings, "WIFI_BOUNDARIES")
+		val plan = resolvedLegacyCapture(settings.copy(sourcePolicyRevision = snapshot.revision), setOf(wifi))
+		val valid = plan.plans.getValue(wifi) as WifiPlan
+		valid shouldBe saverWifiTarget()
+		val delivery = AndroidStartDeliveryMetadata(PreparedTrackingStartToken("invalid-wifi"), 1L, true, false)
+		for (invalid in listOf(
+			valid.copy(mode = WifiMode.ACTIVE_ATTEMPTS),
+			valid.copy(mode = WifiMode.CACHED_ONLY),
+			valid.copy(minimumAttemptIntervalMs = 899_999L),
+			valid.copy(minimumAttemptIntervalMs = 900_001L),
+			valid.copy(maximumAcceptableResultAgeMs = 599_999L),
+			valid.copy(maximumAcceptableResultAgeMs = 600_001L),
+			valid.copy(unchangedResultDedupeWindowMs = 1_799_999L),
+			valid.copy(unchangedResultDedupeWindowMs = 1_800_001L),
+			valid.copy(backoff = valid.backoff.copy(initialDelayMs = 29_999L)),
+			valid.copy(backoff = valid.backoff.copy(maximumDelayMs = 1_799_999L)),
+			valid.copy(backoff = valid.backoff.copy(multiplier = 1.0)),
+			valid.copy(backoff = valid.backoff.copy(multiplier = 2.1)),
+			valid.copy(backoff = valid.backoff.copy(initialDelayMs = 30_001L)),
+			valid.copy(backoff = valid.backoff.copy(maximumDelayMs = 1_800_001L)),
+		)) {
+			val forged = plan.copy(plans = mapOf(wifi to invalid))
+			subject.prepareAndroidStart(startRequest().copy(plan = forged), delivery) shouldBe
+				SessionStartPreparationResult.Rejected("SOURCE_PLAN_EXCEEDS_POLICY")
+		}
+		val deselected = settings.copy(wifiEnabled = false, sourcePolicyRevision = snapshot.revision)
+		resolvedLegacyCapture(deselected, setOf(wifi)).plans.getValue(wifi).enabled shouldBe false
+		val off = settings.copy(
+			sourceCollectionSettings = settings.sourceCollectionSettings.copy(wifi = SourceCollectionFrequency.OFF),
+		)
+		val disabled = policy.replaceCaptureSettings(snapshot.revision, off, "WIFI_OFF")
+		val current = off.copy(sourcePolicyRevision = disabled.revision)
+		resolvedLegacyCapture(current, setOf(wifi)).plans.getValue(wifi).enabled shouldBe false
+		val bypass = plan.copy(sourcePolicyRevision = disabled.revision)
+		subject.prepareAndroidStart(startRequest().copy(plan = bypass), delivery) shouldBe
+			SessionStartPreparationResult.Rejected("SOURCE_PLAN_EXCEEDS_POLICY")
+		database.sourceSessionDao().activeSession() shouldBe null
+		database.sourcePlanStateDao().latestRevision() shouldBe null
+	}
+
 	@Test
 	fun `manual Activity candidate manifest records exact writer provenance`() = runRoomTest {
 		val expected = installExactCandidateRollout(SourceWriterTransitionSpec.ACTIVITY)
@@ -13279,16 +13544,14 @@ class AuthoritativeSessionCoordinatorTest {
 		sourcePolicyRevision: Long,
 	): SessionStartRequest {
 		val sourcePlan: SourcePlan = when (source) {
-			SourceKind.ACTIVITY -> ActivityPlan(
-				revision = 1L,
-				mode = ActivityMode.TRANSITIONS_ONLY,
-				desiredDetectionLatencyMs = 30_000L,
-				confidenceThresholdPercent = 65,
-				transitionTypes = setOf(
-					ActivityTransitionType.ENTER.value,
-					ActivityTransitionType.EXIT.value,
+			SourceKind.ACTIVITY -> resolvedLegacyCapture(
+				TrackingParamsState(
+					legacySettingsMigrationCompleted = true, sourcePolicyRevision = sourcePolicyRevision,
 				),
-			)
+				setOf(source),
+			).plans.getValue(source).also { plan ->
+				plan shouldBe ActivityPlan(1L, ActivityMode.CONTINUOUS_RECOGNITION, 30_000L, 65, setOf(0, 1))
+			}
 			SourceKind.WIFI -> WifiPlan(
 				revision = 1L,
 				mode = WifiMode.BROADCAST_DRIVEN,
