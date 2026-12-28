@@ -147,7 +147,7 @@ class RoomTrackerStateEvidenceWriterTest {
 			state = state,
 			policy = "PASSIVE_LOW",
 			reason = "fixture",
-			activeLeaseExpiresElapsedNanos = if (state == TrackerStateEvent.STOP) null else (seconds + 120L) * NANOS,
+			activeLeaseExpiresElapsedNanos = if (state == TrackerStateEvent.STOP) { null } else { (seconds + 120L) * NANOS },
 		)
 	}
 

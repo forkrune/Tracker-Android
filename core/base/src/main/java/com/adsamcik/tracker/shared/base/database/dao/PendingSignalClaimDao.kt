@@ -17,6 +17,7 @@ import com.adsamcik.tracker.shared.base.database.data.QuarantinedSignalEntity
  */
 @Dao
 interface PendingSignalClaimDao {
+	/** Selects the oldest available row IDs unless the claim token is already in use. */
 	@Query(
 		"""
 		SELECT id FROM pending_signal

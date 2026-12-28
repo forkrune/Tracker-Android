@@ -69,14 +69,18 @@ internal class CoalescingSourceWakeupScheduler(
 	private fun restartDriverLocked() {
 		driver?.cancel()
 		driver = null
-		if (tasks.isEmpty()) return
+		if (tasks.isEmpty()) {
+			return
+		}
 		val next = planner.plan(tasks.values.map(ScheduledSourceTask::request), clock.nowMs()).firstOrNull()
 			?: return
 		driver = scope.launch {
 			awaitWakeup((next.executeAtElapsedRealtimeMs - clock.nowMs()).coerceAtLeast(0L))
 			val due = mutex.withLock {
 				// A retired driver can acquire an uncontended lock after replacement.
-				if (driver !== coroutineContext[Job]) return@launch
+				if (driver !== coroutineContext[Job]) {
+					return@launch
+				}
 				driver = null
 				val now = clock.nowMs()
 				val planned = planner.plan(

@@ -69,6 +69,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.TestScope
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -617,16 +618,8 @@ class CellSourceRuntimeTest {
 		}
 		val fixture = runtimeFixture(this, active, listOf(initial), wakeups = scheduler)
 		coEvery { fixture.registrations.refreshActiveAuthorization(any(), any(), any(), any(), any(), any()) } returns successor
-		every { fixture.backend.registeredSubscriptionIds } returns setOf(1)
-		every { fixture.backend.requestRefresh(any()) } returnsMany listOf(
-			CellRefreshRequestOutcome.REQUESTED, CellRefreshRequestOutcome.NOT_SUPPORTED,
-		)
+		stubRadioRefresh(fixture.backend)
 		val sink = SourceEventSink { SourceAdmissionHandoff.Durable(1L) }
-		fun advanceRadioTimeBy(millis: Long) {
-			ShadowSystemClock.advanceBy(Duration.ofMillis(millis))
-			testScheduler.advanceTimeBy(millis)
-			testScheduler.runCurrent()
-		}
 		try {
 			CoalescingSourceWakeupScheduler.clock = AndroidElapsedRealtimeClock
 			fixture.start(sink)
@@ -643,22 +636,7 @@ class CellSourceRuntimeTest {
 			advanceRadioTimeBy(1_000L)
 			assertFalse(replaceAfterDelay)
 			assertEquals(listOf(19_000L), waits.drop(beforeReplacement))
-			assertEquals(1L, telemetry.snapshot().sourceTimerRequestCount)
-
-			advanceRadioTimeBy(18_999L)
-			assertEquals(1L, telemetry.snapshot().sourceTimerRequestCount)
-			advanceRadioTimeBy(1L)
-			assertEquals(2L, telemetry.snapshot().sourceTimerRequestCount)
-			verify(exactly = 1) { fixture.backend.requestRefresh(any()) }
-
-			advanceRadioTimeBy(5_000L)
-			assertEquals(listOf(25_000L), wifiFirings)
-			advanceRadioTimeBy(24_999L)
-			verify(exactly = 1) { fixture.backend.requestRefresh(any()) }
-			advanceRadioTimeBy(1L)
-			verify(exactly = 2) { fixture.backend.requestRefresh(any()) }
-			assertEquals(4L, telemetry.snapshot().sourceTimerRequestCount)
-			assertEquals(4L, telemetry.snapshot().sourceTimerWakeupCount)
+			assertRadioTimeoutAndRefresh(fixture.backend, telemetry, wifiFirings)
 		} finally {
 			try {
 				fixture.runtime.close()
@@ -667,6 +645,42 @@ class CellSourceRuntimeTest {
 				CoalescingSourceWakeupScheduler.clock = originalClock
 			}
 		}
+	}
+
+	private fun stubRadioRefresh(backend: AndroidCellSourceBackend) {
+		every { backend.registeredSubscriptionIds } returns setOf(1)
+		every { backend.requestRefresh(any()) } returnsMany listOf(
+			CellRefreshRequestOutcome.REQUESTED, CellRefreshRequestOutcome.NOT_SUPPORTED,
+		)
+	}
+
+	private fun TestScope.advanceRadioTimeBy(millis: Long) {
+		ShadowSystemClock.advanceBy(Duration.ofMillis(millis))
+		testScheduler.advanceTimeBy(millis)
+		testScheduler.runCurrent()
+	}
+
+	private fun TestScope.assertRadioTimeoutAndRefresh(
+		backend: AndroidCellSourceBackend,
+		telemetry: TrackingCoordinatorTelemetry,
+		wifiFirings: List<Long>,
+	) {
+		assertEquals(1L, telemetry.snapshot().sourceTimerRequestCount)
+
+		advanceRadioTimeBy(18_999L)
+		assertEquals(1L, telemetry.snapshot().sourceTimerRequestCount)
+		advanceRadioTimeBy(1L)
+		assertEquals(2L, telemetry.snapshot().sourceTimerRequestCount)
+		verify(exactly = 1) { backend.requestRefresh(any()) }
+
+		advanceRadioTimeBy(5_000L)
+		assertEquals(listOf(25_000L), wifiFirings)
+		advanceRadioTimeBy(24_999L)
+		verify(exactly = 1) { backend.requestRefresh(any()) }
+		advanceRadioTimeBy(1L)
+		verify(exactly = 2) { backend.requestRefresh(any()) }
+		assertEquals(4L, telemetry.snapshot().sourceTimerRequestCount)
+		assertEquals(4L, telemetry.snapshot().sourceTimerWakeupCount)
 	}
 
 	@Test

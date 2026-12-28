@@ -106,7 +106,9 @@ class SavedLocationWindowNativeInstrumentedTest {
         assertEquals(expected, rows.map { it.sample.id })
         // This independent ID lookup shares the projection but has no witness or cursor predicate.
         // The fixture has no duplicate edges, so its nullable edge columns must also agree.
-        if (expected.isNotEmpty()) assertEquals(dao.savedFileSamples(expected), rows)
+        if (expected.isNotEmpty()) {
+            assertEquals(dao.savedFileSamples(expected), rows)
+        }
     }
 
     private suspend fun move(db: AppDatabase, epoch: Long, id: Long, time: Long) {
@@ -148,7 +150,9 @@ class SavedLocationWindowNativeInstrumentedTest {
         try {
             write(output) {
                 // Both paths verify once per row plus page and transaction boundaries.
-                if (++checks == 270) throw CancellationException("cancel in page two")
+                if (++checks == 270) {
+                    throw CancellationException("cancel in page two")
+                }
             }
             error("Cancellation was swallowed")
         } catch (cancelled: CancellationException) {
@@ -173,7 +177,14 @@ class SavedLocationWindowNativeInstrumentedTest {
         val points = mutableListOf<LocationFilePointV1>()
         assertEquals(602, LocationFileJsonV1().read(bytes.inputStream()) { points += it })
         assertEquals(ids.map { "point:$it" }, points.map { it.pointId })
-        assertEquals(ids.map { if (it < 95_300L) FLOOR else it }, points.map { it.measurement.timeMs })
+        val expectedTimes = ids.map {
+            if (it < 95_300L) {
+                FLOOR
+            } else {
+                it
+            }
+        }
+        assertEquals(expectedTimes, points.map { it.measurement.timeMs })
         assertEquals(LocationFileOrigin.BACKGROUND, points.first().origin)
         assertEquals("imported-path", points.first().pathId)
         assertEquals(7L, requireNotNull(points.first().sequence))

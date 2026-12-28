@@ -52,7 +52,11 @@ class PendingSignalClaimSQLiteXInstrumentedTest {
 			val b = async { claim.claimOldestAvailable("second", 500L, 900L, 1) }
 			val first = a.await()
 			val second = b.await()
-			val token = if (first.isNotEmpty()) "first" else "second"
+			val token = if (first.isNotEmpty()) {
+				"first"
+			} else {
+				"second"
+			}
 			assertEquals(
 				listOf(expired.copy(id = ids[1], claimToken = token, claimExpiresAt = 900L, deliveryAttemptCount = 3)),
 				first + second,
@@ -97,7 +101,11 @@ class PendingSignalClaimSQLiteXInstrumentedTest {
 					assertTrue(cursor.isNull(1))
 					assertTrue(cursor.isNull(2))
 					assertEquals(0, cursor.getInt(3))
-					if (index == 0) assertTrue(cursor.isNull(4)) else assertEquals(1L, cursor.getLong(4))
+					if (index == 0) {
+						assertTrue(cursor.isNull(4))
+					} else {
+						assertEquals(1L, cursor.getLong(4))
+					}
 				}
 				assertFalse(cursor.moveToNext())
 			}
