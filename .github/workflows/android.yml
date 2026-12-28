@@ -105,6 +105,9 @@ jobs:
             echo "Tracebox dependency evidence was absent from dependencyInsight." >&2
             exit 1
           fi
+      - name: Verify Robolectric runtime dependencies
+        timeout-minutes: 8
+        run: python3 -I -B tools/prefetch_robolectric.py
       - name: Run repository quality gates
         id: quality_gates
         run: ./gradlew ciCheck --continue --no-daemon --stacktrace --console=plain --max-workers=1 -Dorg.gradle.jvmargs=-Xmx5g -Pkotlin.compiler.execution.strategy=in-process

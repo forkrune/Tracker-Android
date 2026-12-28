@@ -5,8 +5,10 @@ import com.adsamcik.tracker.shared.base.concurrency.DispatchersProvider
 import com.adsamcik.tracker.stats.api.repository.DomainEventRepository
 import io.kotest.matchers.shouldBe
 import io.mockk.coVerify
+import io.mockk.confirmVerified
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -110,8 +112,13 @@ class PointsInitializerTest {
 			initializer.initialize()
 			advanceUntilIdle()
 
-			coVerify { domainEventRepository.observeEventChanges() }
-			coVerify(exactly = 0) { domainEventRepository.observeEvents(any()) }
+			coVerify(exactly = 1) { consumer.processUnconsumed() }
+			eventFlow.emit(Unit)
+			advanceUntilIdle()
+			coVerify(exactly = 2) { consumer.processUnconsumed() }
+
+			verify(exactly = 1) { domainEventRepository.observeEventChanges() }
+			confirmVerified(domainEventRepository)
 		}
 	}
 

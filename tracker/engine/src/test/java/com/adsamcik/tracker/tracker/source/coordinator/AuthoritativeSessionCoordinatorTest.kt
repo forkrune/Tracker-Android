@@ -184,15 +184,23 @@ import io.mockk.mockk
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.assertFailsWith
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Delay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -9387,14 +9395,14 @@ class AuthoritativeSessionCoordinatorTest {
 			leaseClock.elapsedRealtimeNanos(), leaseClock.currentTimeMillis()) shouldBe true
 		val original = requireNotNull(database.sourceSessionDao().serviceRun(prepared.serviceRunId))
 		suspendAvailability = true
-		val scheduler = TestCoroutineScheduler()
-		val applying = async(UnconfinedTestDispatcher(scheduler) + scheduler) {
+		val renewal = LeaseRenewalDispatcher()
+		val applying = async(renewal + renewal.scheduler) {
 			subject.applyPreparedAndroidStart(prepared.token, 73L, currentBootId,
 				leaseClock.elapsedRealtimeNanos(), leaseClock.currentTimeMillis())
 		}
 		entered.await()
 		runtime.startCount shouldBe 0
-		advanceHeldProviderLease(scheduler)
+		advanceHeldProviderLease(renewal)
 		release.complete(Unit)
 
 		applying.await().shouldBeInstanceOf<SessionStartResult.Started>()
@@ -9408,14 +9416,14 @@ class AuthoritativeSessionCoordinatorTest {
 	@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 	fun `slow source start retains its exact lease beyond the original expiry`() = runRoomTest {
 		runtime.blockStart = true
-		val scheduler = TestCoroutineScheduler()
-		val starting = async(UnconfinedTestDispatcher(scheduler) + scheduler) {
+		val renewal = LeaseRenewalDispatcher()
+		val starting = async(renewal + renewal.scheduler) {
 			startCaptureRun(startRequest().copy(plan = stepsAndLocationPlan(1L, true)))
 		}
 		runtime.startEntered.await()
 		locationRuntime.startCompleted.await()
 		locationRuntime.isActive shouldBe true
-		advanceHeldProviderLease(scheduler)
+		advanceHeldProviderLease(renewal)
 		runtime.releaseStart.complete(Unit)
 
 		val started = starting.await().shouldBeInstanceOf<SessionStartResult.Started>()
@@ -9447,13 +9455,15 @@ class AuthoritativeSessionCoordinatorTest {
 		replaceRuntimeRegistry(SourceRuntimeRegistry(setOf(sharedSteps, locationRuntime)))
 		val started = startCaptureRun(startRequest().copy(plan = stepsAndLocationPlan(1L, true)))
 			.shouldBeInstanceOf<SessionStartResult.Started>()
-		val scheduler = TestCoroutineScheduler()
-		val reconfiguring = async(UnconfinedTestDispatcher(scheduler) + scheduler) {
+		val renewal = LeaseRenewalDispatcher()
+		val reconfiguring = async(renewal + renewal.scheduler) {
 			subject.reconfigure(stepsAndLocationReconfigure(2L, true))
 		}
 		entered.await()
 		database.sourceSessionDao().manifests(started.logicalTrackingId).size shouldBe 1
-		advanceHeldProviderLease(scheduler)
+		advanceHeldProviderLease(renewal)
+		database.sourceSessionDao().manifests(started.logicalTrackingId).size shouldBe 1
+		runtime.reconfigureCount shouldBe 0
 		release.complete(Unit)
 
 		reconfiguring.await().shouldBeInstanceOf<SessionReconfigureResult.Applied>()
@@ -9469,12 +9479,12 @@ class AuthoritativeSessionCoordinatorTest {
 		val entered = CompletableDeferred<Unit>()
 		val release = CompletableDeferred<Unit>()
 		runtime.onReconfigure = { entered.complete(Unit); release.await() }
-		val scheduler = TestCoroutineScheduler()
-		val reconfiguring = async(UnconfinedTestDispatcher(scheduler) + scheduler) {
+		val renewal = LeaseRenewalDispatcher()
+		val reconfiguring = async(renewal + renewal.scheduler) {
 			subject.reconfigure(stepsAndLocationReconfigure(2L, true))
 		}
 		entered.await()
-		advanceHeldProviderLease(scheduler)
+		advanceHeldProviderLease(renewal)
 		release.complete(Unit)
 
 		reconfiguring.await().shouldBeInstanceOf<SessionReconfigureResult.Applied>()
@@ -9492,8 +9502,8 @@ class AuthoritativeSessionCoordinatorTest {
 		val providerEntered = CompletableDeferred<Unit>()
 		val releaseProvider = CompletableDeferred<Unit>()
 		runtime.onReconfigure = { providerEntered.complete(Unit); releaseProvider.await() }
-		val scheduler = TestCoroutineScheduler()
-		val reconfiguring = async(UnconfinedTestDispatcher(scheduler) + scheduler) {
+		val renewal = LeaseRenewalDispatcher()
+		val reconfiguring = async(renewal + renewal.scheduler) {
 			subject.reconfigure(stepsAndLocationReconfigure(2L, true))
 		}
 		providerEntered.await()
@@ -9509,19 +9519,14 @@ class AuthoritativeSessionCoordinatorTest {
 		}
 		try {
 			writerEntered.await()
+			renewal.awaitScheduledRenewal()
 			leaseClock.advance(10_000L)
-			scheduler.advanceTimeBy(10_000L)
-			scheduler.runCurrent()
+			renewal.advanceRenewal()
 			// The renewal is queued behind this writer; no authority has expired or changed.
 			leaseClock.advance(10_000L)
 			releaseWriter.complete(Unit)
 			blockingWriter.await()
-			withTimeout(5_000L) {
-				while (requireNotNull(dao.lease(original.leaseName)).expiresElapsedRealtimeNanos <=
-					original.expiresElapsedRealtimeNanos) {
-					delay(1L)
-				}
-			}
+			renewal.awaitScheduledRenewal()
 			val renewed = requireNotNull(dao.lease(original.leaseName))
 			renewed.ownerToken shouldBe original.ownerToken
 			renewed.generation shouldBe original.generation
@@ -9541,13 +9546,13 @@ class AuthoritativeSessionCoordinatorTest {
 		val entered = CompletableDeferred<SourceProductDrainRequest>()
 		val release = CompletableDeferred<Unit>()
 		val started = prepareSlowShutdownProductDrain(entered, release)
-		val scheduler = TestCoroutineScheduler()
-		val stopping = async(UnconfinedTestDispatcher(scheduler) + scheduler) {
+		val renewal = LeaseRenewalDispatcher()
+		val stopping = async(renewal + renewal.scheduler) {
 			subject.stop(SessionStopRequest("slow-end", "USER_STOP", 2_000L, 2_000_000L, currentBootId))
 		}
 		val drain = entered.await()
 		database.sourceSessionDao().session(started.logicalTrackingId)?.cutoffElapsedNanos shouldBe 2_000_000L
-		advanceHeldProviderLease(scheduler)
+		advanceHeldProviderLease(renewal)
 		release.complete(Unit)
 
 		val stopped = stopping.await().shouldBeInstanceOf<SessionStopResult.Stopped>()
@@ -9570,14 +9575,14 @@ class AuthoritativeSessionCoordinatorTest {
 		val entered = CompletableDeferred<SourceProductDrainRequest>()
 		val release = CompletableDeferred<Unit>()
 		val started = prepareSlowShutdownProductDrain(entered, release)
-		val scheduler = TestCoroutineScheduler()
-		val suspending = async(UnconfinedTestDispatcher(scheduler) + scheduler) {
+		val renewal = LeaseRenewalDispatcher()
+		val suspending = async(renewal + renewal.scheduler) {
 			subject.suspendForRestart(SessionSuspendRequest("slow-suspend", "SERVICE_DESTROYED",
 				2_000L, 2_000_000L, currentBootId))
 		}
 		val drain = entered.await()
 		database.sourceSessionDao().session(started.logicalTrackingId)?.cutoffElapsedNanos shouldBe 2_000_000L
-		advanceHeldProviderLease(scheduler)
+		advanceHeldProviderLease(renewal)
 		release.complete(Unit)
 
 		val suspended = suspending.await().shouldBeInstanceOf<SessionSuspendResult.Suspended>()
@@ -9624,19 +9629,19 @@ class AuthoritativeSessionCoordinatorTest {
 		val started = startCaptureRun(startRequest()).shouldBeInstanceOf<SessionStartResult.Started>()
 		val entered = CompletableDeferred<Unit>()
 		runtime.onReconfigure = { entered.complete(Unit); awaitCancellation() }
-		val scheduler = TestCoroutineScheduler()
-		val reconfiguring = async(UnconfinedTestDispatcher(scheduler) + scheduler) {
+		val renewal = LeaseRenewalDispatcher()
+		val reconfiguring = async(renewal + renewal.scheduler) {
 			subject.reconfigure(stepsAndLocationReconfigure(2L, true, locationEnabled = false))
 		}
 		entered.await()
+		renewal.awaitScheduledRenewal()
 		leaseClock.advance(31_000L)
 		val dao = database.sourceProjectionStateDao()
 		dao.acquireOrRenewLease("tracking-session-coordinator", "replacement-owner", currentBootId,
 			leaseClock.currentTimeMillis(), leaseClock.currentTimeMillis() + 30_000L,
 			leaseClock.elapsedRealtimeNanos(), leaseClock.elapsedRealtimeNanos() + 30_000_000_000L) shouldBe 1
 		val replacement = requireNotNull(dao.lease("tracking-session-coordinator"))
-		scheduler.advanceTimeBy(10_000L)
-		scheduler.runCurrent()
+		renewal.advanceRenewal()
 
 		val rejected = reconfiguring.await().shouldBeInstanceOf<SessionReconfigureResult.Failed>()
 		rejected.failureCode shouldBe SOURCE_RUNTIME_CLEANUP_PENDING
@@ -9656,26 +9661,53 @@ class AuthoritativeSessionCoordinatorTest {
 		runtime.shutdownClaims.single().actionId shouldBe applying.actionId
 	}
 
-	@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-	private suspend fun advanceHeldProviderLease(scheduler: TestCoroutineScheduler) {
+	private suspend fun advanceHeldProviderLease(renewal: LeaseRenewalDispatcher) {
 		val dao = database.sourceProjectionStateDao()
 		val original = requireNotNull(dao.lease("tracking-session-coordinator"))
+		renewal.awaitScheduledRenewal()
 		repeat(4) {
-			val previousExpiry = requireNotNull(dao.lease(original.leaseName)).expiresElapsedRealtimeNanos
-			leaseClock.advance(10_000L)
-			scheduler.advanceTimeBy(10_000L)
-			scheduler.runCurrent()
-			// Only Room acknowledgement uses real time; provider suspension and lease time are controlled.
-			withTimeout(5_000L) {
-				while (requireNotNull(dao.lease(original.leaseName)).expiresElapsedRealtimeNanos <= previousExpiry) {
-					delay(1L)
-				}
-			}
+			leaseClock.advance(LeaseRenewalDispatcher.RENEWAL_INTERVAL_MS)
+			renewal.advanceRenewal()
+			// The next timer is armed only after the preceding Room renewal has returned.
+			renewal.awaitScheduledRenewal()
 			val renewed = requireNotNull(dao.lease(original.leaseName))
 			renewed.ownerToken shouldBe original.ownerToken
+			renewed.bootId shouldBe original.bootId
 			renewed.generation shouldBe original.generation
+			renewed.acquiredElapsedRealtimeNanos shouldBe leaseClock.elapsedRealtimeNanos()
+			renewed.expiresElapsedRealtimeNanos shouldBe leaseClock.elapsedRealtimeNanos() + 30_000_000_000L
 		}
 		leaseClock.elapsedRealtimeNanos() shouldBeGreaterThan original.expiresElapsedRealtimeNanos
+	}
+
+	@OptIn(ExperimentalCoroutinesApi::class, InternalCoroutinesApi::class)
+	private class LeaseRenewalDispatcher(
+		val scheduler: TestCoroutineScheduler = TestCoroutineScheduler(),
+		private val dispatcher: TestDispatcher = UnconfinedTestDispatcher(scheduler),
+	) : CoroutineDispatcher(), Delay by dispatcher {
+		private val scheduledRenewals = Channel<Unit>(Channel.UNLIMITED)
+
+		override fun isDispatchNeeded(context: CoroutineContext): Boolean = dispatcher.isDispatchNeeded(context)
+
+		override fun dispatch(context: CoroutineContext, block: Runnable) = dispatcher.dispatch(context, block)
+
+		override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
+			dispatcher.scheduleResumeAfterDelay(timeMillis, continuation)
+			if (timeMillis == RENEWAL_INTERVAL_MS) {
+				scheduledRenewals.trySend(Unit).getOrThrow()
+			}
+		}
+
+		suspend fun awaitScheduledRenewal() = withTimeout(5_000L) { scheduledRenewals.receive() }
+
+		fun advanceRenewal() {
+			scheduler.advanceTimeBy(RENEWAL_INTERVAL_MS)
+			scheduler.runCurrent()
+		}
+
+		companion object {
+			const val RENEWAL_INTERVAL_MS = 10_000L
+		}
 	}
 
 	@Test

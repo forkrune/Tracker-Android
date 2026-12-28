@@ -145,27 +145,7 @@ class SharedLocationSourceController @Inject constructor(
 		}
 	}
 
-	private fun uiPlan(): LocationPlan? {
-		val requests = uiLeases.values
-		if (requests.isEmpty()) {
-			return null
-		}
-		return LocationPlan(
-			revision = 0L,
-			backend = LocationBackend.FUSED,
-			mode = if (requests.any(UiLocationRequest::highAccuracy)) {
-				LocationMode.HIGH_ACCURACY
-			}
-				else {
-				LocationMode.BALANCED
-			},
-			requestedIntervalMs = requests.minOf(UiLocationRequest::intervalMillis),
-			minimumUpdateIntervalMs = requests.minOf(UiLocationRequest::minUpdateIntervalMillis),
-			minimumDisplacementMeters = requests.minOf(UiLocationRequest::minimumDisplacementMeters),
-			maximumBatchDelayMs = 0L,
-			preciseLocationAvailable = requests.any(UiLocationRequest::highAccuracy),
-		)
-	}
+	private fun uiPlan(): LocationPlan? = uiLocationPlan(uiLeases.values)
 
 	override suspend fun start(plan: LocationPlan, sink: SourceEventSink): SourceStartResult =
 		mutex.withLock { startLocked(null, plan, sink) }
@@ -684,6 +664,26 @@ class SharedLocationSourceController @Inject constructor(
 		is SourceApplyResult.Failed -> SourceStartResult.Failed(state, retryable)
 		is SourceApplyResult.RolledBack -> SourceStartResult.Failed(state, retryable = true)
 	}
+}
+
+private fun uiLocationPlan(requests: Collection<UiLocationRequest>): LocationPlan? {
+	if (requests.isEmpty()) {
+		return null
+	}
+	return LocationPlan(
+		revision = 0L,
+		backend = LocationBackend.FUSED,
+		mode = if (requests.any(UiLocationRequest::highAccuracy)) {
+			LocationMode.HIGH_ACCURACY
+		} else {
+			LocationMode.BALANCED
+		},
+		requestedIntervalMs = requests.minOf(UiLocationRequest::intervalMillis),
+		minimumUpdateIntervalMs = requests.minOf(UiLocationRequest::minUpdateIntervalMillis),
+		minimumDisplacementMeters = requests.minOf(UiLocationRequest::minimumDisplacementMeters),
+		maximumBatchDelayMs = 0L,
+		preciseLocationAvailable = requests.any(UiLocationRequest::highAccuracy),
+	)
 }
 
 /** Explicit foreground use can raise the physical request without granting a durable purpose. */
