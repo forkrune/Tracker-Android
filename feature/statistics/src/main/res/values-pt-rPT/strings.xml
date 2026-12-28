@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Zona de armazenamento</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Atualizar a pressão retida...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Pressão retida parcial</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Pressão mantida disponível</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Pressão retida excluída</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Não foi possível verificar a pressão retida</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Pressão indisponível</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">O histórico de fonte conservado falhou nos controlos de integridade. Tente novamente após a fonte estar disponível.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">A associação física não foi verificada com segurança.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Sem cobertura guardada</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Cobertura total retida</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Cobertura parcial retida</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Cobertura indisponível</string>
     <string name="ski_detail_header">Sessão de esqui</string>

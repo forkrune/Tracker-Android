@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.adsamcik.tracker.shared.base.database.AppDatabase
 import com.adsamcik.tracker.shared.base.database.dao.LocationSampleDao
+import com.adsamcik.tracker.shared.base.database.data.LocationPointCorrection
 import com.adsamcik.tracker.shared.base.database.data.LocationSample
 import com.adsamcik.tracker.shared.base.database.data.MotionState
 import com.adsamcik.tracker.shared.base.database.data.SampleQuality
@@ -337,6 +338,120 @@ class LocationSampleDaoTest {
 		result.motionState.shouldBeNull()
 		result.policy.shouldBeNull()
 		result.bucketId.shouldBeNull()
+	} }
+
+	@Test
+	fun `saved window keeps ties and moved corrections across the inclusive page boundary`() { runTest {
+		val state = database.sourceEvidenceStateDao()
+		state.ensure()
+		val epoch = requireNotNull(state.get()).collectedDataEpoch
+		val ids = dao.insert(listOf(10L, 20L, 30L, 40L, 50L, 50L, 100L).map { createSample(it) })
+		val edits = database.locationPointCorrectionDao()
+		edits.replace(LocationPointCorrection.from(ids[1], epoch, 1L, createSample(95L)))
+		edits.replace(LocationPointCorrection.from(ids[2], epoch, 2L, createSample(5L)))
+		val reader = database.locationPurposeDao()
+		val first = reader.savedFileChunk(10L, 100L, null, null, 3)
+		first.map { it.sample.id } shouldBe listOf(ids[0], ids[3], ids[4])
+		val second = reader.savedFileChunk(10L, 100L, 50L, ids[4], 3)
+		second.map { it.sample.id } shouldBe listOf(ids[5], ids[1], ids[6])
+		second.map { it.sample.timeMs } shouldBe listOf(50L, 95L, 100L)
+		reader.savedFileChunk(10L, 100L, 100L, ids[6], 3).shouldBeEmpty()
+	} }
+
+	@Test
+	fun `saved window counts past retention and rereads late imports after deletion`() { runTest {
+		val state = database.sourceEvidenceStateDao()
+		state.ensure()
+		state.updateLifecycle(requireNotNull(state.get()).collectedDataEpoch, 50L, 100L)
+		val ids = dao.insert(listOf(2L, 3L, 4L, 50L, 60L, 70L, 80L).map { createSample(it) })
+		val reader = database.locationPurposeDao()
+		reader.savedFileChunk(1L, 80L, null, null, 2).map { it.sample.id } shouldBe listOf(ids[3], ids[4])
+		dao.delete(dao.byIds(listOf(ids[4])).single())
+		val late = dao.insert(createSample(55L))
+		reader.savedFileChunk(1L, 80L, null, null, 2).map { it.sample.id } shouldBe listOf(ids[3], late)
+		reader.savedFileChunk(1L, 80L, 55L, late, 2).map { it.sample.id } shouldBe listOf(ids[5], ids[6])
+		reader.savedFileChunk(1L, 80L, null, null, 0).shouldBeEmpty()
+	} }
+
+	@Test
+	fun `saved window with no uncorrected rows still returns every current fix in measured order`() { runTest {
+		val state = database.sourceEvidenceStateDao()
+		state.ensure()
+		val epoch = requireNotNull(state.get()).collectedDataEpoch
+		val ids = dao.insert(listOf(1L, 2L, 3L).map { createSample(it) })
+		val edits = database.locationPointCorrectionDao()
+		for ((index, id) in ids.withIndex()) {
+			edits.replace(LocationPointCorrection.from(id, epoch, 1L + index, createSample(30L - index)))
+		}
+		val reader = database.locationPurposeDao()
+		reader.savedFileChunk(28L, 30L, null, null, 2).map { it.sample.id } shouldBe listOf(ids[2], ids[1])
+		reader.savedFileChunk(28L, 30L, 29L, ids[1], 2).single().sample.id shouldBe ids[0]
+	} }
+
+	@Test
+	fun `saved window includes corrections from beyond the probe and never splits a tie by time alone`() { runTest {
+		val state = database.sourceEvidenceStateDao()
+		state.ensure()
+		val epoch = requireNotNull(state.get()).collectedDataEpoch
+		val ids = dao.insert(listOf(10L, 20L, 30L, 40L, 50L, 60L, 100L).map { createSample(it) })
+		val edits = database.locationPointCorrectionDao()
+		edits.replace(LocationPointCorrection.from(ids[6], epoch, 1L, createSample(30L)))
+		val reader = database.locationPurposeDao()
+		reader.savedFileChunk(0L, 100L, null, null, 3).map { it.sample.id } shouldBe ids.take(3)
+		reader.savedFileChunk(0L, 100L, 30L, ids[2], 3).map { it.sample.id } shouldBe
+			listOf(ids[6], ids[3], ids[4])
+		reader.savedFileChunk(0L, 100L, 50L, ids[4], 3).single().sample.id shouldBe ids[5]
+	} }
+
+	@Test
+	fun `saved window has 256 guaranteed rows after excluding 64 edited keys`() { runTest {
+		assertEditedPage(64)
+	} }
+
+	@Test
+	fun `saved window falls back beyond key 320 after excluding 65 edited keys`() { runTest {
+		assertEditedPage(65)
+	} }
+
+	private suspend fun assertEditedPage(excluded: Int) {
+		val state = database.sourceEvidenceStateDao()
+		state.ensure()
+		val epoch = requireNotNull(state.get()).collectedDataEpoch
+		state.updateLifecycle(epoch, 100L, 200L)
+		val ids = dao.insert((101L..485L).map { createSample(it) })
+		val edits = database.locationPointCorrectionDao()
+		for (index in 0 until excluded) {
+			edits.replace(LocationPointCorrection.from(ids[index], epoch, 1L + index, createSample(99L)))
+		}
+		val reader = database.locationPurposeDao()
+		val first = reader.savedFileChunk(0L, 485L, null, null, 256)
+		first.map { it.sample.id } shouldBe ids.drop(excluded).take(256)
+		val last = first.last().sample
+		val rest = reader.savedFileChunk(0L, 485L, last.timeMs, last.id, 256)
+		rest.map { it.sample.id } shouldBe ids.drop(excluded + 256)
+	}
+
+	@Test
+	fun `retention skips a large prefix but keeps moved points and ties at the floor across pages`() { runTest {
+		val state = database.sourceEvidenceStateDao()
+		state.ensure()
+		val epoch = requireNotNull(state.get()).collectedDataEpoch
+		val moved = dao.insert(createSample(1L))
+		repeat(16) { block ->
+			dao.insert(List(256) { index -> createSample(2L + block * 256 + index) })
+		}
+		val floor = 5_000L
+		val ties = dao.insert(List(300) { createSample(floor) })
+		val tail = dao.insert((5_001L..5_400L).map { createSample(it) })
+		database.locationPointCorrectionDao().replace(LocationPointCorrection.from(moved, epoch, 1L, createSample(floor)))
+		state.updateLifecycle(epoch, floor, 6_000L)
+		val reader = database.locationPurposeDao()
+		val first = reader.savedFileChunk(0L, 5_400L, 1L, moved, 256)
+		first.map { it.sample.id } shouldBe (listOf(moved) + ties.take(255))
+		val second = reader.savedFileChunk(0L, 5_400L, floor, ties[254], 256)
+		second.map { it.sample.id } shouldBe (ties.drop(255) + tail.take(211))
+		val third = reader.savedFileChunk(0L, 5_400L, 5_211L, tail[210], 256)
+		third.map { it.sample.id } shouldBe tail.drop(211)
 	} }
 
 	private companion object {

@@ -274,7 +274,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Paslėpta zona</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Įstatymas palaikyti spaudimą...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Dalisnis ištvirtintas slėgis</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Atliekamas slėgis</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Ištrūkančio slėgio pašalinimas</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Negalima patikrinti, ar slėgis išliktas</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Spindimas nepasiekiamas</string>
@@ -287,7 +286,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Paslėptos šaltinio istorijos nepavyko patikrinti vientisumo. Išbandykite iš naujo, kai bus prieinamas šaltinis.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Fizinės istorijos narystės negalima patikrinai patikrinti.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Nėra išsaugotos aprėpties</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Visiškas išlaikytas draudimas</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Iš dalies išlaikytas draudimas</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Aprėptis nepasiekiama</string>
     <string name="ski_detail_header">Slidinėjimo sesija</string>

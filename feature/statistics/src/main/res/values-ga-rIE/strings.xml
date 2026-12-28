@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Crios stóráilte</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Ag nuashonrú brú coimeádta...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Tosaíocht dílis a choinneáil</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Préisiún a choinneáil ar fáil</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Tosaíocht a choinneáil scriosadh</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Ní fhéadfaí brú coimeádta a fhíorú</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Bronntanas nach bhfuil ar fáil</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Ní raibh sé feicthe ag seiceálacha sláintiúlachta ar stair foinse a chaomhnú. Déan iarracht arís tar éis an fhoinse a bheith ar fáil.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Níorbh fhéidir ballraíocht stair fisiceach a fhíorú go sábháilte.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Gan clúdach sábháilte</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Clúdach iomlán a choimeádtar</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Clúdach ghearrthógtha páirteach</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Clúdach gan fáil</string>
     <string name="ski_detail_header">Seisiún sciála</string>

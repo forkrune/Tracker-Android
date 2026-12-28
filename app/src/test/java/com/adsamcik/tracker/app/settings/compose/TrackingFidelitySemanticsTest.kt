@@ -6,6 +6,10 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
+import com.adsamcik.tracker.app.settings.tracking.TrackingSettingsContent
+import com.adsamcik.tracker.app.settings.tracking.SourceDetailLabel
 import com.adsamcik.tracker.app.onboarding.ui.steps.HowToTrackStep
 import com.adsamcik.tracker.app.settings.tracking.detailChoices
 import com.adsamcik.tracker.app.settings.tracking.inheritingSources
@@ -63,6 +67,91 @@ class TrackingFidelitySemanticsTest {
         sourcePolicyAvailable = true, sourcePolicyRevision = 3L, isLoaded = true,
         balanceProfileVersion = 1, overallBalanceLevel = 1, locationProfileVersion = 1, locationBalanceLevel = 1,
     )
+
+    @Test
+    @Config(qualifiers = "de-rDE-w320dp-h640dp-port")
+    fun collapsedDetailNamesTheFixedRouteAndKeepsDormantStepsSeparate() {
+        val state = saved.copy(
+            overallBalanceLevel = 5, sourceBalanceOverrides = SourceBalanceOverrides(location = 1),
+            activityEnabled = true, stepsEnabled = false, ambientStepsEnabled = false,
+            wifiEnabled = false, barometerEnabled = false, trackingTurnedOff = true,
+        )
+        var choice: Pair<TrackingSourceComponent, Int?>? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                AppTheme {
+                    TrackingSettingsContent(
+                        uiState = state,
+                        onSourceBalanceSelected = { source, level -> choice = source to level },
+                        onStepsEnabledChanged = { error("Unexpected Steps change") },
+                        onResumeTracking = { error("Unexpected resume") },
+                    )
+                }
+            }
+        }
+        val list = compose.onNodeWithTag("trackingSettingsList")
+        list.performScrollToNode(hasTestTag("trackingBalance"))
+        compose.onNodeWithTag("trackingBalance").assert(hasText("Höchste Detailstufe"))
+        list.performScrollToNode(hasTestTag("sourceDetailToggle"))
+        val toggle = compose.onNodeWithTag("sourceDetailToggle")
+        toggle.assert(hasText("Standort · Überblick")).assertHasClickAction().assertHeightIsAtLeast(48.dp)
+        val nestedClick = hasAnyAncestor(hasTestTag("sourceDetailToggle")) and hasClickAction()
+        compose.onAllNodes(nestedClick, useUnmergedTree = true).assertCountEquals(0)
+        toggle.assert(hasText("Schrittzahl", substring = true).not()).performClick()
+        toggle.assert(hasText("Standort · Überblick").not())
+        list.performScrollToNode(hasTestTag("stepHistoryDetail"))
+        compose.onNodeWithTag("stepHistoryDetail").assert(hasText("Schrittzahl · Wenn aktiviert")).performClick()
+        compose.onNodeWithTag("stepHistoryDetail-inherit").performScrollTo().assertIsSelected().performClick()
+        choice shouldBe null
+        compose.onNodeWithTag("stepHistoryDetail").performClick()
+        compose.onNodeWithTag("stepHistoryDetail-2").performScrollTo().performClick()
+        choice shouldBe (TrackingSourceComponent.STEPS to 2)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-port")
+    fun allSourcesOffStillAllowsPreparingAStepPreference() {
+        val state = stepsOnly.copy(stepsEnabled = false, ambientStepsEnabled = false, trackingTurnedOff = true)
+        val choices = mutableListOf<Pair<TrackingSourceComponent, Int?>>()
+        compose.setContent {
+            AppTheme {
+                TrackingSettingsContent(
+                    uiState = state,
+                    onSourceBalanceSelected = { source, level -> choices += source to level },
+                    onBalanceSelected = { error("Unexpected profile adoption") },
+                    onStepsEnabledChanged = { error("Unexpected Steps change") },
+                    onResumeTracking = { error("Unexpected resume") },
+                )
+            }
+        }
+
+        val list = compose.onNodeWithTag("trackingSettingsList")
+        list.performScrollToNode(hasTestTag("sourceDetailToggle"))
+        compose.onNodeWithTag("trackingBalance").assertDoesNotExist()
+        compose.onNodeWithTag("stepHistoryDetail").assertDoesNotExist()
+        compose.onNodeWithTag("sourceDetailToggle").assertHasClickAction().performClick()
+
+        list.performScrollToNode(hasTestTag("stepHistoryDetail"))
+        val steps = compose.onNodeWithTag("stepHistoryDetail")
+        steps.assert(hasText("Step count · When enabled")).assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithTag("stepHistoryDetail-inherit").performScrollTo().assertIsSelected().performClick()
+        choices shouldBe emptyList()
+        steps.performClick()
+        compose.onNodeWithTag("stepHistoryDetail-2").performScrollTo().performClick()
+        choices shouldBe listOf(TrackingSourceComponent.STEPS to 2)
+    }
+
+    @Test
+    fun summaryKeepsEqualFixedLevelsDistinctFromInheritance() {
+        val ui = mutableStateOf(saved.copy(sourceBalanceOverrides = SourceBalanceOverrides(location = 1)))
+        compose.setContent { AppTheme { SourceDetailLabel(ui.value, false, "Show details") } }
+        compose.onNodeWithText("Location · Overview").assertIsDisplayed()
+        compose.runOnIdle { ui.value = saved }
+        compose.onNodeWithText("Location · Overview").assertDoesNotExist()
+        compose.onNodeWithText("Step count · Overview").assertDoesNotExist()
+        compose.runOnIdle { ui.value = stepsOnly }
+        compose.onNodeWithText("Step count · Overview").assertIsDisplayed()
+    }
 
     @Test
     @Config(qualifiers = "w412dp-h892dp-port")

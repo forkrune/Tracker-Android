@@ -102,7 +102,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · raon %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">Athrú %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">Gan clúdach sábháilte</string>
-    <string name="dashboard_pressure_coverage_complete">Clúdach iomlán</string>
     <string name="dashboard_pressure_coverage_partial">Clúdach páirteach</string>
     <string name="dashboard_pressure_coverage_unknown">Clúdach gan fáil</string>
     <string name="dashboard_recent_activity_title">Seisiún gníomhaíochta</string>

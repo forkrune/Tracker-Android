@@ -13,21 +13,26 @@ import com.adsamcik.tracker.shared.base.database.data.QuarantinedSignalEntity
  *
  * This is intentionally separate from [PendingSignalDao] so existing writers
  * and lightweight test doubles do not accidentally acquire recovery ownership.
- * Callers must use a freshly generated [claimToken] for every claim attempt.
+ * Callers must generate a new token for each claim attempt, including retries.
  */
 @Dao
 interface PendingSignalClaimDao {
+	/** Selects the oldest available row IDs unless the claim token is already in use. */
 	@Query(
 		"""
-		SELECT * FROM pending_signal
-		WHERE claim_token IS NULL
+		SELECT id FROM pending_signal
+		WHERE (
+			claim_token IS NULL
 			OR claim_expires_at IS NULL
 			OR claim_expires_at <= :nowMs
+		) AND NOT EXISTS (
+			SELECT 1 FROM pending_signal WHERE claim_token = :claimToken
+		)
 		ORDER BY id ASC
 		LIMIT :limit
 		""",
 	)
-	suspend fun selectClaimable(nowMs: Long, limit: Int): List<PendingSignalEntity>
+	suspend fun selectClaimableIds(claimToken: String, nowMs: Long, limit: Int): List<Long>
 
 	/**
 	 * Compare-and-set claim. The availability predicate is repeated here so two
@@ -66,8 +71,9 @@ interface PendingSignalClaimDao {
 
 	/**
 	 * Claims up to [limit] currently unowned or expired rows. The selection and
-	 * compare-and-set update share a Room transaction; a losing coordinator gets
-	 * an empty result rather than another coordinator's rows.
+	 * compare-and-set update share a Room transaction with the complete row read.
+	 * An existing token is rejected before any row changes. If any selected row
+	 * cannot be claimed or materialized, the whole claim rolls back.
 	 */
 	@Transaction
 	suspend fun claimOldestAvailable(
@@ -77,15 +83,20 @@ interface PendingSignalClaimDao {
 		limit: Int,
 	): List<PendingSignalEntity> {
 		if (limit <= 0) return emptyList()
-		val candidates = selectClaimable(nowMs, limit)
-		if (candidates.isEmpty()) return emptyList()
-		claimIds(
-			ids = candidates.map(PendingSignalEntity::id),
+		val ids = selectClaimableIds(claimToken, nowMs, limit)
+		if (ids.isEmpty()) return emptyList()
+		val updated = claimIds(
+			ids = ids,
 			claimToken = claimToken,
 			nowMs = nowMs,
 			leaseExpiresAtMs = leaseExpiresAtMs,
 		)
-		return getClaimedByToken(claimToken, limit)
+		check(updated == ids.size) { "Pending signal claim did not update every selected row" }
+		val claimed = getClaimedByToken(claimToken, limit)
+		check(claimed.size == ids.size && claimed.indices.all { claimed[it].id == ids[it] }) {
+			"Pending signal claim did not return the selected rows"
+		}
+		return claimed
 	}
 
 	/** Acknowledge only rows still owned by this recovery coordinator. */
@@ -121,7 +132,7 @@ interface PendingSignalClaimDao {
 	/**
 	 * Atomically records a permanent failure and removes its still-owned pending
 	 * row. The conditional delete deliberately happens first: it is the
-	 * ownership compare-and-set. If a lease was lost or expired, no quarantine
+	 * ownership compare-and-set. If another coordinator owns the row, no quarantine
 	 * insert is attempted. Once that delete succeeds, the surrounding Room
 	 * transaction holds the write lock until the insert commits, so no other
 	 * coordinator can deliver the same pending row in between.

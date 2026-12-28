@@ -65,9 +65,6 @@ internal val TrackingSettingsUiState.showRecordingDetail: Boolean
 internal val TrackingSettingsUiState.radioDefault: Boolean
     get() = showRecordingDetail && inheritingSources.all { it.isRadio }
 
-internal val TrackingSettingsUiState.hasOverrides: Boolean
-    get() = TrackingSourceComponent.entries.any { sourceBalanceOverrides[it] != null }
-
 /** Preserve all existing passive radio levels. Level three represents a newly chosen passive request. */
 internal fun detailChoices(radio: Boolean, selected: Int?): List<Int> =
     if (radio) {
@@ -97,6 +94,26 @@ internal fun SourceBalanceSettingsItem(state: TrackingSettingsUiState, onSelecte
 }
 
 @Composable
+internal fun SourceDetailLabel(state: TrackingSettingsUiState, expanded: Boolean, action: String) {
+    Column {
+        Text(pairLabel(stringResource(R.string.fidelity_sources), action))
+        if (!expanded) {
+            // Steps can inherit even when the common chooser is absent.
+            val hiddenDefault = state.overallBalanceLevel.takeUnless { state.showRecordingDetail }
+            for (source in TrackingSourceComponent.entries) {
+                val level = state.sourceBalanceOverrides[source] ?: hiddenDefault
+                if (level != null && state.usesDetail(source)) {
+                    Text(
+                        pairLabel(source.sourceTitle(), detailLabel(level, source.isRadio)),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun SourceBalanceOverrideItem(
     source: TrackingSourceComponent,
     state: TrackingSettingsUiState,
@@ -106,10 +123,6 @@ internal fun SourceBalanceOverrideItem(
     val saved = state.sourceBalanceOverrides[source]
     val steps = source == TrackingSourceComponent.STEPS
     val active = state.usesDetail(source)
-    // A step preference makes no guarantee about the recorded count or delivered updates.
-    if (steps && !active && saved == null) {
-        return
-    }
     val tag = if (steps) {
         "stepHistoryDetail"
     } else {

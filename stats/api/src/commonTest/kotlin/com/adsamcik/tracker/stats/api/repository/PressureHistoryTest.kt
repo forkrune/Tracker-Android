@@ -193,6 +193,24 @@ class PressureHistoryTest {
 	}
 
 	@Test
+	fun `a full-count partial Pressure window remains readable`() {
+		val partial = pressureWindow().copy(
+			intervalEndTime = EpochMs(260L),
+			maximumInterSampleGapNanos = 100_000_000L,
+			qualification = PressureWindowQualification.PARTIAL,
+		)
+
+		assertEquals(1.0, partial.actualToExpectedSampleRatio)
+		assertEquals(PressureWindowQualification.PARTIAL, partial.qualification)
+		assertFailsWith<IllegalArgumentException> {
+			pressureWindow().copy(sampleCount = 3)
+		}
+		assertFailsWith<IllegalArgumentException> {
+			pressureWindow().copy(closure = PressureWindowClosure.SOURCE_BOUNDARY)
+		}
+	}
+
+	@Test
 	fun `ready and partial authenticated Pressure windows qualify`() {
 		val ready = PressureHistory(
 			availability = HistoryAvailability.AVAILABLE,

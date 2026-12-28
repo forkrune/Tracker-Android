@@ -237,6 +237,25 @@ class TripDetailRouteComposeTest {
 	}
 
 	@Test
+	fun `effective Pressure windows with a gap do not claim complete coverage`() {
+		val first = pressureWindow().copy(intervalStartTime = EpochMs(1_200L), intervalEndTime = EpochMs(2_000L))
+		val second = first.copy(intervalStartTime = EpochMs(2_600L), intervalEndTime = EpochMs(3_400L))
+		val pressure = pressureHistory(
+			productState = HistoryProductState.READY,
+			coverage = PressureHistoryCoverage.COMPLETE,
+			windows = listOf(first, second),
+			causes = emptySet(),
+		)
+		composeTestRule.setContent {
+			MaterialTheme(colorScheme = lightColorScheme()) { TripDetailPressureCard(pressure) }
+		}
+
+		composeTestRule.onNodeWithText(text(R.string.trip_detail_pressure_state)).assertDoesNotExist()
+		composeTestRule.onNodeWithText("1001.5 hPa").assertIsDisplayed()
+		composeTestRule.onNodeWithText(text(R.string.trip_detail_pressure_coverage)).assertDoesNotExist()
+	}
+
+	@Test
 	fun `materializing Pressure without retained facts stays typed and nonnumeric`() {
 		composeTestRule.setContent {
 			MaterialTheme(colorScheme = lightColorScheme()) {

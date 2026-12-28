@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Lagrat område</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Uppdatera behållit tryck...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Delvis behållit tryck</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Inneslutningstryck</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Inneslutet tryck raderat</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Inneslutet tryck kunde inte kontrolleras</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Tryck inte tillgänglig</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Hållna källhistoria misslyckades med integritetskontrollen. Försök igen efter att källan är tillgänglig.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Det fysiska historiskt medlemskapet kunde inte verifieras säkert.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Ingen sparad täckning</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Fullständig återhållsam täckning</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Delvis kvarvarande täckning</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Täckning inte tillgänglig</string>
     <string name="ski_detail_header">Skidsession</string>

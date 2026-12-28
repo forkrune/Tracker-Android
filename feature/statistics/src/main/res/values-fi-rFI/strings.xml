@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Varastoitu alue</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Pysäytynyt paine...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Osittain säilytetty paine</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Pysäyttävä paine</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Pysäytyvä paine poistetaan</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Pysäytynyt paine ei voitu tarkistaa</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Paine ei ole käytettävissä</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Säilytetty lähteen historia epäonnistui koskemattomuuden tarkastuksissa. Kokeile uudelleen, kun lähde on saatavilla.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Fyysisen historian jäsenyyttä ei voitu tarkistaa turvallisesti.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Ei tallennettua kattavuutta</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Täydellinen hallussa oleva kattavuus</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Osittainen säilytetty kattavuus</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Kattavuus ei saatavilla</string>
     <string name="ski_detail_header">Hiihtoistunto</string>

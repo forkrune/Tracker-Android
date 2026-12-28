@@ -273,7 +273,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Zona de stocare</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Actualizarea presiunii retinute...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Presiune parțială retenită</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Presiune rezervată disponibilă</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Presiune retenută ștersă</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Presiunea reținută nu a putut fi verificată</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Presiune lipsită</string>
@@ -286,7 +285,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Istoricul de sursă păstrat a eșuat verificările de integritate. Încearcă din nou după ce sursa este disponibilă.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Nu a putut fi verificată în siguranță istoria fizică.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Fără acoperire păstrată</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">O acoperire completă</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">O acoperire parțială păstrată</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Acoperire indisponibilă</string>
     <string name="ski_detail_header">Sesiune de schi</string>

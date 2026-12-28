@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Ζώνη αποθήκευσης</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Αναβαθμίζοντας τη διατηρημένη πίεση...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Εν μέρει διατηρημένη πίεση</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Διαθέσιμη διατηρημένη πίεση</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Διατηρημένη πίεση αφαιρείται</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Η διατηρημένη πίεση δεν μπορούσε να επαληθευθεί</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Η πίεση δεν διατίθεται</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Διατηρημένο ιστορικό πηγής απέτυχε σε έλεγχο ακεραιότητας. Δοκιμάστε ξανά όταν η πηγή είναι διαθέσιμη.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Η φυσική ιστορία δεν μπορούσε να επαληθευτεί με ασφάλεια.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Δεν υπάρχει αποθηκευμένη κάλυψη</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Συνολική διατηρημένη κάλυψη</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Εν μέρει διατηρημένη κάλυψη</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Η κάλυψη δεν είναι διαθέσιμη</string>
     <string name="ski_detail_header">Συνεδρία σκι</string>

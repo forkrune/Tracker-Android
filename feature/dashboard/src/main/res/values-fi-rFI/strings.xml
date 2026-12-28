@@ -102,7 +102,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · vaihteluväli %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">Muutos %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">Ei tallennettua kattavuutta</string>
-    <string name="dashboard_pressure_coverage_complete">Täysi kattavuus</string>
     <string name="dashboard_pressure_coverage_partial">Osittainen kattavuus</string>
     <string name="dashboard_pressure_coverage_unknown">Kattavuus ei saatavilla</string>
     <string name="dashboard_recent_activity_title">Aktiivisuusistunto</string>

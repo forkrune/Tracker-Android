@@ -102,7 +102,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · Bereich %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">Änderung %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">Keine gespeicherte Abdeckung</string>
-    <string name="dashboard_pressure_coverage_complete">Vollständige Abdeckung</string>
     <string name="dashboard_pressure_coverage_partial">Teilweise Abdeckung</string>
     <string name="dashboard_pressure_coverage_unknown">Abdeckung nicht verfügbar</string>
     <string name="dashboard_recent_activity_title">Aktivitätssitzung</string>

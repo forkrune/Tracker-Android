@@ -486,8 +486,7 @@ internal fun TrackingSettingsContent(
     val showDefault = uiState.showRecordingDetail
     val inlineAccuracy = uiState.advancedSourceControlsEnabled && uiState.locationEnabled &&
         uiState.locationProfileVersion == null
-    val showOverrides = uiState.overallBalanceLevel != null &&
-        (showDefault || uiState.hasOverrides || uiState.stepsEnabled)
+    val showOverrides = uiState.overallBalanceLevel != null
     val sourceNeedsAttention = uiState.needsPreviewAttention
 
     LazyColumn(
@@ -616,9 +615,9 @@ internal fun TrackingSettingsContent(
                             else AppR.string.expand_details)
                         TextButton(
                             onClick = { overridesExpanded = !overridesExpanded },
-                            modifier = Modifier.fillMaxWidth().testTag("sourceDetailToggle"),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("sourceDetailToggle"),
                         ) {
-                            Text(pairLabel(stringResource(AppR.string.fidelity_sources), action))
+                            SourceDetailLabel(uiState, overridesExpanded, action)
                         }
                     }
                 }

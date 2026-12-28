@@ -18,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,10 +89,10 @@ internal fun SpeedSparkline(
 	// Pulsing dot for current speed
 	val reducedMotion = LocalReducedMotion.current
 	val pulseRadius = if (reducedMotion) {
-		4f
+		null
 	} else {
 		val pulseTransition = rememberInfiniteTransition(label = "speed_pulse")
-		val animatedPulseRadius by pulseTransition.animateFloat(
+		pulseTransition.animateFloat(
 			initialValue = 4f,
 			targetValue = 7f,
 			animationSpec = infiniteRepeatable(
@@ -102,7 +101,6 @@ internal fun SpeedSparkline(
 			),
 			label = "pulse_radius",
 		)
-		animatedPulseRadius
 	}
 
 	// Auto-range Y from data min/max with padding for visible variation
@@ -133,7 +131,12 @@ internal fun SpeedSparkline(
 				.toInt()
 				.coerceAtLeast(2)
 
-			val points = speedHistory.take(pointsToDraw).mapIndexed { index, speed ->
+			val drawnSpeeds = if (pointsToDraw >= speedHistory.size) {
+				speedHistory
+			} else {
+				speedHistory.subList(0, pointsToDraw)
+			}
+			val points = drawnSpeeds.mapIndexed { index, speed ->
 				val x = leftPadding + (index.toFloat() / (speedHistory.size - 1).coerceAtLeast(1)) * chartWidth
 				val normalized = ((speed - effectiveMin) / effectiveRange).coerceIn(0f, 1f)
 				val y = chartHeight - normalized * chartHeight
@@ -176,8 +179,7 @@ internal fun SpeedSparkline(
 			)
 
 			// Max speed indicator
-			val maxIndex = speedHistory.take(pointsToDraw)
-				.indexOfFirst { it == speedHistory.take(pointsToDraw).max() }
+			val maxIndex = firstSpeedPeakIndex(drawnSpeeds)
 			if (maxIndex >= 0 && maxIndex < points.size) {
 				val maxPoint = points[maxIndex]
 				drawCircle(
@@ -193,7 +195,7 @@ internal fun SpeedSparkline(
 				val alpha = ((drawProgress.value - 0.9f) / 0.1f).coerceIn(0f, 1f)
 				drawCircle(
 					color = primaryColor.copy(alpha = alpha * 0.3f),
-					radius = pulseRadius.dp.toPx(),
+					radius = (pulseRadius?.value ?: 4f).dp.toPx(),
 					center = lastPoint,
 				)
 				drawCircle(
@@ -215,6 +217,11 @@ internal fun SpeedSparkline(
 			)
 		}
 	}
+}
+
+internal fun firstSpeedPeakIndex(samples: List<Float>): Int {
+	val peak = samples.maxOrNull() ?: return -1
+	return samples.indexOfFirst { it == peak }
 }
 
 private fun buildBezierPath(points: List<Offset>): Path {

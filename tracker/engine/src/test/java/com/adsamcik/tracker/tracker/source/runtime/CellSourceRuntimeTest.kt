@@ -19,6 +19,8 @@ import com.adsamcik.tracker.shared.base.database.data.SourceBrokerPurpose
 import com.adsamcik.tracker.shared.base.database.data.SourceDemandEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceRegistrationStateEntity
 import com.adsamcik.tracker.shared.base.database.data.toAuthorizationSnapshotOrNull
+import com.adsamcik.tracker.tracker.source.coordinator.TrackingCoordinatorTelemetry
+import com.adsamcik.tracker.tracker.source.coordinator.WakeupPlanner
 import com.adsamcik.tracker.tracker.source.model.CellMode
 import com.adsamcik.tracker.tracker.source.model.CellPlan
 import com.adsamcik.tracker.tracker.source.model.CellRefreshOutcome
@@ -38,6 +40,7 @@ import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -54,6 +57,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -65,6 +69,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.TestScope
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -443,6 +448,36 @@ class CellSourceRuntimeTest {
 	}
 
 	@Test
+	fun `passive Cell history and replay only read prerequisites for actual delivery work`() = runTest {
+		ShadowSystemClock.advanceBy(Duration.ofSeconds(300))
+		val plan = cellPlan(maximumAgeMs = 600_000L)
+		val fixture = runtimeFixture(this, plan,
+			listOf(registration(plan, 1L, demandMaximumAgeMs = 600_000L)))
+		val admitted = mutableListOf<SourceEvidenceCandidate<*>>()
+		try {
+			fixture.start(cellCandidateSink { admitted += it; SourceAdmissionHandoff.Durable(1L) })
+			runCurrent()
+			val observed = android.os.SystemClock.elapsedRealtimeNanos() - 120_000_000_000L
+			val history = snapshot(observed)
+			val before = fixture.stateReads.get()
+			fixture.emit(history)
+			runCurrent()
+			// Callback entry, admission preparation and the first durable attempt.
+			assertEquals(3, fixture.stateReads.get() - before)
+			val after = fixture.stateReads.get()
+			fixture.emit(history)
+			runCurrent()
+			assertEquals(1, fixture.stateReads.get() - after)
+			assertEquals(observed, admitted.single().observedElapsedRealtimeNanos)
+			coVerify(atLeast = 3) { fixture.wakeups.cancel("cell-sparse-refresh") }
+			coVerify(exactly = 0) { fixture.wakeups.schedule(any(), any()) }
+			verify(exactly = 0) { fixture.backend.requestRefresh(any()) }
+		} finally {
+			fixture.runtime.close()
+		}
+	}
+
+	@Test
 	fun `valid older Cell history does not suppress the pending live refresh`() = runTest {
 		ShadowSystemClock.advanceBy(Duration.ofSeconds(300))
 		val active = cellPlan(maximumAgeMs = 600_000L, mode = CellMode.OBSERVE_AND_SPARSE_REFRESH)
@@ -475,8 +510,10 @@ class CellSourceRuntimeTest {
 		fixture.start(cellCandidateSink { admitted += it; SourceAdmissionHandoff.Durable(1L) })
 		runCurrent()
 		val cancelledWakeup = requireNotNull(scheduled)
+		val before = fixture.stateReads.get()
 		fixture.emit(freshProviderDelivery())
 		runCurrent()
+		assertEquals(3, fixture.stateReads.get() - before)
 		assertEquals(1, admitted.size)
 		cancelledWakeup()
 		runCurrent()
@@ -547,6 +584,103 @@ class CellSourceRuntimeTest {
 		coVerify(exactly = 0) { allowance.reserve(SourceKind.CELL, "cell-test", any(), any(), any(), any()) }
 		verify(exactly = 1) { fixture.backend.start(any(), any()) }
 		fixture.runtime.close()
+	}
+
+	@Test
+	fun `retired radio driver cannot consume the live Cell timeout before it settles`() = runTest {
+		ShadowSystemClock.advanceBy(Duration.ofSeconds(300))
+		val active = cellPlan(mode = CellMode.OBSERVE_AND_SPARSE_REFRESH)
+			.copy(minimumRefreshAttemptIntervalMs = 1L)
+		val successorPlan = active.copy(revision = 2L)
+		val initial = registration(active, 1L)
+		val successor = registration(successorPlan, 2L, logicalTrackingId = "cell-next")
+		val startElapsed = android.os.SystemClock.elapsedRealtime()
+		val originalClock = CoalescingSourceWakeupScheduler.clock
+		val telemetry = TrackingCoordinatorTelemetry()
+		val wifiFirings = mutableListOf<Long>()
+		val waits = mutableListOf<Long>()
+		var replaceAfterDelay = false
+		lateinit var scheduler: CoalescingSourceWakeupScheduler
+		val testScope = this
+		scheduler = CoalescingSourceWakeupScheduler(WakeupPlanner(), this, telemetry) { waitMs ->
+			waits += waitMs
+			delay(waitMs)
+			if (replaceAfterDelay && android.os.SystemClock.elapsedRealtime() == startElapsed + 1_000L) {
+				replaceAfterDelay = false
+				// This sibling cancels the resumed driver after delay and before its mutex acquisition.
+				val replacement = testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+					scheduler.schedule(
+						sourceWakeupRequest("wifi", SourceKind.WIFI, startElapsed + 25_000L, 0L),
+					) { wifiFirings += android.os.SystemClock.elapsedRealtime() - startElapsed }
+				}
+				assertTrue(replacement.isCompleted && !replacement.isCancelled)
+			}
+		}
+		val fixture = runtimeFixture(this, active, listOf(initial), wakeups = scheduler)
+		coEvery { fixture.registrations.refreshActiveAuthorization(any(), any(), any(), any(), any(), any()) } returns successor
+		stubRadioRefresh(fixture.backend)
+		val sink = SourceEventSink { SourceAdmissionHandoff.Durable(1L) }
+		try {
+			CoalescingSourceWakeupScheduler.clock = AndroidElapsedRealtimeClock
+			fixture.start(sink)
+			runCurrent()
+			verify(exactly = 1) { fixture.backend.requestRefresh(any()) }
+			assertTrue(fixture.runtime.reconfigure(successorPlan, sink) is SourceApplyResult.Applied)
+			runCurrent()
+			scheduler.schedule(sourceWakeupRequest("wifi", SourceKind.WIFI, startElapsed + 1_000L, 0L)) {
+				error("Retired Wi-Fi action fired")
+			}
+			runCurrent()
+			val beforeReplacement = waits.size
+			replaceAfterDelay = true
+			advanceRadioTimeBy(1_000L)
+			assertFalse(replaceAfterDelay)
+			assertEquals(listOf(19_000L), waits.drop(beforeReplacement))
+			assertRadioTimeoutAndRefresh(fixture.backend, telemetry, wifiFirings)
+		} finally {
+			try {
+				fixture.runtime.close()
+				scheduler.cancel("wifi")
+			} finally {
+				CoalescingSourceWakeupScheduler.clock = originalClock
+			}
+		}
+	}
+
+	private fun stubRadioRefresh(backend: AndroidCellSourceBackend) {
+		every { backend.registeredSubscriptionIds } returns setOf(1)
+		every { backend.requestRefresh(any()) } returnsMany listOf(
+			CellRefreshRequestOutcome.REQUESTED, CellRefreshRequestOutcome.NOT_SUPPORTED,
+		)
+	}
+
+	private fun TestScope.advanceRadioTimeBy(millis: Long) {
+		ShadowSystemClock.advanceBy(Duration.ofMillis(millis))
+		testScheduler.advanceTimeBy(millis)
+		testScheduler.runCurrent()
+	}
+
+	private fun TestScope.assertRadioTimeoutAndRefresh(
+		backend: AndroidCellSourceBackend,
+		telemetry: TrackingCoordinatorTelemetry,
+		wifiFirings: List<Long>,
+	) {
+		assertEquals(1L, telemetry.snapshot().sourceTimerRequestCount)
+
+		advanceRadioTimeBy(18_999L)
+		assertEquals(1L, telemetry.snapshot().sourceTimerRequestCount)
+		advanceRadioTimeBy(1L)
+		assertEquals(2L, telemetry.snapshot().sourceTimerRequestCount)
+		verify(exactly = 1) { backend.requestRefresh(any()) }
+
+		advanceRadioTimeBy(5_000L)
+		assertEquals(listOf(25_000L), wifiFirings)
+		advanceRadioTimeBy(24_999L)
+		verify(exactly = 1) { backend.requestRefresh(any()) }
+		advanceRadioTimeBy(1L)
+		verify(exactly = 2) { backend.requestRefresh(any()) }
+		assertEquals(4L, telemetry.snapshot().sourceTimerRequestCount)
+		assertEquals(4L, telemetry.snapshot().sourceTimerWakeupCount)
 	}
 
 	@Test
@@ -2568,6 +2702,8 @@ class CellSourceRuntimeTest {
 		private val callback: () -> ((CellBackendSnapshot) -> Unit),
 		var state: CellDeviceState,
 	) {
+		val stateReads = AtomicInteger()
+
 		fun emit(snapshot: CellBackendSnapshot) = callback()(snapshot)
 
 		suspend fun quiesce(deadlineOffsetNanos: Long = 1_000_000_000L): SourceStopAck {
@@ -2626,6 +2762,7 @@ class CellSourceRuntimeTest {
 		registrationsToReturn: List<SourceRegistration> = listOf(registration(runtimePlan, 1L)),
 		allowance: RadioActiveRequestAllowance = testRadioActiveRequestAllowance(),
 		registrationDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+		wakeups: CoalescingSourceWakeupScheduler = mockk(relaxed = true),
 	): RuntimeFixture {
 		val registrations = mockk<SourceRegistrationRepository>(relaxed = true)
 		// Most runtime cases isolate owner/timing behavior with a mocked qualification seam.
@@ -2640,7 +2777,6 @@ class CellSourceRuntimeTest {
 		}
 		val backend = mockk<AndroidCellSourceBackend>(relaxed = true)
 		val stateProvider = mockk<AndroidConnectivityDeviceStateProvider>()
-		val wakeups = mockk<CoalescingSourceWakeupScheduler>(relaxed = true)
 		var state = cellState()
 		var callback: ((CellBackendSnapshot) -> Unit)? = null
 		every { stateProvider.cell() } answers { state }
@@ -2672,8 +2808,12 @@ class CellSourceRuntimeTest {
 			runtimePlan,
 			{ requireNotNull(callback) },
 			state,
-		)
-			.also { fixture -> every { stateProvider.cell() } answers { fixture.state } }
+		).also { fixture ->
+			every { stateProvider.cell() } answers {
+				fixture.stateReads.incrementAndGet()
+				fixture.state
+			}
+		}
 	}
 
 	private fun snapshot(providerTimestampNanos: Long) = CellBackendSnapshot(

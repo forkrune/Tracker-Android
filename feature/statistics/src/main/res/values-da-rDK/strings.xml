@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Lagret område</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Opdatering af beholdt tryk...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Delvist tilbageholdt tryk</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Tilgængeligt tilbageholdt tryk</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Opbevaret tryk slettet</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Indholdet tryk kunne ikke kontrolleres</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Tryk ikke tilgængeligt</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Den gemte kildehistorie mislykkedes ved integritetskontrol. Prøv igen, når kilden er tilgængelig.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Det fysiske medlemskab kunne ikke kontrolleres sikkert.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Ingen gemt dækning</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Fuldt tilbageholdt dækning</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Delvist tilbageholdt dækning</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Dækning utilgængelig</string>
     <string name="ski_detail_header">Skisession</string>

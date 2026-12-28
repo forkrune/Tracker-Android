@@ -102,7 +102,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · bereik %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">Verandering %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">Geen bewaarde dekking</string>
-    <string name="dashboard_pressure_coverage_complete">Volledige dekking</string>
     <string name="dashboard_pressure_coverage_partial">Gedeeltelijke dekking</string>
     <string name="dashboard_pressure_coverage_unknown">Dekking niet beschikbaar</string>
     <string name="dashboard_recent_activity_title">Activiteitssessie</string>

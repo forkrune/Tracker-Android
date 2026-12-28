@@ -290,7 +290,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Stored zone</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Updating retained pressure…</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Partial retained pressure</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Retained pressure available</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Retained pressure deleted</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Retained pressure could not be verified</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Pressure unavailable</string>
@@ -303,7 +302,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Retained source history failed integrity checks. Retry after the source is available.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">The physical history membership could not be verified safely.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">No retained coverage</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Complete retained coverage</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Partial retained coverage</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Coverage unavailable</string>
 

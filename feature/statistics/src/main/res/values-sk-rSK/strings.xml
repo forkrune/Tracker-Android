@@ -276,7 +276,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Úložná zóna</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Aktualizácia udržiavaného tlaku...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Částečný zadržiavaný tlak</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Dostupný zadržiavaný tlak</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Udržané tlaky vymazané</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Udržaný tlak nemohol byť overený</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Tlač nie je k dispozícii</string>
@@ -289,7 +288,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Uloženie histórie zdroja zlyhalo pri kontrole integrity. Pokúste sa znova, keď je zdroj k dispozícii.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Členstvo v fyzikálnej histórii nebolo možné bezpečne overiť.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Žiadne uložené pokrytie</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Úplné zachované pokrytie</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Částečné zadržané pokrytie</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Pokrytie nie je dostupné</string>
     <string name="ski_detail_header">Lyžiarska relácia</string>

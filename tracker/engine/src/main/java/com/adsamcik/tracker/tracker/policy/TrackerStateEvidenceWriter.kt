@@ -39,8 +39,13 @@ class RoomTrackerStateEvidenceWriter(
 	) {
 		database.withTransaction {
 			val revisionDao = database.sourceEvidenceStateDao()
-			revisionDao.ensure(SourceEvidenceState())
-			check(revisionDao.incrementRevision(wallTimeMs) == 1) {
+			// The singleton normally survives even a full deletion. Bootstrap only on proven absence.
+			var updated = revisionDao.incrementRevision(wallTimeMs)
+			if (updated == 0 && revisionDao.get() == null) {
+				revisionDao.ensure(SourceEvidenceState())
+				updated = revisionDao.incrementRevision(wallTimeMs)
+			}
+			check(updated == 1) {
 				"Unable to advance source-evidence revision for tracker state"
 			}
 			val revision = requireNotNull(revisionDao.get()).revision

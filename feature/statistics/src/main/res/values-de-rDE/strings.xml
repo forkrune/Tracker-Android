@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Speicherzone</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Aktualisieren Sie den Druck...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Teilweise gehaltener Druck</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Zur Verfügung gehaltener Druck</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Zurückgelassener Druck gelöscht</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Zurückgelassener Druck konnte nicht überprüft werden</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Druck nicht verfügbar</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Die gespeicherte Quellverlaufsergebnis versagte Integritätsprüfung. Versuchen Sie erneut, wenn die Quelle verfügbar ist.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Die Physical History-Mitgliedschaft konnte nicht sicher überprüft werden.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Keine gespeicherte Abdeckung</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Vollständige aufbewahrte Deckung</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Teilweise aufbewahrte Abdeckung</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Abdeckung nicht verfügbar</string>
     <string name="ski_detail_header">Ski-Sitzung</string>

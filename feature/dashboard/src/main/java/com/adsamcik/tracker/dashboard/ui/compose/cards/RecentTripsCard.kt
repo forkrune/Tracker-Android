@@ -44,6 +44,7 @@ import com.adsamcik.tracker.dashboard.data.DashboardRecentHistoryEntry
 import com.adsamcik.tracker.dashboard.data.DashboardRecentHistoryState
 import com.adsamcik.tracker.dashboard.ui.compose.DashboardRadioHistoryFacts
 import com.adsamcik.tracker.dashboard.ui.compose.tracking.labelResource
+import com.adsamcik.tracker.dashboard.ui.compose.tracking.limitationResource
 import com.adsamcik.tracker.dashboard.ui.compose.state.DashboardRadioHistoryValue
 import com.adsamcik.tracker.dashboard.ui.compose.state.toDashboardRadioHistoryValue
 import com.adsamcik.tracker.feature.statistics.api.navigation.SourceHistoryDetailSelection
@@ -58,7 +59,6 @@ import com.adsamcik.tracker.stats.api.repository.ActivityHistoryFragment
 import com.adsamcik.tracker.stats.api.repository.ActivityHistoryOrigin
 import com.adsamcik.tracker.stats.api.repository.HistorySource
 import com.adsamcik.tracker.stats.api.repository.PressureHistory
-import com.adsamcik.tracker.stats.api.repository.PressureHistoryCoverage
 import com.adsamcik.tracker.stats.api.repository.PressureHistoryOrigin
 import com.adsamcik.tracker.stats.api.repository.PressureHistoryPresentationState
 import com.adsamcik.tracker.stats.api.repository.PressureOnlyHistoryEntry
@@ -468,12 +468,14 @@ private fun PressureSummary(pressure: PressureHistory) {
 		style = MaterialTheme.typography.bodySmall,
 		color = MaterialTheme.colorScheme.onSurface,
 	)
+	val change = summary.latestHectopascals - summary.firstHectopascals
+	val limitation = pressure.coverage.limitationResource
 	Text(
-		text = stringResource(
-			R.string.dashboard_recent_pressure_change_and_coverage,
-			summary.latestHectopascals - summary.firstHectopascals,
-			stringResource(pressure.coverage.labelResource),
-		),
+		text = if (limitation == null) {
+			stringResource(R.string.dashboard_live_pressure_change, change)
+		} else {
+			stringResource(R.string.dashboard_recent_pressure_change_and_coverage, change, stringResource(limitation))
+		},
 		style = MaterialTheme.typography.labelSmall,
 		color = MaterialTheme.colorScheme.onSurfaceVariant,
 	)
@@ -490,14 +492,6 @@ private val PressureHistoryPresentationState.labelResource: Int
 			R.string.dashboard_recent_pressure_unverifiable
 		PressureHistoryPresentationState.UNAVAILABLE -> R.string.dashboard_recent_pressure_unavailable
 		PressureHistoryPresentationState.FAILED -> R.string.dashboard_recent_pressure_failed
-	}
-
-private val PressureHistoryCoverage.labelResource: Int
-	get() = when (this) {
-		PressureHistoryCoverage.NONE -> R.string.dashboard_pressure_coverage_none
-		PressureHistoryCoverage.COMPLETE -> R.string.dashboard_pressure_coverage_complete
-		PressureHistoryCoverage.PARTIAL -> R.string.dashboard_pressure_coverage_partial
-		PressureHistoryCoverage.UNKNOWN -> R.string.dashboard_pressure_coverage_unknown
 	}
 
 @Composable
