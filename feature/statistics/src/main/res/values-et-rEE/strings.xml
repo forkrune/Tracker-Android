@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Varustatud tsoon</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Püsiva surve uuendamine...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Osaline säilitatav rõhk</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Püsiva rõhk</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Püsiva surve kustutatakse</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Sissejoonitud rõhk ei suutnud kontrollida</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Surv ei ole saadaval</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Surnuhistori säilitamine ebaõnnestunud terviklikkuse kontrollimine. Proovi uuesti, kui allikas on saadaval.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Füüsikalise ajalugu ei saanud turvaliselt kontrollida.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Salvestatud katvus puudub</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Täielik säilitatav katlus</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Osaline säilitatud katlus</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Katvus pole saadaval</string>
     <string name="ski_detail_header">Suusaseanss</string>

@@ -102,7 +102,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · diapazons %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">Izmaiņa %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">Nav saglabāta pārklājuma</string>
-    <string name="dashboard_pressure_coverage_complete">Pilns pārklājums</string>
     <string name="dashboard_pressure_coverage_partial">Daļējs pārklājums</string>
     <string name="dashboard_pressure_coverage_unknown">Pārklājums nav pieejams</string>
     <string name="dashboard_recent_activity_title">Aktivitāšu sesija</string>

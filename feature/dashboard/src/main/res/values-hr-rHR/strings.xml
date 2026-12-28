@@ -103,7 +103,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · raspon %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">Promjena %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">Nema spremljene pokrivenosti</string>
-    <string name="dashboard_pressure_coverage_complete">Potpuna pokrivenost</string>
     <string name="dashboard_pressure_coverage_partial">Djelomična pokrivenost</string>
     <string name="dashboard_pressure_coverage_unknown">Pokrivenost nije dostupna</string>
     <string name="dashboard_recent_activity_title">Sesija aktivnosti</string>

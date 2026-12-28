@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Съхранявана зона</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Обновляване на задържаното налягане...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Частично задържано налягане</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Налягане, запазено на разположение</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Задръжено налягане изтрито</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Не може да се провери задържаното налягане</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Налягане недостъпно</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Запазената история на източника не е успела да провери целостта. Опитайте отново, след като източникът е наличен.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Физическата история не може да бъде потвърдена безопасно.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Няма запазено покритие</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Попълна запазена покритие</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Частично задържано покритие</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Покритието не е налично</string>
     <string name="ski_detail_header">Ски сесия</string>

@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">存储区</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">更新保持压力...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">部分保留压力</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">可保留的压力</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">保持压力删除</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">无法验证保持压力</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">压力不可使用</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">保存的源历史记录失败了完整性检查.检查源获取后再尝试.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">物理历史成员身份无法安全地验证.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">没有保留的记录范围</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">完全保留的覆盖范围</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">部分保留的覆盖</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">记录范围不可用</string>
     <string name="ski_detail_header">滑雪会话</string>

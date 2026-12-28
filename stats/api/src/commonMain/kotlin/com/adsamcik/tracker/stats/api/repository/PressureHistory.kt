@@ -101,7 +101,10 @@ enum class PressureHistoryPresentationState {
 	FAILED,
 }
 
-/** How much of the requested session interval retained Pressure windows cover. */
+/**
+ * Retained Pressure history classification from the qualified facts and acquisition receipts.
+ * COMPLETE does not establish continuous physical observations or attainment of the selected rate.
+ */
 enum class PressureHistoryCoverage {
 	NONE,
 	COMPLETE,
@@ -169,10 +172,7 @@ enum class PressureSensorAccuracy { UNKNOWN, UNRELIABLE, LOW, MEDIUM, HIGH }
  * boundary.
  */
 enum class PressureWindowClosure { TARGET_ELAPSED, SOURCE_BOUNDARY }
-/**
- * Complete target-window coverage or a partial Pressure aggregation; no missing samples are
- * invented.
- */
+/** Completeness against this window's effective request or a partial Pressure aggregation. */
 enum class PressureWindowQualification { COMPLETE, PARTIAL }
 
 /**
@@ -225,13 +225,16 @@ data class PressureHistoryWindow(
 		require(sourceQualityFlags >= 0L)
 		require(sourceQualityConfidence == null || sourceQualityConfidence in 0f..1f)
 		require(zoneId.isNotBlank()) { "Pressure window requires stored zone authority" }
-		val isComplete = closure == PressureWindowClosure.TARGET_ELAPSED &&
-			sampleCount >= expectedSampleCount
-		require((qualification == PressureWindowQualification.COMPLETE) == isComplete) {
-			"Pressure window qualification must match retained closure and sample coverage"
+		// The source can qualify a full-count window as partial based on observed timing.
+		// Wall-clock bounds in this model cannot reproduce the source's elapsed-time check.
+		if (qualification == PressureWindowQualification.COMPLETE) {
+			require(closure == PressureWindowClosure.TARGET_ELAPSED && sampleCount >= expectedSampleCount) {
+				"Complete Pressure requires a target-closed window with enough observations"
+			}
 		}
 	}
 
+	/** Count relative to the effective request. A full count does not rule out gaps. */
 	val actualToExpectedSampleRatio: Double
 		get() = sampleCount.toDouble() / expectedSampleCount.toDouble()
 

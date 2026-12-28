@@ -8,6 +8,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.unit.dp
 import com.adsamcik.tracker.shared.utils.style.compose.AppTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,6 +22,30 @@ class SpeedSparklineTest {
 
 	@get:Rule
 	val composeRule = createComposeRule()
+
+	@Test
+	fun peakMarkerKeepsFirstTieAndIgnoresUndrawnTail() {
+		val samples = listOf(1f, 4f, 4f, 9f)
+		assertEquals(1, firstSpeedPeakIndex(samples.subList(0, 3)))
+		assertEquals(3, firstSpeedPeakIndex(samples))
+		assertEquals(0, firstSpeedPeakIndex(listOf(-0f, 0f)))
+		assertEquals(-1, firstSpeedPeakIndex(emptyList()))
+	}
+
+	@Test
+	fun peakAtEndUsesAtMostTwoPasses() {
+		var reads = 0
+		val samples = object : AbstractList<Float>() {
+			override val size = 512
+			override fun get(index: Int): Float {
+				reads++
+				return index.toFloat()
+			}
+		}
+
+		assertEquals(samples.lastIndex, firstSpeedPeakIndex(samples))
+		assertTrue("Sample reads = $reads", reads <= 2 * samples.size)
+	}
 
 	@Test
 	fun withEmptyList_rendersPlaceholderWithA11yDescription() {

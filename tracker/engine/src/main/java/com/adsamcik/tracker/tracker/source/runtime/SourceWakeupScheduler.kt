@@ -35,11 +35,19 @@ internal interface SourceWakeupScheduler {
  * provider callbacks define that boundary.
  */
 @Singleton
-internal class CoalescingSourceWakeupScheduler @Inject constructor(
+internal class CoalescingSourceWakeupScheduler(
 	private val planner: WakeupPlanner,
-	@ApplicationScope private val scope: CoroutineScope,
+	private val scope: CoroutineScope,
 	private val telemetry: TrackingCoordinatorTelemetry,
+	private val awaitWakeup: suspend (Long) -> Unit,
 ) : SourceWakeupScheduler {
+	@Inject
+	constructor(
+		planner: WakeupPlanner,
+		@ApplicationScope scope: CoroutineScope,
+		telemetry: TrackingCoordinatorTelemetry,
+	) : this(planner, scope, telemetry, ::delay)
+
 	private val mutex = Mutex()
 	private val tasks = linkedMapOf<String, ScheduledSourceTask>()
 	private var driver: Job? = null
@@ -61,17 +69,25 @@ internal class CoalescingSourceWakeupScheduler @Inject constructor(
 	private fun restartDriverLocked() {
 		driver?.cancel()
 		driver = null
+		if (tasks.isEmpty()) return
 		val next = planner.plan(tasks.values.map(ScheduledSourceTask::request), clock.nowMs()).firstOrNull()
 			?: return
 		driver = scope.launch {
-			delay((next.executeAtElapsedRealtimeMs - clock.nowMs()).coerceAtLeast(0L))
+			awaitWakeup((next.executeAtElapsedRealtimeMs - clock.nowMs()).coerceAtLeast(0L))
 			val due = mutex.withLock {
+				// A retired driver can acquire an uncontended lock after replacement.
+				if (driver !== coroutineContext[Job]) return@launch
 				driver = null
+				val now = clock.nowMs()
 				val planned = planner.plan(
 					tasks.values.map(ScheduledSourceTask::request),
-					clock.nowMs(),
+					now,
 				).firstOrNull()
-				val ready = planned?.requests.orEmpty().mapNotNull { tasks.remove(it.id) }
+				val ready = if (planned != null && planned.executeAtElapsedRealtimeMs <= now) {
+					planned.requests.mapNotNull { tasks.remove(it.id) }
+				} else {
+					emptyList()
+				}
 				restartDriverLocked()
 				ready
 			}

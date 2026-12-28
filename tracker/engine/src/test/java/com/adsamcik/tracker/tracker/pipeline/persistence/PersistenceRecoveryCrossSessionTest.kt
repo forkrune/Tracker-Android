@@ -128,14 +128,17 @@ class PersistenceRecoveryCrossSessionTest {
 	) : PendingSignalClaimDao {
 		private val quarantined = mutableListOf<QuarantinedSignalEntity>()
 
-		override suspend fun selectClaimable(nowMs: Long, limit: Int): List<PendingSignalEntity> =
-			pending.store
+		override suspend fun selectClaimableIds(claimToken: String, nowMs: Long, limit: Int): List<Long> {
+			if (pending.store.any { it.claimToken == claimToken }) return emptyList()
+			return pending.store
 				.filter { row ->
 					val expiresAt = row.claimExpiresAt
 					row.claimToken == null || expiresAt == null || expiresAt <= nowMs
 				}
 				.sortedBy(PendingSignalEntity::id)
 				.take(limit)
+				.map(PendingSignalEntity::id)
+		}
 
 		override suspend fun claimIds(
 			ids: List<Long>,

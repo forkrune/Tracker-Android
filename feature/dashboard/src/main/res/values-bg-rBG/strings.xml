@@ -102,7 +102,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · диапазон %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">Промяна %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">Няма запазено покритие</string>
-    <string name="dashboard_pressure_coverage_complete">Пълно покритие</string>
     <string name="dashboard_pressure_coverage_partial">Частично покритие</string>
     <string name="dashboard_pressure_coverage_unknown">Покритието не е налично</string>
     <string name="dashboard_recent_activity_title">Сесия за активност</string>

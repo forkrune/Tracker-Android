@@ -102,7 +102,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · εύρος %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">Μεταβολή %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">Δεν υπάρχει αποθηκευμένη κάλυψη</string>
-    <string name="dashboard_pressure_coverage_complete">Πλήρης κάλυψη</string>
     <string name="dashboard_pressure_coverage_partial">Μερική κάλυψη</string>
     <string name="dashboard_pressure_coverage_unknown">Η κάλυψη δεν είναι διαθέσιμη</string>
     <string name="dashboard_recent_activity_title">Συνεδρία δραστηριότητας</string>

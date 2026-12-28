@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Bewaargebied</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Het bijwerken van de gedwongen druk...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Deelgehouden druk</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Behoudende druk beschikbaar</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Gehouden druk verwijderd</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Gehouden druk kon niet worden gecontroleerd</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Druk niet beschikbaar</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Het bewaarde brongeschiedenis is niet gelukt bij de integriteitscontroles. Probeer het opnieuw nadat de bron beschikbaar is.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Het lidmaatschap van de fysieke geschiedenis kon niet veilig worden geverifieerd.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Geen bewaarde dekking</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Volledige gedekte dekking</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Deelname aan een gedeeltelijk gehandhaafde dekking</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Dekking niet beschikbaar</string>
     <string name="ski_detail_header">Skisessie</string>

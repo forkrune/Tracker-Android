@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">A tárolt övezet</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">A fenntartott nyomás frissítése...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Részleges megtartott nyomás</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Megtartott nyomás</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Megtartott nyomás törlésre</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">A megtartott nyomás nem ellenőrizhető</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">A nyomás nem áll rendelkezésre</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">A megőrzött forrás-történet meghibásodott az integritási ellenőrzések során. Próbáld meg újra, ha a forrás rendelkezésre áll.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">A fizikai történelem tagságát nem lehetett biztonságosan ellenőrizni.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Nincs megőrzött lefedettség</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Teljes, megtartott fedezet</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Részleges megtartott fedezet</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Lefedettség nem érhető el</string>
     <string name="ski_detail_header">Síelési munkamenet</string>

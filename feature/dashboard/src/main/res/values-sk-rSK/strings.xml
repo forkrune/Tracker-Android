@@ -104,7 +104,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · rozsah %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">Zmena %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">Žiadne uložené pokrytie</string>
-    <string name="dashboard_pressure_coverage_complete">Úplné pokrytie</string>
     <string name="dashboard_pressure_coverage_partial">Čiastočné pokrytie</string>
     <string name="dashboard_pressure_coverage_unknown">Pokrytie nie je dostupné</string>
     <string name="dashboard_recent_activity_title">Relácia aktivity</string>

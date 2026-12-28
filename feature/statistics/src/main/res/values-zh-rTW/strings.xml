@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">存儲區域</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">更新保持壓力的情況...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">部分保持壓力</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">保持可用壓力</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">保持的壓力被取消</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">不能檢查保持壓力</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">沒有壓力</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">保存的源史未能進行完整性檢查.檢查資料源後再嘗試.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">沒有任何證據.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">沒有保留的記錄範圍</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">完全保留的覆蓋</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">部分保留的覆蓋</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">記錄範圍無法使用</string>
     <string name="ski_detail_header">滑雪工作階段</string>

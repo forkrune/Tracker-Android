@@ -304,7 +304,14 @@ interface LocationPurposeDao {
 		ambientOnly: Boolean = false, northE7: Int? = null, southE7: Int? = null, eastE7: Int? = null, westE7: Int? =
             null): List<LocationPathSampleRow>
 
-	/** User data backup; missing historical receipts or grants do not hide saved points. */
+	/**
+	 * User data backup and statistics. Missing historical receipts or grants do not hide saved points.
+	 * Combine range, cursor and retention in each seek to skip old keys before LIMIT. Probe an extra quarter
+	 * page of indexed keys to allow some edits. Only retained, uncorrected rows strictly after the
+	 * lower timestamp certify a bound. Each must occur in the view unless the global fence blocks
+	 * everything. With at least a page of them, no later time can enter this page. Keep all ties,
+	 * the effective view and the original cursor predicate. Otherwise use the requested end.
+	 */
 	@Query("""SELECT location_sample.*, ${LocationFileContinuity.SAVED_ID} AS continuity_id,
 		${LocationFileContinuity.SAVED_SEQUENCE} AS continuity_sequence,
 		NULL AS duplicate_predecessor_id, NULL AS last_duplicate_elapsed_nanos,
@@ -314,7 +321,18 @@ interface LocationPurposeDao {
 		EXISTS (SELECT 1 FROM location_sample_purpose_authority lp WHERE lp.sample_id = location_sample.id
 			AND lp.purpose = 'AMBIENT_PRODUCT') AS has_visible_background_purpose
 		FROM effective_location_sample AS location_sample LEFT JOIN location_accepted_receipt lr ON lr.sample_id = location_sample.id
-		WHERE location_sample.time_ms >= :fromMs AND location_sample.time_ms <= :toMs
+		WHERE location_sample.time_ms >= MAX(:fromMs, COALESCE(:afterTimeMs, :fromMs),
+			COALESCE((SELECT retained_from_ms FROM source_evidence_state WHERE id = 1), :fromMs))
+		AND location_sample.time_ms <= COALESCE((
+			SELECT CASE WHEN COUNT(*) >= :limit THEN MAX(s.time_ms) END FROM (
+				SELECT id, time_ms FROM location_sample
+				WHERE time_ms > MAX(:fromMs, COALESCE(:afterTimeMs, :fromMs),
+					COALESCE((SELECT retained_from_ms FROM source_evidence_state WHERE id = 1), :fromMs))
+				AND time_ms <= :toMs AND :limit > 0
+				ORDER BY time_ms, id LIMIT :limit + :limit / 4
+			) AS s
+			WHERE NOT EXISTS (SELECT 1 FROM location_point_correction c WHERE c.sample_id = s.id)
+		), :toMs)
 		AND (NOT EXISTS (SELECT 1 FROM source_evidence_state e WHERE e.id = 1 AND e.retained_from_ms IS NOT NULL
 			AND location_sample.time_ms < e.retained_from_ms))
 		AND NOT EXISTS (SELECT 1 FROM collected_data_deletion_operation WHERE phase IN

@@ -273,7 +273,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Zona skladištenja</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Ugradnja zadržava pritisak...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Čestinski zadržavani pritisak</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Uloženi pritisak</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Uloženi pritisak izbrisan</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Ne može se provjeriti zadržavanje tlaka</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Pritisak ne dostupan</string>
@@ -286,7 +285,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Čuvena izvorna povijest nije uspjela provjeriti integritet. Pokušajte ponovno nakon što je izvor dostupan.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Članstvo u fizičkoj povijesti nije moglo biti sigurno provjereno.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Nema spremljene pokrivenosti</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Potpuni zadržavajući pokrivenost</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Čestinski zadržani pokrivenost</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Pokrivenost nije dostupna</string>
     <string name="ski_detail_header">Skijaška sesija</string>

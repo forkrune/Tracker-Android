@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Zone de stockage</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Mise à jour de la pression retenue...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Pression partiellement retenue</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Pression retenue disponible</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">La pression retenue supprimée</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">La pression retenue ne peut être vérifiée</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">La pression n\'est pas disponible</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">L\'historique de source conservé a échoué aux vérifications d\'intégrité. Essayez à nouveau une fois que la source est disponible.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">L\'adhésion à l\'historique physique n\'a pas pu être vérifiée en toute sécurité.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Aucune couverture conservée</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Couverture complète conservée</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Couverture retenue partiellement</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Couverture indisponible</string>
     <string name="ski_detail_header">Session de ski</string>

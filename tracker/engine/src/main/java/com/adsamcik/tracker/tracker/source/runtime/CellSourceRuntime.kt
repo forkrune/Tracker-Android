@@ -1196,10 +1196,12 @@ class CellSourceRuntime @Inject internal constructor(
 		suspend fun scheduleRefresh() {
 			val context = currentCallbackContext(activeToken) ?: return
 			updateSessionBudget(context)
-			val state = deviceStateProvider.cell()
-			if (!prerequisiteGate.allows(context.plan) ||
-				!shouldScheduleCellRefresh(context.plan.mode, state.refreshApiAvailable) ||
-				!canRequestRefresh(context) || outstandingRequest != null
+			// A local veto still retires a stale wakeup, without querying Android.
+			val candidate = context.plan.mode == CellMode.OBSERVE_AND_SPARSE_REFRESH &&
+				canRequestRefresh(context) && outstandingRequest == null
+			val state = if (candidate) deviceStateProvider.cell() else null
+			if (state == null || !prerequisiteGate.allows(context.plan) ||
+				!shouldScheduleCellRefresh(context.plan.mode, state.refreshApiAvailable)
 			) {
 				wakeups.cancel(REFRESH_WAKEUP_ID)
 				return

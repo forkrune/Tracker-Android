@@ -102,7 +102,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · medda %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">Bidla %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">Ebda kopertura miżmuma</string>
-    <string name="dashboard_pressure_coverage_complete">Kopertura sħiħa</string>
     <string name="dashboard_pressure_coverage_partial">Kopertura parzjali</string>
     <string name="dashboard_pressure_coverage_unknown">Kopertura mhux disponibbli</string>
     <string name="dashboard_recent_activity_title">Sessjoni tal-attività</string>

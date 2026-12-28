@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">貯蔵区</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">圧力を更新する...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">部分的に保持された圧力</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">保持可能な圧力</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">保持圧は削除</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">維持圧力は確認できませんでした</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">圧力は利用できない</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">保存されたソース履歴は,完整性のチェックに失敗した.ソースが利用可能になった後再試してください.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">物理的な歴史のメンバーは安全で確認できませんでした</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">保存された記録範囲がありません</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">完全な保持対象</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">部分的に保持されたカバー</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">記録範囲を確認できません</string>
     <string name="ski_detail_header">スキーセッション</string>

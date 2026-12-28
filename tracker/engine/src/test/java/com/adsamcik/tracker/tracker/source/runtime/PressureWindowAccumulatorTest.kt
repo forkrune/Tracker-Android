@@ -1,7 +1,15 @@
 package com.adsamcik.tracker.tracker.source.runtime
 
+import com.adsamcik.tracker.tracker.source.coordinator.SourcePlanEnvironment
+import com.adsamcik.tracker.tracker.source.coordinator.adaptiveSourcePlan
+import com.adsamcik.tracker.tracker.source.model.LocationBackend
+import com.adsamcik.tracker.tracker.source.model.PressurePlan
 import com.adsamcik.tracker.tracker.source.model.PressureSensorAccuracy
 import com.adsamcik.tracker.tracker.source.model.PressureWindowClosureKind
+import com.adsamcik.tracker.tracker.source.model.PressureWindowQualification
+import com.adsamcik.tracker.tracker.source.model.SourceDegradedReason
+import com.adsamcik.tracker.tracker.source.model.SourceKind
+import com.adsamcik.tracker.tracker.source.model.expectedPressureSampleCount
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
@@ -11,6 +19,40 @@ import kotlin.test.assertTrue
 import org.junit.Test
 
 class PressureWindowAccumulatorTest {
+	@Test
+	fun `complete clamped windows can miss both selected detail and time between windows`() {
+		val plan = adaptiveSourcePlan(
+			SourceKind.PRESSURE, 5, 1L, SourcePlanEnvironment(LocationBackend.FUSED, false, emptySet()),
+		) as PressurePlan
+		val duration = plan.aggregationWindowMs * 1_000_000L
+		assertEquals(40, expectedPressureSampleCount(duration, plan.hardwareSamplePeriodMicros))
+		val request = plan.toPressureProviderRequest(sensorMinimumDelayMicros = 200_000, fifoMaxEventCount = 0)
+		assertEquals(200_000, request.samplePeriodMicros)
+		assertEquals(0, request.maximumReportLatencyMicros)
+		assertEquals(
+			setOf(SourceDegradedReason.DEMAND_FLOOR_UNSATISFIED, SourceDegradedReason.PROVIDER_UNAVAILABLE),
+			request.degradedReasons,
+		)
+		val accumulator = PressureWindowAccumulator(duration, request.samplePeriodMicros,
+			request.maximumReportLatencyMicros)
+		val period = request.samplePeriodMicros * 1_000L
+		// Two absent slots between windows. Sequence numbers count actual callbacks only.
+		val slots = (1L..10L).toList() + (13L..23L).toList()
+		val windows = slots.mapIndexedNotNull { index, slot ->
+			accumulator.add(1_000f, slot * period, index + 1L, PressureSensorAccuracy.HIGH)
+		}
+		assertEquals(2, windows.size)
+		windows.forEach { window ->
+			assertEquals(10, window.sampleCount)
+			assertEquals(10, window.expectedSampleCount)
+			assertEquals(period, window.maximumInterSampleGapNanos)
+			assertEquals(PressureWindowQualification.COMPLETE, PressureWindowQualification.classify(window))
+		}
+		assertEquals(3L * period, windows.last().windowStartElapsedRealtimeNanos -
+			windows.first().windowEndElapsedRealtimeNanos)
+		assertEquals(21L, assertNotNull(accumulator.drain()).firstProviderSequence)
+	}
+
 	@Test
 	fun `atomic fact checkpoint never encodes the future unadmitted partial`() {
 		val boundary = PressureAccumulatorBoundary(

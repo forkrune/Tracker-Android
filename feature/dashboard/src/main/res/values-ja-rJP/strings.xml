@@ -102,7 +102,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · 範囲 %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">変化 %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">保存された記録範囲がありません</string>
-    <string name="dashboard_pressure_coverage_complete">全範囲を記録</string>
     <string name="dashboard_pressure_coverage_partial">一部の範囲を記録</string>
     <string name="dashboard_pressure_coverage_unknown">記録範囲を確認できません</string>
     <string name="dashboard_recent_activity_title">アクティビティセッション</string>

@@ -103,7 +103,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · diapazonas %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">Pokytis %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">Nėra išsaugotos aprėpties</string>
-    <string name="dashboard_pressure_coverage_complete">Visa aprėptis</string>
     <string name="dashboard_pressure_coverage_partial">Dalinė aprėptis</string>
     <string name="dashboard_pressure_coverage_unknown">Aprėptis nepasiekiama</string>
     <string name="dashboard_recent_activity_title">Veiklos sesija</string>

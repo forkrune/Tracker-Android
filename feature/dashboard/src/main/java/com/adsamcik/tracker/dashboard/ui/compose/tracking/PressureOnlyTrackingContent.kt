@@ -90,7 +90,10 @@ internal fun PressureOnlyTrackingCard(pressure: DashboardLivePressureValue) {
 				fontWeight = FontWeight.Bold,
 				color = MaterialTheme.colorScheme.onPrimaryContainer,
 			)
-			if (metrics == null || pressure !is DashboardLivePressureValue.Materializing) {
+			if (
+				pressure !is DashboardLivePressureValue.Ready &&
+				(metrics == null || pressure !is DashboardLivePressureValue.Materializing)
+			) {
 				Text(
 					text = stringResource(pressure.statusResource),
 					modifier = Modifier.testTag("dashboard_live_pressure_status"),
@@ -150,11 +153,13 @@ private fun PressureDetails(metrics: DashboardLivePressureMetrics) {
 		style = MaterialTheme.typography.bodySmall,
 		color = MaterialTheme.colorScheme.onPrimaryContainer,
 	)
-	Text(
-		text = stringResource(metrics.coverage.labelResource),
-		style = MaterialTheme.typography.bodySmall,
-		color = MaterialTheme.colorScheme.onPrimaryContainer,
-	)
+	metrics.coverage.limitationResource?.let { resource ->
+		Text(
+			text = stringResource(resource),
+			style = MaterialTheme.typography.bodySmall,
+			color = MaterialTheme.colorScheme.onPrimaryContainer,
+		)
+	}
 	Text(
 		text = stringResource(
 			R.string.dashboard_live_pressure_zones,
@@ -205,10 +210,10 @@ private val DashboardLivePressureValue.headerResource: Int
 		statusResource
 	}
 
-private val PressureHistoryCoverage.labelResource: Int
+internal val PressureHistoryCoverage.limitationResource: Int?
 	get() = when (this) {
 		PressureHistoryCoverage.NONE -> R.string.dashboard_pressure_coverage_none
-		PressureHistoryCoverage.COMPLETE -> R.string.dashboard_pressure_coverage_complete
+		PressureHistoryCoverage.COMPLETE -> null
 		PressureHistoryCoverage.PARTIAL -> R.string.dashboard_pressure_coverage_partial
 		PressureHistoryCoverage.UNKNOWN -> R.string.dashboard_pressure_coverage_unknown
 	}

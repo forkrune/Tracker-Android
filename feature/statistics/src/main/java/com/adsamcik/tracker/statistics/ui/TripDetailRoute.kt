@@ -700,10 +700,12 @@ internal fun TripDetailPressureCard(pressure: PressureHistory) {
 				fontWeight = FontWeight.SemiBold,
 				color = MaterialTheme.colorScheme.onSurface,
 			)
-			FactRow(
-				label = stringResource(R.string.trip_detail_pressure_state),
-				value = stringResource(pressure.presentationState.labelResource),
-			)
+			pressure.presentationState.statusResource?.let { resource ->
+				FactRow(
+					label = stringResource(R.string.trip_detail_pressure_state),
+					value = stringResource(resource),
+				)
+			}
 			if (summary != null) {
 				MetricRow(
 					firstLabel = stringResource(R.string.trip_detail_pressure_latest),
@@ -721,10 +723,12 @@ internal fun TripDetailPressureCard(pressure: PressureHistory) {
 					),
 				)
 			}
-			FactRow(
-				label = stringResource(R.string.trip_detail_pressure_coverage),
-				value = stringResource(pressure.coverage.labelResource),
-			)
+			pressure.coverage.limitationResource?.let { resource ->
+				FactRow(
+					label = stringResource(R.string.trip_detail_pressure_coverage),
+					value = stringResource(resource),
+				)
+			}
 			if (summary != null) {
 				FactRow(
 					label = stringResource(R.string.trip_detail_pressure_zones),
@@ -735,22 +739,22 @@ internal fun TripDetailPressureCard(pressure: PressureHistory) {
 	}
 }
 
-private val PressureHistoryPresentationState.labelResource: Int
+private val PressureHistoryPresentationState.statusResource: Int?
 	get() = when (this) {
 		PressureHistoryPresentationState.MATERIALIZING ->
 			R.string.trip_detail_pressure_materializing
 		PressureHistoryPresentationState.PARTIAL -> R.string.trip_detail_pressure_partial
-		PressureHistoryPresentationState.READY -> R.string.trip_detail_pressure_ready
+		PressureHistoryPresentationState.READY -> null
 		PressureHistoryPresentationState.DELETED -> R.string.trip_detail_pressure_deleted
 		PressureHistoryPresentationState.UNVERIFIABLE -> R.string.trip_detail_pressure_unverifiable
 		PressureHistoryPresentationState.UNAVAILABLE -> R.string.trip_detail_pressure_unavailable
 		PressureHistoryPresentationState.FAILED -> R.string.trip_detail_pressure_failed
 	}
 
-private val PressureHistoryCoverage.labelResource: Int
+private val PressureHistoryCoverage.limitationResource: Int?
 	get() = when (this) {
 		PressureHistoryCoverage.NONE -> R.string.trip_detail_pressure_coverage_none
-		PressureHistoryCoverage.COMPLETE -> R.string.trip_detail_pressure_coverage_complete
+		PressureHistoryCoverage.COMPLETE -> null
 		PressureHistoryCoverage.PARTIAL -> R.string.trip_detail_pressure_coverage_partial
 		PressureHistoryCoverage.UNKNOWN -> R.string.trip_detail_pressure_coverage_unknown
 	}

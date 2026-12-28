@@ -102,7 +102,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · 範圍 %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">變化 %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">沒有保留的記錄範圍</string>
-    <string name="dashboard_pressure_coverage_complete">完整記錄範圍</string>
     <string name="dashboard_pressure_coverage_partial">部分記錄範圍</string>
     <string name="dashboard_pressure_coverage_unknown">記錄範圍無法使用</string>
     <string name="dashboard_recent_activity_title">活動工作階段</string>

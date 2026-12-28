@@ -102,7 +102,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · सीमा %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">बदलाव %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">कोई सहेजा गया कवरेज नहीं</string>
-    <string name="dashboard_pressure_coverage_complete">पूरा कवरेज</string>
     <string name="dashboard_pressure_coverage_partial">आंशिक कवरेज</string>
     <string name="dashboard_pressure_coverage_unknown">कवरेज उपलब्ध नहीं है</string>
     <string name="dashboard_recent_activity_title">गतिविधि सत्र</string>

@@ -103,7 +103,6 @@
     <string name="dashboard_recent_pressure_latest_and_range">%1$.1f hPa · interval %2$.1f–%3$.1f hPa</string>
     <string name="dashboard_recent_pressure_change_and_coverage">Schimbare %1$.1f hPa · %2$s</string>
     <string name="dashboard_pressure_coverage_none">Fără acoperire păstrată</string>
-    <string name="dashboard_pressure_coverage_complete">Acoperire completă</string>
     <string name="dashboard_pressure_coverage_partial">Acoperire parțială</string>
     <string name="dashboard_pressure_coverage_unknown">Acoperire indisponibilă</string>
     <string name="dashboard_recent_activity_title">Sesiune de activitate</string>

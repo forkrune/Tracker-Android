@@ -270,7 +270,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Zona di stoccaggio</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Aggiornamento della pressione mantenuta...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Pressione parziale mantenuta</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Pressione mantenuta disponibile</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Pressione mantenuta cancellata</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Non è stato possibile verificare la pressione trattenuta</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Pressione non disponibile</string>
@@ -283,7 +282,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Storia della fonte conservata non è riuscita a verificare l\'integrità. Riprova dopo che la fonte è disponibile.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Non si è potuto verificare in modo sicuro l\'appartenenza alla storia fisica.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Nessuna copertura conservata</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Copertura completa mantenuta</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Copertura parziale mantenuta</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Copertura non disponibile</string>
     <string name="ski_detail_header">Sessione sci</string>

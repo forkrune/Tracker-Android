@@ -276,7 +276,6 @@
     <string name="trip_detail_pressure_zones" tools:ignore="MissingTranslation">Območje skladiščenja</string>
     <string name="trip_detail_pressure_materializing" tools:ignore="MissingTranslation">Posodobitev zadržanega tlaka...</string>
     <string name="trip_detail_pressure_partial" tools:ignore="MissingTranslation">Delno zadržano pritisk</string>
-    <string name="trip_detail_pressure_ready" tools:ignore="MissingTranslation">Dostopni zadrževalni tlak</string>
     <string name="trip_detail_pressure_deleted" tools:ignore="MissingTranslation">Odločeno pritisk</string>
     <string name="trip_detail_pressure_unverifiable" tools:ignore="MissingTranslation">Ne je bilo mogoče preveriti zadržanega tlaka</string>
     <string name="trip_detail_pressure_unavailable" tools:ignore="MissingTranslation">Tlak ni na voljo</string>
@@ -289,7 +288,6 @@
     <string name="trip_detail_source_failure_integrity" tools:ignore="MissingTranslation">Zadržen izvorni zgodovini ni uspelo preveriti integriteto. Poskusite znova, ko je vir na voljo.</string>
     <string name="trip_detail_source_failure_membership" tools:ignore="MissingTranslation">Članstvo v fizični zgodovini ni bilo mogoče varno preveriti.</string>
     <string name="trip_detail_pressure_coverage_none" tools:ignore="MissingTranslation">Ni ohranjene pokritosti</string>
-    <string name="trip_detail_pressure_coverage_complete" tools:ignore="MissingTranslation">Celotna ohranjena pokritost</string>
     <string name="trip_detail_pressure_coverage_partial" tools:ignore="MissingTranslation">Delno zadržana pokritost</string>
     <string name="trip_detail_pressure_coverage_unknown" tools:ignore="MissingTranslation">Pokritost ni na voljo</string>
     <string name="ski_detail_header">Smučarska seja</string>
