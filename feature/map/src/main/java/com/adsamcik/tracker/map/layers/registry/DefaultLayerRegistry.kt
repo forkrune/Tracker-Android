@@ -1,8 +1,6 @@
 package com.adsamcik.tracker.map.layers.registry
 
 import com.adsamcik.tracker.map.data.Bounds
-import com.adsamcik.tracker.shared.base.database.dao.LocationFileContinuity
-import com.adsamcik.tracker.shared.base.database.dao.LocationPathSampleRow
 
 import android.graphics.Color
 import com.adsamcik.tracker.map.viz.RetainedRadioContextLayer
@@ -57,42 +55,7 @@ import com.adsamcik.tracker.map.shared.layers.LayerFactory
 import com.adsamcik.tracker.map.shared.layers.LayerRecipe
 import com.adsamcik.tracker.shared.base.concurrency.DefaultDispatchersProvider
 import com.adsamcik.tracker.shared.base.concurrency.DispatchersProvider
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.withContext
-
-/**
- * Read ordered DAO chunks without ever decoding more than [maxMaterializedRows] objects.
- *
- * Callers advance their keyset cursor inside [fetch]. Sampling happens after collection so the
- * selected first and last rows are retained by [downSampleEvenly].
- */
-internal suspend fun <T> collectBoundedChunks(
-    chunkSize: Int,
-    maxMaterializedRows: Int,
-    fetch: suspend (limit: Int) -> List<T>,
-): List<T> {
-    require(chunkSize > 0) { "chunkSize must be positive" }
-    require(maxMaterializedRows > 0) { "maxMaterializedRows must be positive" }
-    val rows = ArrayList<T>(maxMaterializedRows)
-    while (rows.size < maxMaterializedRows) {
-        val requested = minOf(chunkSize, maxMaterializedRows - rows.size)
-        val chunk = fetch(requested)
-        if (chunk.isEmpty()) break
-        rows.addAll(chunk)
-        if (chunk.size < requested) break
-    }
-    return rows
-}
-
-/** Evenly retain at most [maxPoints] rows, pinning both endpoints. */
-internal fun <T> downSampleEvenly(rows: List<T>, maxPoints: Int): List<T> {
-    require(maxPoints > 0) { "maxPoints must be positive" }
-    if (rows.size <= maxPoints) return rows
-    if (maxPoints == 1) return listOf(rows.first())
-    return List(maxPoints) { index ->
-        rows[((index.toLong() * rows.lastIndex) / (maxPoints - 1)).toInt()]
-    }
-}
 
 /** Registry for map layers: registers layers directly. */
 class DefaultLayerRegistry(
@@ -100,11 +63,7 @@ class DefaultLayerRegistry(
 ) : LayerRegistry {
 
     private companion object {
-        const val LOCATION_PATH_CHUNK_SIZE = 2_000
-        const val LOCATION_PATH_MAX_PRE_POINTS = 30_000
-        const val LOCATION_PATH_MAX_MATERIALIZED_POINTS = LOCATION_PATH_MAX_PRE_POINTS * 2
         const val DEFAULT_LOCATION_RANGE_MS = 30L * 24 * 60 * 60 * 1_000
-        const val E7 = 10_000_000.0
     }
 
     /**
@@ -415,47 +374,7 @@ class DefaultLayerRegistry(
                                         val now = System.currentTimeMillis()
                                         val from = if (range.isEmpty()) now - DEFAULT_LOCATION_RANGE_MS else range.first
                                         val to = if (range.isEmpty()) now else range.last
-                                        var afterTime: Long? = null
-                                        var afterId: Long? = null
-                                        val rows =
-                                            collectBoundedChunks(
-                                                LOCATION_PATH_CHUNK_SIZE, LOCATION_PATH_MAX_MATERIALIZED_POINTS
-                                            ) { limit ->
-                                            dao.visiblePathChunk(from, to, afterTime, afterId, limit,
-                                                northE7 =
-                                                    bounds?.north?.times(E7)?.toInt(),
-                                                southE7 = bounds?.south?.times(E7)?.toInt(),
-                                                eastE7 =
-                                                    bounds?.east?.times(E7)?.toInt(),
-                                                westE7 = bounds?.west?.times(E7)?.toInt()
-                                            ).also { page ->
-                                                page.lastOrNull()?.sample?.let {
-                                                    afterTime = it.timeMs;
-                                                    afterId = it.id
-                                                }
-                                            }
-                                        }
-                                        val segments = mutableListOf<MutableList<LatLngModel>>()
-                                        var previous: LocationPathSampleRow? = null
-                                        rows.forEach { row ->
-                                            val sample = row.sample
-                                            val lat = sample.latE7?.div(1e7)
-                                            val lon = sample.lonE7?.div(1e7)
-                                            val old = previous
-                                            val native = old?.continuityId != null || row.continuityId != null
-                                            val continuous = old != null && (!native ||
-                                                (LocationFileContinuity.samePath(
-                                                    old.continuityId, old.sample.clockDomainId,
-                                                    row.continuityId, sample.clockDomainId) &&
-                                                    old.continuitySequence != null &&
-                                                    row.continuitySequence == old.continuitySequence?.plus(1) &&
-                                                    row.hasContinuousPathTime(old)))
-                                            if (lat == null || lon == null) { previous = null; return@forEach }
-                                            if (!continuous || segments.isEmpty()) segments.add(mutableListOf())
-                                            segments.last().add(LatLngModel(lat, lon))
-                                            previous = row
-                                        }
-                                        segments
+                                        readMapHistory(from..to, bounds, fetch = dao::mapPathPage)
                                     }
                                 },
                                 perf = PerformanceManager()
@@ -773,16 +692,3 @@ class DefaultLayerRegistry(
 
     override fun getAllLayers(): List<LayerDescriptor> = cachedLayers
 }
-
-private const val MAX_CONNECTED_LOCATION_GAP_MS = 120_000L
-
-/** Imported route continuity uses measured UTC time, never a fabricated native elapsed clock. */
-private fun LocationPathSampleRow.hasContinuousPathTime(old: LocationPathSampleRow): Boolean =
-    if (LocationFileContinuity.isImported(continuityId) || LocationFileContinuity.isImported(old.continuityId)) {
-        sample.timeMs > old.sample.timeMs && sample.timeMs - old.sample.timeMs <= MAX_CONNECTED_LOCATION_GAP_MS
-    } else {
-        sample.clockDomainId == old.sample.clockDomainId &&
-            sample.elapsedRealtimeNanos > old.sample.elapsedRealtimeNanos &&
-            sample.elapsedRealtimeNanos - old.sample.elapsedRealtimeNanos <=
-            TimeUnit.MILLISECONDS.toNanos(MAX_CONNECTED_LOCATION_GAP_MS)
-    }

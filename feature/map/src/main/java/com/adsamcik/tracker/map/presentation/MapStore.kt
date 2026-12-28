@@ -880,6 +880,7 @@ class MapStore @Inject constructor(
     }
 
     private fun isBoundsSensitiveLayer(layerId: String): Boolean = layerId in setOf(
+        "location_polyline",
         "location_heatmap",
         "cell_heatmap",
         "signal_coverage",

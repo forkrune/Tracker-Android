@@ -109,6 +109,22 @@ class LocationSampleDaoTest {
 	} }
 
 	@Test
+	fun `map pages honor inclusive dates and tie keys and keep gap markers`() { runTest {
+		dao.insert(createSample(timeMs = 999L))
+		val first = dao.insert(createSample(timeMs = 1000L))
+		val second = dao.insert(createSample(timeMs = 1000L, latE7 = null, lonE7 = null))
+		val last = dao.insert(createSample(timeMs = 2000L))
+		dao.insert(createSample(timeMs = 2001L))
+		val purpose = database.locationPurposeDao()
+		val key = purpose.mapPathPage(1000L, 2000L, null, 1).single()
+		key.id shouldBe first
+		val page = purpose.mapPathPage(key.timeMs, 2000L, key.id, 2)
+		page.map { it.id } shouldBe listOf(second, last)
+		page.first().latE7.shouldBeNull()
+		purpose.mapPathPage(2000L, 2000L, last, 1).shouldBeEmpty()
+	} }
+
+	@Test
 	fun `getChunkBetweenOrdered returns stable ordered windows`() { runTest {
 		dao.insert(createSample(timeMs = 1000L, latE7 = 500_000_000, lonE7 = 140_000_000))
 		dao.insert(createSample(timeMs = 1000L, latE7 = 500_000_001, lonE7 = 140_000_001))
