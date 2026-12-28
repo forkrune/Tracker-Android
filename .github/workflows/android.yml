@@ -11,17 +11,19 @@ concurrency:
 jobs:
   source_hygiene:
     name: Source hygiene
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","azure","android","tracker-android"]') }}
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Check unused string resources
         run: python3 tools/check_unused_string_resources.py
+      - name: Test CI resource controls
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
 
   locale_hygiene:
     name: Locale hygiene
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","azure","android","tracker-android"]') }}
     permissions:
       contents: read
     steps:
@@ -62,7 +64,7 @@ jobs:
 
   quality_gates:
     name: Repository quality gates
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","azure","android","tracker-android"]') }}
     permissions:
       contents: read
       packages: read
@@ -76,10 +78,14 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
       - name: Setup Android SDK
+        if: runner.environment != 'self-hosted'
         uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4.0.1
         with:
           cmdline-tools-version: 14742923
           packages: ''
+      - name: Use read-only Android SDK
+        if: runner.environment == 'self-hosted'
+        run: python3 .github/scripts/ci_resources.py sdk 37
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
         with:
@@ -92,7 +98,7 @@ jobs:
         run: |
           set -o pipefail
           report="$(mktemp)"
-          ./gradlew :app:dependencyInsight \
+          python3 .github/scripts/ci_resources.py gradle :app:dependencyInsight \
             --configuration debugRuntimeClasspath \
             --dependency io.github.tracebox:tracebox \
             --refresh-dependencies \
@@ -107,7 +113,10 @@ jobs:
           fi
       - name: Run repository quality gates
         id: quality_gates
-        run: ./gradlew ciCheck --continue --no-daemon --stacktrace --console=plain --max-workers=1 -Dorg.gradle.jvmargs=-Xmx5g -Pkotlin.compiler.execution.strategy=in-process
+        run: python3 .github/scripts/ci_resources.py gradle ciCheck --continue --no-daemon --stacktrace --console=plain
+      - name: Record final memory evidence
+        if: always()
+        run: python3 .github/scripts/ci_resources.py memory
       - name: Verify unit-test report classes
         if: ${{ !cancelled() && steps.quality_gates.outcome == 'success' }}
         run: |
@@ -142,7 +151,7 @@ jobs:
 
   build_validation:
     name: Validate release bundle evidence
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","azure","android","tracker-android"]') }}
     permissions:
       contents: read
       packages: read
@@ -156,10 +165,14 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
       - name: Setup Android SDK
+        if: runner.environment != 'self-hosted'
         uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4.0.1
         with:
           cmdline-tools-version: 14742923
           packages: 'ndk;28.2.13676358' # AGP NDK for release native symbols
+      - name: Use read-only Android SDK
+        if: runner.environment == 'self-hosted'
+        run: python3 .github/scripts/ci_resources.py sdk 37 '' 28.2.13676358
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
         with:
@@ -171,7 +184,10 @@ jobs:
       - name: Run non-deploying release validation
         id: release_validation
         if: ${{ !cancelled() }}
-        run: ./gradlew releaseValidation --no-configuration-cache --no-daemon --stacktrace --console=plain
+        run: python3 .github/scripts/ci_resources.py gradle releaseValidation --no-configuration-cache --no-daemon --stacktrace --console=plain
+      - name: Record final memory evidence
+        if: always()
+        run: python3 .github/scripts/ci_resources.py memory
       # Keep verification mandatory on every push and PR. Retention is opt-in for one tag and commit.
       - name: Check release artifact approval
         id: release_approval
@@ -211,7 +227,7 @@ jobs:
       - locale_hygiene
       - quality_gates
       - build_validation
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","azure","android","tracker-android"]') }}
     permissions:
       contents: read
     steps:
