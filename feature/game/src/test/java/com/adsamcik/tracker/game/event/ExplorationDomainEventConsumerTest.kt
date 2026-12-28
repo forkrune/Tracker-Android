@@ -51,7 +51,7 @@ class ExplorationDomainEventConsumerTest {
 	fun setUp() {
 		context = ApplicationProvider.getApplicationContext()
 		database = AppDatabase.testDatabase(context)
-		repository = DefaultDomainEventRepository(database.domainEventDao())
+		repository = DefaultDomainEventRepository(database)
 		dirtyTracker = mockk(relaxed = true)
 		trackingStartupGate = SerializedTestTrackingStartupGate()
 

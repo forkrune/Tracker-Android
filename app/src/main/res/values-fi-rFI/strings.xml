@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">Näytä vain valittu</string>
     <string name="tracking_preset_customized_summary">Olet hienosäätänyt seurantaa. Palauta esiasetus valitsemalla yläpuolelta.</string>
     <string name="settings_tracking_section_start_stop">Automaattinen seuranta</string>
-    <string name="settings_tracking_section_battery_detail">Jäljittämislaatu</string>
     <string name="settings_tracking_section_data_collected">Kerättyjä tietoja</string>
     <string name="settings_tracking_section_detail">Sijainnin keräys</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Ulkopuhelut (valinnainen)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">Lähistöllä sijaitseva torni</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Tekninen tila</string>
-    <string name="settings_technical_status_summary">Akkusarviointi, sallit ja keräysasema.</string>
     <string name="settings_technical_status_attention">Joillakin keräyslähteillä on oltava huomio. Avaan yksityiskohtia varten.</string>
     <string name="settings_simple_source_controls_title">Käytä yksinkertaisia ohjauksia</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Avatkaa akkuoptimointiasetukset</string>
     <string name="settings_tracebox_title">Kaatumisdiagnostiikka</string>
     <string name="settings_tracebox_root_summary">Paikallinen kaatumis-, ANR- ja rakenteellinen diagnostiikka</string>
-    <string name="settings_tracking_changes_apply_live">Muutokset päivittävät käynnissä olevan seurannan</string>
     <string name="settings_balance_title">Virta ja yksityiskohdat</string>
-    <string name="settings_balance_custom">Mukautetut asetukset · Valitse tasapaino</string>
-    <string name="settings_balance_value">Tasapaino: %1$s</string>
-    <string name="settings_balance_inherit_value">Yksityiskohdat · Yleinen tasapaino: %1$s</string>
-    <string name="settings_balance_inherit">Käytä yleistä tasapainoa</string>
-    <string name="settings_balance_summary">Valitse valitsemiesi lähteiden tavallinen laatu. Aktiiviset istunnot suosivat osallistuvien lähteiden yksityiskohtia. Tasapainon valinta korvaa aiemmat keräystiheydet; lähdevalinnat, taustakeräyksen suostumus ja tarkkuussuodattimet säilyvät.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Jatka seurantaa</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">En voinut jatkaa jäljittämistä. Yritä uudestaan.</string>
 </resources>

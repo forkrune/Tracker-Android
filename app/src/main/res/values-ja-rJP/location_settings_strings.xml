@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">位置情報へのアクセスを許可</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">アダプティブ 場所詳細を選択</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">場所詳細: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">位置力と詳細</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">適応可能な位置を採用するレベルを選択します.バランスの取れたのはデフォルトで ライブセッションは 詳細を好みますAndroidとあなたのアクセスが結果を制限することができます.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">エネルギー第一</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">優位権</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">バランス</string>

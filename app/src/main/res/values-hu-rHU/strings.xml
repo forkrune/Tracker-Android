@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">Csak kiválasztott megjelenítés</string>
     <string name="tracking_preset_customized_summary">Finomhangolta a nyomkövetést. A visszaállításhoz válasszon fent egy előbeállítást.</string>
     <string name="settings_tracking_section_start_stop">Automatikus nyomon követés</string>
-    <string name="settings_tracking_section_battery_detail">A nyomon követés minősége</string>
     <string name="settings_tracking_section_data_collected">A gyűjtött adatok</string>
     <string name="settings_tracking_section_detail">Helyadatgyűjtés</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Külföldi utazások (opcionális)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">Közel a torony körülménye</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Technikai állapot</string>
-    <string name="settings_technical_status_summary">A akkumulátor becslése, engedélyek és gyűjtési állapot.</string>
     <string name="settings_technical_status_attention">Egyes gyűjtőforrásokra figyelmet kell fordítanunk. Nyissa meg a részleteket.</string>
     <string name="settings_simple_source_controls_title">Használjon egyszerű vezérlőt</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Nyissa ki az akkumulátor optimalizációs beállításait</string>
     <string name="settings_tracebox_title">Összeomlási diagnosztika</string>
     <string name="settings_tracebox_root_summary">Helyi összeomlási, ANR- és szerkezeti diagnosztika</string>
-    <string name="settings_tracking_changes_apply_live">A változások frissítik a jelenlegi követést</string>
     <string name="settings_balance_title">Energia és részletesség</string>
-    <string name="settings_balance_custom">Egyéni beállítások · Egyensúly választása</string>
-    <string name="settings_balance_value">Egyensúly: %1$s</string>
-    <string name="settings_balance_inherit_value">Részletek · Általános egyensúly: %1$s</string>
-    <string name="settings_balance_inherit">Általános egyensúly használata</string>
-    <string name="settings_balance_summary">Válassza ki a kijelölt források szokásos minőségét. Az aktív munkamenetek a részt vevő források részletességét részesítik előnyben. Az egyensúly kiválasztása lecseréli a korábbi gyűjtési gyakoriságokat; a forrásválasztások, a háttérgyűjtéshez adott hozzájárulás és a pontossági szűrők megmaradnak.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Követés folytatása</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Nem tudtam folytatni a nyomon követést. Próbáld meg újra!</string>
 </resources>

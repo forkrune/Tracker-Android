@@ -232,7 +232,6 @@
     <string name="tracking_preset_done">Află doar selectate</string>
     <string name="tracking_preset_customized_summary">Ai reglat fin urmărirea. Alege un profil de mai sus pentru a reseta.</string>
     <string name="settings_tracking_section_start_stop">Urmărire automată</string>
-    <string name="settings_tracking_section_battery_detail">Calitate de urmărire</string>
     <string name="settings_tracking_section_data_collected">Datele colectate</string>
     <string name="settings_tracking_section_detail">Colectarea locației</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Călătoriile în afara zonei (opționale)</string>
@@ -295,7 +294,6 @@
     <string name="settings_cell_source_compact">Contextul turnului din apropiere</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Statut tehnic</string>
-    <string name="settings_technical_status_summary">Bateria estimată, permisiuni și statutul de colectare.</string>
     <string name="settings_technical_status_attention">Unele surse de colectare au nevoie de atenţie. Deschis pentru detalii.</string>
     <string name="settings_simple_source_controls_title">Utilizaţi comenzi simple</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -434,13 +432,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Deschide setările de optimizare a bateriei</string>
     <string name="settings_tracebox_title">Diagnosticare a blocărilor</string>
     <string name="settings_tracebox_root_summary">Diagnosticare locală pentru blocări, ANR și structură</string>
-    <string name="settings_tracking_changes_apply_live">Modificările actualizează urmărirea curentă</string>
     <string name="settings_balance_title">Energie și detalii</string>
-    <string name="settings_balance_custom">Setări personalizate · Alege echilibrul</string>
-    <string name="settings_balance_value">Echilibru: %1$s</string>
-    <string name="settings_balance_inherit_value">Detalii · Echilibru general: %1$s</string>
-    <string name="settings_balance_inherit">Folosește echilibrul general</string>
-    <string name="settings_balance_summary">Alegeți calitatea obișnuită pentru sursele selectate. Sesiunile active favorizează detaliile surselor participante. Alegerea unui echilibru înlocuiește frecvențele de colectare vechi; sursele alese, consimțământul pentru fundal și filtrele de precizie rămân salvate.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Reia urmărirea</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Nu am putut reia urmărirea. Încearcă din nou.</string>
 </resources>

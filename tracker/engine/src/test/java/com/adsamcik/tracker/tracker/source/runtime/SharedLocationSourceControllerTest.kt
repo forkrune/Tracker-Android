@@ -45,6 +45,7 @@ class SharedLocationSourceControllerTest {
 		)
 		every { sinkFactory.unbound } returns sink
 		every { physical.prepareUiLease() } returns Unit
+		every { physical.finishDurableUiReplay() } returns Unit
 		every { physical.failUiLeases() } returns Unit
 		coEvery { physical.shutdownIfOwned(any(), any()) } returns OwnedSourceShutdown.NotOwned
 		coEvery { broker.authorizationDemands(SourceKind.LOCATION) } answers { demands }
@@ -55,6 +56,32 @@ class SharedLocationSourceControllerTest {
 			))
 		}
 		return SharedLocationSourceController(physical, broker, sinkFactory)
+	}
+
+	@Test
+	fun `releasing precise game lease restores balanced map and independent minima`() = runTest {
+		val subject = subject()
+		val plans = mutableListOf<LocationPlan>()
+		coEvery { physical.applyUiOnly(any()) } answers {
+			plans += firstArg<LocationPlan>()
+			true
+		}
+		coEvery { physical.closeShared() } returns completeAck()
+		val map = requireNotNull(subject.acquireUiLease(UiLocationRequest("map", 2_000L, 200L, 5f, highAccuracy = false)))
+		val game = requireNotNull(subject.acquireUiLease(UiLocationRequest("game", 1_000L, 500L, 2f, highAccuracy = true)))
+		subject.releaseUiLease(game)
+		subject.releaseUiLease(map)
+		assertEquals(3, plans.size)
+		assertEquals(LocationPlan(
+			revision = 0L, backend = LocationBackend.FUSED, mode = LocationMode.BALANCED,
+			requestedIntervalMs = 2_000L, minimumUpdateIntervalMs = 200L, minimumDisplacementMeters = 5f,
+			maximumBatchDelayMs = 0L, preciseLocationAvailable = false,
+		), plans.first())
+		assertEquals(plans.first().copy(mode = LocationMode.HIGH_ACCURACY, requestedIntervalMs = 1_000L,
+			minimumDisplacementMeters = 2f, preciseLocationAvailable = true), plans[1])
+		assertEquals(plans.first(), plans.last())
+		coVerify(exactly = 1) { physical.closeShared() }
+		coVerify(exactly = 0) { physical.refreshShared(any(), any(), any(), any()) }
 	}
 
 	@Test

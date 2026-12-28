@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Dettaglio della registrazione</string>
+    <string name="fidelity_sources">Per fonte</string>
+    <string name="fidelity_overview">Panoramica</string>
+    <string name="fidelity_main">Modifiche principali</string>
+    <string name="fidelity_detailed">Dettagliato</string>
+    <string name="fidelity_finest">Massimo dettaglio</string>
+    <string name="fidelity_passive">Ricevi le modifiche</string>
+    <string name="fidelity_regular">Controlli occasionali</string>
+    <string name="fidelity_frequent">Controlli più frequenti</string>
+    <string name="fidelity_inherit">Usa valore predefinito</string>
+    <string name="fidelity_when_enabled">Quando attivo</string>
+    <string name="fidelity_preview">Richieste salvate · solo anteprima</string>
+    <string name="fidelity_limited">Possibili limitazioni</string>
+    <string name="fidelity_unavailable">Non disponibile</string>
+    <string name="fidelity_saving">Salvataggio…</string>
+    <string name="fidelity_adopt">Sostituisce gli intervalli personalizzati. Fonti, accesso, impostazioni specifiche e filtri di precisione restano invariati.</string>
+    <string name="fidelity_hint">Durante un tragitto le prime tre opzioni possono salire a «%1$s».</string>
+    <string name="fidelity_steps">Preferenza per gli aggiornamenti dei passi. Il conteggio resta invariato.</string>
+    <string name="fidelity_first_steps">Il cambio può rendere più frequenti gli aggiornamenti dei passi.</string>
+    <string name="fidelity_radio">In viaggio sono possibili controlli aggiuntivi anche se si ricevono le modifiche.</string>
+    <string name="fidelity_spacing">Sostituisce gli intervalli personalizzati di tempo e distanza sul percorso. Accesso e limiti di precisione restano invariati.</string>
+    <string name="fidelity_direct">Contapassi diretto</string>
+    <string name="fidelity_efficient">Meno frequente</string>
+    <string name="fidelity_responsive">Risposta rapida</string>
+</resources>

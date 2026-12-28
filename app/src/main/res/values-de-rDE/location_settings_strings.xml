@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Standortzugriff erlauben</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Wählen Sie adaptive Standort Details</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Standort: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Standortleistung und Detail</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Wählen Sie eine Ebene, um adaptive Lage zu übernehmen. Ausgeglichen ist die Standard-Sitzung; Live-Sitzungen bevorzugen mehr Details. Android und Ihr Zugriff kann das Ergebnis einschränken.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Macht zuerst</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Gefälligkeitsmacht</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Ausgewogen</string>

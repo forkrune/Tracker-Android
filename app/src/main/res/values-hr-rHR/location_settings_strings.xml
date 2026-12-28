@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Dopusti pristup lokaciji</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Izaberite adaptivne lokacije</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Podaci o lokaciji: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Sposobnost lokacije i detalje</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Izaberite razinu za prilagođivanje lokacije. Izravno je podrazumevano; uživo sesije vole više detalja. Android i vaš pristup može ograničiti rezultat.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Napredna energija</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Slobodna sila</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Uravnoteženo</string>

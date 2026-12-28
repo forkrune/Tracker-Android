@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">Afficher uniquement sélectionné</string>
     <string name="tracking_preset_customized_summary">Vous avez affiné le suivi. Choisissez un préréglage ci-dessus pour réinitialiser.</string>
     <string name="settings_tracking_section_start_stop">Traçage automatique</string>
-    <string name="settings_tracking_section_battery_detail">Qualité du suivi</string>
     <string name="settings_tracking_section_data_collected">Données recueillies</string>
     <string name="settings_tracking_section_detail">Collecte de localisation</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Voyage à l\'extérieur (facultatif)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">Context de la tour voisine</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Statut technique</string>
-    <string name="settings_technical_status_summary">L\'estimation de la batterie, les autorisations et l\'état de la collecte.</string>
     <string name="settings_technical_status_attention">Certaines sources de collecte ont besoin d\'attention. Ouvre pour les détails.</string>
     <string name="settings_simple_source_controls_title">Utilisez des commandes simples</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Paramètres d\' optimisation de la batterie ouverte</string>
     <string name="settings_tracebox_title">Diagnostics de plantage</string>
     <string name="settings_tracebox_root_summary">Diagnostics locaux de plantage, d’ANR et de structure</string>
-    <string name="settings_tracking_changes_apply_live">Les changements actualisent le suivi en cours</string>
     <string name="settings_balance_title">Énergie et détails</string>
-    <string name="settings_balance_custom">Réglages personnalisés · Choisir l\'équilibre</string>
-    <string name="settings_balance_value">Équilibre : %1$s</string>
-    <string name="settings_balance_inherit_value">Détails · Équilibre général : %1$s</string>
-    <string name="settings_balance_inherit">Utiliser l\'équilibre général</string>
-    <string name="settings_balance_summary">Choisissez la qualité habituelle des sources sélectionnées. Les sessions actives privilégient les détails des sources participantes. Choisir un équilibre remplace les anciennes fréquences de collecte ; les sources choisies, le consentement en arrière-plan et les filtres de précision restent enregistrés.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Reprendre le suivi</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Je n\'ai pas pu reprendre le suivi. Essayez encore.</string>
 </resources>

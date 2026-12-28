@@ -114,6 +114,11 @@ class RoomStepsNumericSummaryRepositoryRoomTest {
 				})
 			})
 		val display = pendingProvider.readDisplay(request(lastEpochDay = DAY + 6L)) as StepsDailyDisplay.Snapshot
+		val stamped = requireNotNull(display.history)
+		val authority = requireNotNull(database.sourceEvidenceStateDao().get())
+		stamped.epoch shouldBe authority.collectedDataEpoch
+		stamped.retainedFromMs shouldBe authority.retainedFromMs
+		stamped.revision shouldBe display.sourceEvidenceRevision
 		display.days.map { it.value } shouldBe List(7) {
 			StepsDailyDisplayValue.Unavailable(StepsNumericUnverifiableReason.NOT_CAPTURED,
 				setOf(AmbientStepsHistoryCause.MATERIALIZING))

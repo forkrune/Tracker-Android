@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Dovoli dostop do lokacije</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Izberite prilagojeno Podrobnost lokacije</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Podrobnost lokacije: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Moč lokacije in podrobnosti</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Izberite raven za prilagodljivo lokacijo. Izravnava je privzeta; živa sevanja raje podrobneje. Android in vaš dostop lahko omeji rezultat.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Najprej moč.</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Slabo moč.</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Uravnoteženo</string>

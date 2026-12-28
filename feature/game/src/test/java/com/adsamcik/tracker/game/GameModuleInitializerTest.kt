@@ -5,9 +5,7 @@ import com.adsamcik.tracker.game.event.GameDomainEventConsumer
 import com.adsamcik.tracker.shared.base.startup.TrackingStartupGate
 import com.adsamcik.tracker.shared.base.startup.TrackingStartupResult
 import com.adsamcik.tracker.shared.base.startup.TrackingStartupStage
-import com.adsamcik.tracker.stats.api.event.DomainEvent
 import com.adsamcik.tracker.stats.api.repository.DomainEventRepository
-import com.adsamcik.tracker.stats.api.value.EpochMs
 import com.adsamcik.tracker.testing.TestDispatchersProvider
 import io.mockk.coEvery
 import io.mockk.every
@@ -26,13 +24,13 @@ class GameModuleInitializerTest {
 	fun `new event emission does not cancel accepted consumer handoff`() = runTest {
 		val consumer = mockk<GameDomainEventConsumer>()
 		val explorationConsumer = mockk<ExplorationDomainEventConsumer>()
-		val events = MutableSharedFlow<List<DomainEvent>>(extraBufferCapacity = 1)
+		val events = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 		val repository = mockk<DomainEventRepository>()
 		val gate = mockk<TrackingStartupGate>()
 		val releaseHandoff = CompletableDeferred<Unit>()
 		val completed = mutableListOf<String>()
 		var drains = 0
-		every { repository.observeEvents(EpochMs(0L)) } returns events
+		every { repository.observeEventChanges() } returns events
 		every { gate.currentGeneration } returns 1L
 		every { gate.runtimeReadyChanges } returns kotlinx.coroutines.flow.flowOf(Unit)
 		coEvery { gate.reconcile(any()) } returns TrackingStartupResult.Blocked(
@@ -64,9 +62,9 @@ class GameModuleInitializerTest {
             achievementScheduler = mockk(relaxed = true),
 		).initialize()
 		runCurrent()
-		events.emit(emptyList())
+		events.emit(Unit)
 		runCurrent()
-		events.emit(emptyList())
+		events.emit(Unit)
 		runCurrent()
 		assertEquals(listOf("game-1", "exploration-1"), completed)
 

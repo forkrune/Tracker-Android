@@ -9,8 +9,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.test.performScrollToKey
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.test.core.app.ApplicationProvider
+import com.adsamcik.tracker.shared.base.database.AppDatabase
+import com.adsamcik.tracker.shared.base.database.data.SessionSegment
+import com.adsamcik.tracker.shared.base.mapper.toModel
+import com.adsamcik.tracker.statistics.presenter.TripScroll
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.map
+import com.adsamcik.tracker.statistics.presenter.StatsRow
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -44,7 +59,30 @@ import com.adsamcik.tracker.stats.api.repository.StepsNumericUnverifiableReason
 import com.adsamcik.tracker.statistics.fragment.AppendUiState
 import com.adsamcik.tracker.statistics.fragment.RefreshUiState
 import com.adsamcik.tracker.statistics.fragment.StatsScreen
-import com.adsamcik.tracker.statistics.fragment.collectWeeklyStepsSummaryWhenVisible
+import com.adsamcik.tracker.statistics.fragment.StatsRoute
+import com.adsamcik.tracker.statistics.fragment.stepsSelection
+import com.adsamcik.tracker.statistics.presenter.StatsPresenterViewModel
+import com.adsamcik.tracker.shared.preferences.lifecycle.CollectedDataLifecycleStore
+import com.adsamcik.tracker.shared.preferences.lifecycle.CollectedDataLifecycleSnapshot
+import com.adsamcik.tracker.shared.preferences.tracking.TrackingParamsState
+import com.adsamcik.tracker.stats.api.repository.ChartHistory
+import com.adsamcik.tracker.stats.api.repository.DailyChartWindow
+import com.adsamcik.tracker.stats.api.repository.DailySummaryRepository
+import com.adsamcik.tracker.stats.api.repository.StepsNumericSummaryRepository
+import com.adsamcik.tracker.stats.api.repository.TripPresentationRepository
+import androidx.paging.PagingSource
+import androidx.paging.PagingState
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.SavedStateHandle
+import io.mockk.mockk
+import io.mockk.every
+import io.mockk.coEvery
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.CompletableDeferred
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
+import kotlinx.coroutines.runBlocking
+import com.adsamcik.tracker.statistics.presenter.StructuralStatus
 import com.adsamcik.tracker.statistics.viewmodel.DayBar
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -160,7 +198,7 @@ class StatsScreenComposeTest {
 		composeTestRule.onNodeWithContentDescription("Yesterday, 8").assertIsDisplayed()
 		composeTestRule.onNodeWithContentDescription("Today, Unavailable").assertIsDisplayed()
 		composeTestRule.onNode(hasText("8 recorded") and hasAnyAncestor(hasTestTag("stats_summary_steps"))).assertIsDisplayed()
-		composeTestRule.onNode(hasText("N/A") and hasAnyAncestor(hasTestTag("stats_summary_active_days"))).assertIsDisplayed()
+		composeTestRule.onNode(hasText("≥ 1") and hasAnyAncestor(hasTestTag("stats_summary_active_days"))).assertIsDisplayed()
 	}
 
 	// ─── Loading state ──────────────────────────────────────────────────
@@ -425,7 +463,8 @@ class StatsScreenComposeTest {
 		composeTestRule.onNodeWithContentDescription("Today, 304 m")
 			.performScrollTo()
 			.assertIsDisplayed()
-		composeTestRule.onNodeWithText("N/A").assertIsDisplayed()
+		composeTestRule.onNode(hasText("N/A") and hasAnyAncestor(hasTestTag("stats_summary_steps")))
+			.assertIsDisplayed()
 	}
 
 	@Test
@@ -510,7 +549,8 @@ class StatsScreenComposeTest {
 		}
 
 		composeTestRule.waitForIdle()
-		composeTestRule.onNodeWithText("N/A").assertIsDisplayed()
+		composeTestRule.onNode(hasText("N/A") and hasAnyAncestor(hasTestTag("stats_summary_steps")))
+			.assertIsDisplayed()
 		composeTestRule.onNodeWithContentDescription("Today, —")
 			.performScrollTo()
 			.assertIsDisplayed()
@@ -768,6 +808,7 @@ class StatsScreenComposeTest {
 	fun `qualified Steps day rows and active days do not wait for session summary bars`() {
 		val today = LocalDate.of(2026, 10, 3).toEpochDay()
 		val bars = mutableStateOf(emptyList<DayBar>())
+		val readiness = mutableStateOf(StructuralStatus.Pending)
 		val summaries = MutableStateFlow<StepsDailyDisplay>(
 			testDisplayReady(
 				listOf(StepsNumericDay(today - 1L, 6L), StepsNumericDay(today, 11L)),
@@ -775,17 +816,18 @@ class StatsScreenComposeTest {
 		)
 		composeTestRule.setContent {
 			MaterialTheme(colorScheme = lightColorScheme()) {
-				SessionlessStepsStatistics(summaries = summaries, weeklyBars = bars.value)
+				SessionlessStepsStatistics(summaries = summaries, weeklyBars = bars.value, status = readiness.value)
 			}
 		}
 		composeTestRule.waitForIdle()
 		composeTestRule.onNode(hasText("17") and hasAnyAncestor(hasTestTag("stats_summary_steps")))
 			.assertIsDisplayed()
-		composeTestRule.onNode(hasText("2") and hasAnyAncestor(hasTestTag("stats_summary_active_days")))
+		composeTestRule.onNode(hasText("≥ 2") and hasAnyAncestor(hasTestTag("stats_summary_active_days")))
 			.assertIsDisplayed()
 		composeTestRule.onNodeWithContentDescription("Fri, 6").assertIsDisplayed()
 		composeTestRule.onNodeWithContentDescription("Sat, 11").assertIsDisplayed()
 		composeTestRule.runOnIdle {
+			readiness.value = StructuralStatus.Ready
 			bars.value = listOf(DayBar("Today", distanceM = 0f, epochDay = today))
 		}
 		composeTestRule.waitForIdle()
@@ -796,46 +838,603 @@ class StatsScreenComposeTest {
 	}
 
 	@Test
-	fun `qualified Steps collector subscribes and cancels across visibility transitions`() {
-		val summaries = MutableStateFlow<StepsDailyDisplay>(StepsDailyDisplay.Materializing)
-		val visible = mutableStateOf(false)
-		val lifecycleOwner = TestLifecycleOwner()
-		var rendered: StepsDailyDisplay? = null
+	fun `authoritative selection keeps unknown distinct from confirmed off`() = runBlocking<Unit> {
+		val enabled = TrackingParamsState(stepsEnabled = true, sourcePolicyRevision = 8)
+		val unknown = TrackingParamsState(stepsEnabled = false, sourcePolicyRevision = null)
+		val off = unknown.copy(sourcePolicyRevision = 9)
+		flowOf(enabled, unknown, unknown, off).stepsSelection().toList() shouldBe listOf(true, null, false)
+	}
 
-		composeTestRule.setContent {
-			CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
-				rendered = collectWeeklyStepsSummaryWhenVisible(
-					summaries = summaries,
-					visible = visible.value,
+	@Test
+	fun `real destination retains visible focus loss but retires cached rows on coverage and erase`() {
+		val scenario = DestinationScenario()
+		try {
+			scenario.mount()
+			scenario.coverAndReturn()
+			scenario.rejectStaleActions()
+			scenario.erase()
+		} finally {
+			scenario.close()
+		}
+	}
+
+	private inner class DestinationScenario {
+		val owner = TestLifecycleOwner()
+		val visible = mutableStateOf(true)
+		val store = ViewModelStore()
+		val history = MutableStateFlow(CollectedDataLifecycleSnapshot(0L, null))
+		val durable = mockk<CollectedDataLifecycleStore>()
+		var hold: CompletableDeferred<Unit>? = null
+		var blocked = 0
+		val charts = mockk<DailySummaryRepository>()
+		val steps = mockk<StepsNumericSummaryRepository>()
+		val trips = mockk<TripPresentationRepository>()
+		val prefs = MutableStateFlow(TrackingParamsState(stepsEnabled = false, sourcePolicyRevision = null))
+		var admissions = 0
+		var sources = 0
+		val retired = java.util.concurrent.atomic.AtomicInteger()
+		var clicked: Long? = null
+		val starts = mutableListOf<Int>()
+		lateinit var current: PagingSource<Int, Trip>
+		private val noon = LocalDate.of(2026, 2, 2).atTime(12, 0)
+		private val data = List(100) { index ->
+			val start = noon.minusMinutes(index.toLong()).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+			sparseSummaryTrip().copy(id = index + 1L, startTimeMs = start, endTimeMs = start + 57_000L)
+		}
+		private val time = noon.minusMinutes(64).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+		private fun targetRow() = composeTestRule.onNode(hasTestTag("stats_session_row") and
+			androidx.compose.ui.test.hasContentDescription(time, substring = true))
+		fun source(): PagingSource<Int, Trip> {
+			sources++
+			val rows = if (history.value.epoch == 0L) { data } else { emptyList() }
+			return object : PagingSource<Int, Trip>() {
+				init { registerInvalidatedCallback { retired.incrementAndGet() } }
+				override fun getRefreshKey(state: PagingState<Int, Trip>): Int? = null
+				override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Trip> {
+					val start = when (params) {
+						is LoadParams.Prepend -> (params.key - params.loadSize).coerceAtLeast(0)
+						else -> params.key ?: 0
+					}.coerceAtMost(rows.size)
+					if (params is LoadParams.Refresh) { starts += start }
+					// First fixture presents a deep loaded history. Return uses only a positioned page.
+					val end = when {
+						params is LoadParams.Prepend -> params.key
+						sources == 1 -> rows.size
+						else -> minOf(rows.size, start + params.loadSize)
+					}
+					return LoadResult.Page(rows.subList(start, end), start.takeIf { it > 0 },
+						end.takeIf { it < rows.size }, start, rows.size - end)
+				}
+			}.also { current = it }
+		}
+		fun stamp() = ChartHistory(history.value.epoch, null, 1L)
+		init {
+			every { durable.snapshots } returns history
+			coEvery { durable.snapshot() } coAnswers {
+				hold?.let { waiting ->
+					hold = null
+					blocked++
+					waiting.await()
+				}
+				history.value
+			}
+			every { trips.getPagedTrips() } answers { source() }
+			every { trips.getPagedTripsOverlapping(any(), any()) } answers { source() }
+			coEvery { charts.awaitHistory(any(), any()) } coAnswers {
+				admissions++
+				stamp()
+			}
+			every { charts.observeChartWindow(any(), any(), any()) } answers {
+				MutableStateFlow(DailyChartWindow(stamp(), emptyList(), true))
+			}
+			every { steps.observeDisplay(any()) } answers {
+				MutableStateFlow<StepsDailyDisplay>(
+					testDisplayUnavailable(StepsNumericUnverifiableReason.NOT_CAPTURED).copy(history = stamp()),
 				)
 			}
 		}
-		composeTestRule.runOnIdle {
-			lifecycleOwner.moveTo(Lifecycle.Event.ON_CREATE)
-			lifecycleOwner.moveTo(Lifecycle.Event.ON_START)
+		val vm = routePresenter(trips, charts, steps, durable)
+		init {
+			store.put("stats", vm)
 		}
-		composeTestRule.waitForIdle()
-		summaries.subscriptionCount.value shouldBe 0
-		rendered shouldBe StepsDailyDisplay.Materializing
+		private lateinit var old: com.adsamcik.tracker.statistics.presenter.StatsPages
+		fun mount() {
+			composeTestRule.setContent {
+				CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+					MaterialTheme(colorScheme = lightColorScheme()) {
+						StatsRoute(destinationVisible = visible.value, vm = vm, params = prefs, onTripClick = { clicked = it })
+					}
+				}
+			}
+			composeTestRule.runOnIdle {
+				owner.moveTo(Lifecycle.Event.ON_CREATE)
+				owner.moveTo(Lifecycle.Event.ON_START)
+			}
+			composeTestRule.waitForIdle()
+			composeTestRule.onAllNodesWithTag("stats_session_row")[0].performScrollTo().assertIsDisplayed()
+			old = requireNotNull(vm.windows.current.pages)
+			composeTestRule.runOnIdle {
+				owner.moveTo(Lifecycle.Event.ON_RESUME)
+				owner.moveTo(Lifecycle.Event.ON_PAUSE)
+			}
+			composeTestRule.waitForIdle()
+			composeTestRule.onAllNodesWithTag("stats_session_row")[0].assertIsDisplayed()
+			admissions shouldBe 1
+			sources shouldBe 1
+		}
 
-		composeTestRule.runOnIdle { visible.value = true }
-		composeTestRule.waitForIdle()
-		summaries.subscriptionCount.value shouldBe 1
-		val ready = testDisplayReady(
-			listOf(StepsNumericDay(epochDay = LocalDate.now().toEpochDay(), steps = 12L)),
+		fun coverAndReturn() {
+			composeTestRule.onNode(hasScrollToIndexAction()).performScrollToKey(65L)
+			composeTestRule.waitForIdle()
+			val top = targetRow().assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+			composeTestRule.runOnIdle { visible.value = false }
+			composeTestRule.waitForIdle()
+			history.subscriptionCount.value shouldBe 0
+			retired.get() shouldBe 1
+			vm.windows.current.pages shouldBe null
+			val anchor = requireNotNull(vm.query.value.scroll.anchor)
+			(anchor.position > 40) shouldBe true
+			anchor.id shouldBe 65L
+			anchor.position shouldBe 64
+			composeTestRule.runOnIdle { visible.value = true }
+			composeTestRule.waitForIdle()
+			starts.last() shouldBe anchor.position - 20
+			vm.query.value.scroll.anchor shouldBe anchor
+			targetRow().assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top shouldBe top
+			targetRow().performClick()
+			composeTestRule.waitForIdle()
+			clicked shouldBe anchor.id
+			clicked = null
+		}
+
+		fun rejectStaleActions() {
+			// Hold the authority read after tapping. A refreshed source with the same row
+			// and a different date query must each retire the original action.
+			for (event in 1..2) {
+				val waiting = CompletableDeferred<Unit>()
+				composeTestRule.runOnIdle { hold = waiting }
+				targetRow().assertIsDisplayed().performClick()
+				composeTestRule.runOnIdle {
+					blocked shouldBe event
+					if (event == 1) { current.invalidate() } else { vm.setDateRange(1L, 2L) }
+					waiting.complete(Unit)
+				}
+				composeTestRule.waitForIdle()
+				clicked shouldBe null
+			}
+			vm.query.value.scroll.anchor shouldBe null
+			composeTestRule.runOnIdle { vm.clearDateRange() }
+			composeTestRule.waitForIdle()
+		}
+
+		fun erase() {
+			composeTestRule.runOnIdle { visible.value = false }
+			composeTestRule.waitForIdle()
+			val beforeErase = sources
+			var staleActions = 0
+			composeTestRule.runOnIdle {
+				history.value = CollectedDataLifecycleSnapshot(1L, null)
+				visible.value = true
+			}
+			composeTestRule.waitForIdle()
+			composeTestRule.runOnIdle { vm.windows.withCurrentPages(old) { staleActions++ } }
+			composeTestRule.onNodeWithTag("stats_session_row").assertDoesNotExist()
+			composeTestRule.onNodeWithText("Start Tracking").assertDoesNotExist()
+			composeTestRule.runOnIdle { prefs.value = prefs.value.copy(sourcePolicyRevision = 3L) }
+			composeTestRule.onNodeWithText("Start Tracking").performScrollTo().assertIsDisplayed()
+			staleActions shouldBe 0
+			admissions shouldBe 3
+			sources shouldBe beforeErase + 1
+			vm.query.value.scroll.anchor shouldBe null
+			starts.last() shouldBe 0
+			composeTestRule.runOnIdle {
+				owner.moveTo(Lifecycle.Event.ON_STOP)
+				owner.moveTo(Lifecycle.Event.ON_START)
+			}
+			composeTestRule.waitForIdle()
+			composeTestRule.onNodeWithTag("stats_session_row").assertDoesNotExist()
+			admissions shouldBe 4
+		}
+
+		fun close() {
+			composeTestRule.runOnIdle {
+				owner.moveTo(Lifecycle.Event.ON_DESTROY)
+				store.clear()
+			}
+		}
+
+	}
+
+	private fun routePresenter(
+		trips: TripPresentationRepository,
+		charts: DailySummaryRepository,
+		steps: StepsNumericSummaryRepository,
+		durable: CollectedDataLifecycleStore,
+	) = StatsPresenterViewModel(
+			tripPresentationRepository = trips, sessionStatsRepository = mockk(),
+			dailySummaryRepository = charts, stepsNumericSummaryRepository = steps,
+			wifiObservationRepository = mockk(), cellSignalRepository = mockk(), gpxShareHelper = mockk(),
+			sessionStatsUiFormatter = mockk(), savedStateHandle = SavedStateHandle(),
+			clock = com.adsamcik.tracker.shared.base.time.SystemClock, lifecycle = durable,
+			dispatchers = com.adsamcik.tracker.shared.base.concurrency.DefaultDispatchersProvider,
 		)
-		composeTestRule.runOnIdle { summaries.value = ready }
-		composeTestRule.waitForIdle()
-		rendered shouldBe ready
 
-		composeTestRule.runOnIdle { visible.value = false }
-		composeTestRule.waitForIdle()
-		summaries.subscriptionCount.value shouldBe 0
-		composeTestRule.runOnIdle {
-			rendered shouldBe StepsDailyDisplay.Materializing
-			lifecycleOwner.moveTo(Lifecycle.Event.ON_STOP)
-			lifecycleOwner.moveTo(Lifecycle.Event.ON_DESTROY)
+	@Test
+	@Config(qualifiers = "w412dp-h892dp-xxhdpi")
+	fun `Room ties keep a nonzero deep anchor across NavHost coverage and failed refresh with both edge retries`() {
+		val scenario = RoomScenario()
+		try {
+			scenario.mount()
+			scenario.coverAndReturn()
+			scenario.retryRefresh()
+			scenario.retryEdges()
+		} finally {
+			scenario.close()
 		}
+	}
+
+	private inner class RoomScenario {
+		val db = AppDatabase.testDatabase(ApplicationProvider.getApplicationContext())
+		val store = ViewModelStore()
+		val expectedIds = runBlocking {
+			db.sessionSegmentDao().insert(List(120) { index ->
+				SessionSegment(
+					startTimeMs = 1_000L, endTimeMs = 20_000L - index,
+					distanceM = 0f, steps = null, primaryActivity = null, activityConfidence = null,
+					sampleCount = 1, source = SegmentSource.USER_CREATED, inferenceVersion = null, createdAt = 1_000L,
+				)
+			}).reversed()
+		}
+		val failRefresh = AtomicBoolean(false)
+		val failPrepend = AtomicBoolean(true)
+		val failAppend = AtomicBoolean(true)
+		val releasePrepend = CompletableDeferred<Unit>()
+		val loaded = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+		val starts = java.util.concurrent.CopyOnWriteArrayList<Int>()
+		val trips = mockk<TripPresentationRepository>()
+		init {
+			every { trips.getPagedTrips() } answers {
+				val raw = db.tripDao().getAllPaged()
+				object : PagingSource<Int, Trip>() {
+					init {
+						raw.registerInvalidatedCallback { invalidate() }
+						registerInvalidatedCallback { raw.invalidate() }
+					}
+
+					override fun getRefreshKey(state: PagingState<Int, Trip>): Int? = null
+					override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Trip> {
+						val fail = when (params) {
+							is LoadParams.Refresh -> {
+								starts += params.key ?: 0
+								failRefresh.getAndSet(false)
+							}
+							is LoadParams.Prepend -> {
+								releasePrepend.await()
+								failPrepend.getAndSet(false)
+							}
+							is LoadParams.Append -> failAppend.getAndSet(false)
+						}
+						if (fail) { return LoadResult.Error(java.io.IOException("injected")) }
+						return when (val page = raw.load(params)) {
+							is LoadResult.Page -> LoadResult.Page(
+								page.data.map {
+									loaded.add(it.id)
+									it.toModel()
+								},
+								page.prevKey, page.nextKey, page.itemsBefore, page.itemsAfter,
+							)
+							is LoadResult.Error -> LoadResult.Error(page.throwable)
+							is LoadResult.Invalid -> LoadResult.Invalid()
+						}
+					}
+				}
+			}
+		}
+		val durable = mockk<CollectedDataLifecycleStore>()
+		val lifecycle = CollectedDataLifecycleSnapshot(0L, null)
+		val stamp = ChartHistory(0L, null, 1L)
+		val charts = mockk<DailySummaryRepository>()
+		val steps = mockk<StepsNumericSummaryRepository>()
+		init {
+			every { durable.snapshots } returns MutableStateFlow(lifecycle)
+			coEvery { durable.snapshot() } returns lifecycle
+			coEvery { charts.awaitHistory(any(), any()) } returns stamp
+			every { charts.observeChartWindow(any(), any(), any()) } returns
+				MutableStateFlow(DailyChartWindow(stamp, emptyList(), true))
+			every { steps.observeDisplay(any()) } returns MutableStateFlow<StepsDailyDisplay>(
+				testDisplayUnavailable(StepsNumericUnverifiableReason.NOT_CAPTURED).copy(history = stamp),
+			)
+		}
+		val prefs = MutableStateFlow(TrackingParamsState(stepsEnabled = false, sourcePolicyRevision = 1L))
+		val vm = routePresenter(trips, charts, steps, durable)
+		val selected = vm.query.value
+		val target = TripScroll.Anchor(expectedIds[60], 60, 96)
+		init {
+			store.put("stats", vm)
+			selected.admit(lifecycle)
+			selected.scroll.anchor = target
+		}
+		lateinit var nav: NavHostController
+		var clicked: Long? = null
+		val list = composeTestRule.onNode(hasScrollToIndexAction())
+		fun waitForTag(tag: String) {
+			composeTestRule.waitUntil(10_000) {
+				composeTestRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+			}
+		}
+		fun checkPosition() {
+			waitForTag("stats_session_row")
+			composeTestRule.waitForIdle()
+			composeTestRule.onAllNodesWithTag("stats_session_row")[0].performClick()
+			composeTestRule.runOnIdle {
+				clicked shouldBe target.id
+				clicked = null
+				starts.last() shouldBe 40
+				selected.scroll.anchor shouldBe target
+			}
+		}
+		fun mount() {
+			composeTestRule.setContent {
+				nav = rememberNavController()
+				MaterialTheme(colorScheme = lightColorScheme()) {
+					NavHost(navController = nav, startDestination = "stats") {
+						composable("stats") { entry ->
+							StatsRoute(
+								destinationVisible = entry in nav.visibleEntries.collectAsState().value,
+								vm = vm, params = prefs, onTripClick = { clicked = it },
+							)
+						}
+						composable("covered") { androidx.compose.material3.Text("Other destination") }
+					}
+				}
+			}
+			checkPosition()
+		}
+
+		fun coverAndReturn() {
+			composeTestRule.runOnIdle {
+				// Prove disposal actually re-measures the position instead of reusing the seed.
+				selected.scroll.anchor = null
+				nav.navigate("covered")
+			}
+			composeTestRule.waitForIdle()
+			vm.windows.current.pages shouldBe null
+			selected.scroll.anchor shouldBe target
+			composeTestRule.runOnIdle { nav.popBackStack() }
+			checkPosition()
+		}
+
+		fun retryRefresh() {
+			failRefresh.set(true)
+			runBlocking {
+				val segment = requireNotNull(db.sessionSegmentDao().getById(target.id))
+				db.sessionSegmentDao().update(segment.copy(createdAt = 9_000L))
+			}
+			waitForTag("stats_retry_sessions")
+			composeTestRule.onNodeWithTag("stats_session_row").assertDoesNotExist()
+			selected.scroll.anchor shouldBe target
+			composeTestRule.onNodeWithTag("stats_retry_sessions").performScrollTo().performClick()
+			checkPosition()
+		}
+
+		fun retryEdges() {
+			// Initial positioned window covers offsets 40 through 79.
+			list.performScrollToKey(expectedIds[40])
+			list.performScrollToIndex(0)
+			waitForTag("stats_prepend_loading")
+			releasePrepend.complete(Unit)
+			waitForTag("stats_prepend_error_retry")
+			composeTestRule.onNodeWithTag("stats_prepend_error_retry").performScrollTo().performClick()
+			composeTestRule.waitUntil(10_000) { expectedIds[39] in loaded }
+			composeTestRule.waitForIdle()
+			list.performScrollToKey(expectedIds[39])
+			list.performScrollToKey(expectedIds[79])
+			composeTestRule.waitUntil(10_000) { !failAppend.get() }
+			list.performScrollToKey("append_state_footer")
+			waitForTag("stats_append_error_retry")
+			composeTestRule.onNodeWithTag("stats_append_error_retry").performScrollTo().performClick()
+			composeTestRule.waitUntil(10_000) { expectedIds[80] in loaded }
+			composeTestRule.waitForIdle()
+			list.performScrollToKey(expectedIds[80])
+			composeTestRule.runOnIdle { loaded.containsAll(expectedIds.subList(20, 100)) shouldBe true }
+		}
+
+		fun close() {
+			releasePrepend.complete(Unit)
+			composeTestRule.runOnIdle { store.clear() }
+			composeTestRule.waitForIdle()
+			db.close()
+		}
+
+	}
+
+	@Test
+	fun `missing saved trip never applies its old offset to the replacement at that position`() {
+		val scroll = TripScroll().apply { anchor = TripScroll.Anchor(999L, 2, 91) }
+		val rows = MutableStateFlow(PagingData.from(denseSummaryTrips()))
+		composeTestRule.setContent {
+			val loaded = rows.collectRows()
+			MaterialTheme(colorScheme = lightColorScheme()) {
+				StatsScreen(
+					RefreshUiState.Content, AppendUiState.NotLoading, {}, {}, {}, {},
+					sessions = loaded, tripScroll = scroll,
+				)
+			}
+		}
+		composeTestRule.waitForIdle()
+		scroll.anchor shouldBe null
+		composeTestRule.onNode(hasScrollToIndexAction()).performScrollToKey(1L)
+	}
+
+	@Test
+	fun `delete confirmation cannot migrate to the row replacing the selected trip`() {
+		val rows = MutableStateFlow(PagingData.from(denseSummaryTrips()))
+		val deletes = mutableListOf<Long>()
+		composeTestRule.setContent {
+			val loaded = rows.collectRows()
+			MaterialTheme(colorScheme = lightColorScheme()) {
+				StatsScreen(
+					RefreshUiState.Content, AppendUiState.NotLoading, {}, {}, {}, {},
+					sessions = loaded, onTripDelete = { deletes += it },
+				)
+			}
+		}
+		fun selectFirst() {
+			composeTestRule.onAllNodesWithTag("stats_session_row")[0].performTouchInput { longClick() }
+			composeTestRule.onNodeWithText("Delete").performClick()
+			composeTestRule.onNodeWithText("Delete trip?").assertIsDisplayed()
+		}
+		selectFirst()
+		composeTestRule.runOnIdle { rows.value = PagingData.from(denseSummaryTrips().drop(1)) }
+		composeTestRule.waitForIdle()
+		composeTestRule.onNodeWithText("Delete trip?").assertDoesNotExist()
+		deletes.isEmpty() shouldBe true
+		selectFirst()
+		composeTestRule.onNodeWithText("Delete").performClick()
+		deletes shouldBe listOf(2L)
+	}
+
+	@Test
+	fun `older trips cannot authorize a zero for pending Steps or damaged structural days`() {
+		val today = LocalDate.now().toEpochDay()
+		val steps = mutableStateOf<StepsDailyDisplay>(StepsDailyDisplay.Materializing)
+		val gap = mutableStateOf(false)
+		composeTestRule.setContent {
+			val items = remember { flowOf(PagingData.from(denseSummaryTrips().take(2))) }.collectRows()
+			MaterialTheme(colorScheme = lightColorScheme()) {
+				StatsScreen(
+					refreshState = RefreshUiState.Content, appendState = AppendUiState.NotLoading,
+					onRetry = {}, onShowSummary = {}, onShowWeek = {}, onOpenWifi = {},
+					sessions = items, weeklyStepsSummary = steps.value, incompleteWeek = gap.value,
+					weeklyBars = List(7) { DayBar("Day $it", 0f, today - 6 + it) },
+				)
+			}
+		}
+		fun expectDays(text: String) {
+			scrollToWeeklyStepsSummary()
+			composeTestRule.onNode(hasText(text) and hasAnyAncestor(hasTestTag("stats_summary_active_days")))
+				.assertIsDisplayed()
+		}
+		expectDays("N/A")
+		composeTestRule.runOnIdle { steps.value = StepsDailyDisplay.StorageUnavailable }
+		expectDays("N/A")
+		composeTestRule.runOnIdle {
+			gap.value = true
+			steps.value = testDisplayReady((today - 6..today).map { StepsNumericDay(it, 0L) })
+		}
+		expectDays("N/A")
+		composeTestRule.runOnIdle { gap.value = false }
+		expectDays("0")
+	}
+
+	@Test
+	fun `one and two trips never claim zero days while charts are pending or unavailable`() {
+		val status = mutableStateOf(StructuralStatus.Pending)
+		val count = mutableStateOf(1)
+		val today = LocalDate.now().toEpochDay()
+		val steps = mutableStateOf<StepsDailyDisplay>(StepsDailyDisplay.Materializing)
+		composeTestRule.setContent {
+			val sessions = remember(count.value) {
+				flowOf(PagingData.from(denseSummaryTrips().take(count.value)))
+			}.collectRows()
+			MaterialTheme(colorScheme = lightColorScheme()) {
+				StatsScreen(
+					refreshState = RefreshUiState.Content, appendState = AppendUiState.NotLoading,
+					onRetry = {}, onShowSummary = {}, onShowWeek = {}, onOpenWifi = {},
+					structuralStatus = status.value, sessions = sessions, weeklyStepsSummary = steps.value,
+					weeklyBars = if (status.value == StructuralStatus.Ready) {
+						listOf(DayBar("Today", 42f, epochDay = today, sessionCount = count.value))
+					} else { emptyList() },
+				)
+			}
+		}
+		for (size in 1..2) {
+			composeTestRule.runOnIdle { count.value = size }
+			for (state in listOf(StructuralStatus.Pending, StructuralStatus.Unavailable)) {
+				composeTestRule.runOnIdle { status.value = state }
+				scrollToWeeklyStepsSummary()
+				composeTestRule.onNode(hasText("N/A") and hasAnyAncestor(hasTestTag("stats_summary_active_days")))
+					.assertIsDisplayed()
+				composeTestRule.onNode(hasText("0") and hasAnyAncestor(hasTestTag("stats_summary_active_days")))
+					.assertDoesNotExist()
+			}
+			composeTestRule.runOnIdle { steps.value = testDisplayUnavailable(StepsNumericUnverifiableReason.NOT_CAPTURED) }
+		}
+		composeTestRule.runOnIdle { status.value = StructuralStatus.Ready }
+		scrollToWeeklyStepsSummary()
+		composeTestRule.onNode(hasText("≥ 1") and hasAnyAncestor(hasTestTag("stats_summary_active_days")))
+			.assertIsDisplayed()
+	}
+
+	@Test
+	fun `structural failure leaves paging retry reports History and qualified Steps independent`() {
+		val refresh = mutableStateOf<RefreshUiState>(RefreshUiState.Error)
+		val status = mutableStateOf(StructuralStatus.Unavailable)
+		val steps = mutableStateOf<StepsDailyDisplay>(testDisplayReady(listOf(StepsNumericDay(LocalDate.now().toEpochDay(), 49L))))
+		var chartsRetried = 0
+		var pagingRetried = 0
+		composeTestRule.setContent {
+			MaterialTheme(colorScheme = lightColorScheme()) {
+				StatsScreen(
+					refreshState = refresh.value, appendState = AppendUiState.NotLoading,
+					onRetry = { pagingRetried++ }, onShowSummary = {}, onShowWeek = {}, onOpenWifi = {},
+					weeklyStepsSummary = steps.value, structuralStatus = status.value,
+					onRetryCharts = { chartsRetried++ },
+				)
+			}
+		}
+		composeTestRule.onNodeWithText("Summary").assertHasClickAction()
+		composeTestRule.onNodeWithText("History").assertHasClickAction()
+		composeTestRule.onNode(hasText("49") and hasAnyAncestor(hasTestTag("stats_summary_steps")))
+			.performScrollTo().assertIsDisplayed()
+		composeTestRule.onNode(hasScrollToIndexAction()).performScrollToKey("chart_status")
+		composeTestRule.onNodeWithTag("stats_retry_charts")
+			.performScrollTo().assertIsDisplayed().performClick()
+		chartsRetried shouldBe 1
+		pagingRetried shouldBe 0
+		composeTestRule.onNode(hasScrollToIndexAction()).performScrollToKey("sessions_error")
+		composeTestRule.onNodeWithTag("stats_retry_sessions")
+			.performScrollTo().assertIsDisplayed().performClick()
+		pagingRetried shouldBe 1
+		chartsRetried shouldBe 1
+		composeTestRule.runOnIdle {
+			refresh.value = RefreshUiState.Empty
+			steps.value = testDisplayUnavailable(StepsNumericUnverifiableReason.NOT_CAPTURED)
+		}
+		for (state in listOf(StructuralStatus.Unavailable, StructuralStatus.Pending)) {
+			composeTestRule.runOnIdle { status.value = state }
+			composeTestRule.onNode(hasScrollToIndexAction()).performScrollToKey("chart_status")
+			composeTestRule.onNodeWithTag("stats_retry_charts").performScrollTo().assertHasClickAction()
+			composeTestRule.onNodeWithText("Start Tracking").assertDoesNotExist()
+			composeTestRule.onNodeWithText("Loading sessions…").assertDoesNotExist()
+		}
+		composeTestRule.runOnIdle { status.value = StructuralStatus.Ready }
+		composeTestRule.onNode(hasScrollToIndexAction()).performScrollToKey("empty_collection")
+		composeTestRule.onNodeWithText("Start Tracking").performScrollTo().assertHasClickAction()
+	}
+
+	@Test
+	fun `empty prompt requires a known selection and successful unfiltered paging`() {
+		val selectionKnown = mutableStateOf(false)
+		val filter = mutableStateOf<String?>("January")
+		val append = mutableStateOf<AppendUiState>(AppendUiState.Error)
+		composeTestRule.setContent {
+			MaterialTheme(colorScheme = lightColorScheme()) {
+				StatsScreen(
+					refreshState = RefreshUiState.Empty, appendState = append.value,
+					onRetry = {}, onShowSummary = {}, onShowWeek = {}, onOpenWifi = {},
+					stepsSelectionKnown = selectionKnown.value, activeDateFilterLabel = filter.value,
+					weeklyStepsSummary = testDisplayUnavailable(StepsNumericUnverifiableReason.NOT_CAPTURED),
+				)
+			}
+		}
+		composeTestRule.onNodeWithText("Start Tracking").assertDoesNotExist()
+		composeTestRule.runOnIdle { append.value = AppendUiState.NotLoading }
+		composeTestRule.onNodeWithText("Start Tracking").assertDoesNotExist()
+		composeTestRule.runOnIdle { selectionKnown.value = true }
+		composeTestRule.onNodeWithText("Start Tracking").assertDoesNotExist()
+		composeTestRule.runOnIdle { filter.value = null }
+		composeTestRule.onNodeWithText("Start Tracking").performScrollTo().assertHasClickAction()
 	}
 
 	// ─── Active filter label ─────────────────────────────────────────────
@@ -947,7 +1546,7 @@ class StatsScreenComposeTest {
 			composeTestRule.onNode(hasText(label) and hasAnyAncestor(hasTestTag("stats_summary_steps")))
 				.assertIsDisplayed()
 			if (state is StepsDailyDisplay.Snapshot) {
-				val day = state.days.single().epochDay
+				val day = state.days.last().epochDay
 				val dayLabel = LocalDate.ofEpochDay(day).format(java.time.format.DateTimeFormatter.ofPattern("EEE"))
 				composeTestRule.onNodeWithContentDescription("$dayLabel, $label").assertIsDisplayed()
 			}
@@ -1106,18 +1705,17 @@ class StatsScreenComposeTest {
 		weeklyBars: List<DayBar> = emptyList(),
 		stepsSelected: Boolean = false,
 		refreshState: RefreshUiState = RefreshUiState.Empty,
+		status: StructuralStatus = StructuralStatus.Ready,
 		onRetry: () -> Unit = {},
 		onShowSummary: () -> Unit = {},
 		onNavigateToHistory: () -> Unit = {},
 		onStartTracking: () -> Unit = {},
 	) {
-		val sessions = remember { flowOf(PagingData.empty<Trip>()) }.collectAsLazyPagingItems()
-		val summary = collectWeeklyStepsSummaryWhenVisible(
-			summaries = summaries,
-			visible = true,
-		)
+		val sessions = remember { flowOf(PagingData.empty<Trip>()) }.collectRows()
+		val summary = summaries.collectAsStateWithLifecycle().value
 		StatsScreen(
 			refreshState = refreshState,
+			structuralStatus = status,
 			appendState = AppendUiState.NotLoading,
 			onRetry = onRetry,
 			onShowSummary = onShowSummary,
@@ -1144,10 +1742,10 @@ class StatsScreenComposeTest {
 		onNavigateToHistory: () -> Unit = {},
 		onSessionCount: (Int) -> Unit = {},
 	) {
-		val sessions = sessionPages.collectAsLazyPagingItems()
+		val sessions = sessionPages.collectRows()
 		onSessionCount(sessions.itemCount)
 		val selected = stepsSelection.collectAsStateWithLifecycle().value
-		val summary = collectWeeklyStepsSummaryWhenVisible(summaries, visible = true)
+		val summary = summaries.collectAsStateWithLifecycle().value
 		StatsScreen(
 			refreshState = RefreshUiState.Content,
 			appendState = AppendUiState.NotLoading,
@@ -1186,7 +1784,7 @@ class StatsScreenComposeTest {
 		),
 		stepsSelected: Boolean = false,
 	) {
-		val sessions = flowOf(PagingData.from(listOf(trip))).collectAsLazyPagingItems()
+		val sessions = remember(trip) { flowOf(PagingData.from(listOf(trip))) }.collectRows()
 		StatsScreen(
 			refreshState = RefreshUiState.Content,
 			appendState = AppendUiState.NotLoading,
@@ -1200,6 +1798,10 @@ class StatsScreenComposeTest {
 			stepsSelected = stepsSelected,
 		)
 	}
+
+	@Composable
+	private fun kotlinx.coroutines.flow.Flow<PagingData<Trip>>.collectRows() =
+		remember(this) { map { data -> data.map { StatsRow(it) } } }.collectAsLazyPagingItems()
 
 	private fun sparseSummaryTrip() = Trip(
 		id = 1L,
@@ -1229,6 +1831,6 @@ private fun testDisplayReady(days: List<com.adsamcik.tracker.stats.api.repositor
 	StepsDailyDisplay.Snapshot(1L, days.map { StepsDailyDisplayDay(it.epochDay, StepsDailyDisplayValue.Complete(it.steps)) })
 
 private fun testDisplayUnavailable(reason: com.adsamcik.tracker.stats.api.repository.StepsNumericUnverifiableReason) =
-	StepsDailyDisplay.Snapshot(1L, listOf(StepsDailyDisplayDay(
-		java.time.LocalDate.now().toEpochDay(), StepsDailyDisplayValue.Unavailable(reason),
-	)))
+	StepsDailyDisplay.Snapshot(1L, List(7) { index ->
+		StepsDailyDisplayDay(LocalDate.now().toEpochDay() - 6L + index, StepsDailyDisplayValue.Unavailable(reason))
+	})

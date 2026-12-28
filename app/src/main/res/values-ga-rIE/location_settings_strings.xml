@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Ceadaigh rochtain ar an suíomh</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Roghnaigh mionsonraithe suíomh oiriúnaithe</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Fógraí suíomh: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Cumhacht agus mionsonraí suíomh</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Roghnaigh leibhéal a ghlacadh Adaptive Location. Is é an comhionannas an réamhshocraithe; is fearr le seisiúin beo níos mionsonraithe. Android agus is féidir le do rochtain an toradh a theorannú.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Cumhacht ar dtús</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Cumhacht a thairiscint</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Cothromaithe</string>

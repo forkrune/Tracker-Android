@@ -14,6 +14,15 @@ import com.adsamcik.tracker.shared.preferences.tracking.TrackingPreset
 import com.adsamcik.tracker.shared.preferences.tracking.TrackingParamsRepository
 import com.adsamcik.tracker.shared.preferences.tracking.SourceCollectionFrequency
 import com.adsamcik.tracker.shared.preferences.tracking.TrackingSourceComponent
+import com.adsamcik.tracker.tracker.source.coordinator.CaptureReachabilityMode
+import com.adsamcik.tracker.tracker.source.coordinator.PlanResolutionContext
+import com.adsamcik.tracker.tracker.source.coordinator.SourcePlanEnvironment
+import com.adsamcik.tracker.tracker.source.coordinator.TrackingRolloutState
+import com.adsamcik.tracker.tracker.source.model.AppliedSourcePlan
+import com.adsamcik.tracker.tracker.source.model.LocationBackend
+import com.adsamcik.tracker.tracker.source.model.SourceApplyStatus
+import com.adsamcik.tracker.tracker.source.model.SourceInstanceId
+import com.adsamcik.tracker.tracker.source.model.StepsPlan
 import com.adsamcik.tracker.tracker.source.model.LocationPlan
 import com.adsamcik.tracker.shared.preferences.tracking.TrackingParamsState
 import com.adsamcik.tracker.shared.preferences.tracking.LocationBackgroundMode
@@ -2069,6 +2078,155 @@ class TrackingSettingsViewModelTest {
         }
     }
 
+    @Test
+    fun `restored custom accuracy equality cannot write a preset or resume an explicit stop`() =
+        runTest(testDispatcher) {
+            paramsFlow.value = paramsFlow.value.copy(
+                locationEnabled = false, ambientLocationEnabled = true, requiredAccuracyMeters = 71,
+                locationProfileVersion = 1, locationBalanceLevel = 3, minTimeSeconds = 59,
+                minDistanceMeters = 43, wifiEnabled = false, ambientWifiEnabled = false,
+            )
+            val original = paramsFlow.value
+            val lifecycle = mockk<TrackingLifecycleCommandAuthority>(relaxed = true)
+            every { lifecycle.pendingCollectionResumeExitId } returns "turn-off:prior-command"
+            val vm = TrackingSettingsViewModel(
+                context, trackingParamsRepository, trackingStatusProvider, activityWatcherController,
+                purposeAvailabilityReader, lifecycleCommandAuthority = lifecycle,
+                activityPermissionProbe = { permissionsGranted },
+            )
+            advanceUntilIdle()
+            vm.setRequiredAccuracy(71)
+            vm.refreshPermissionState()
+            advanceUntilIdle()
+            paramsFlow.value shouldBe original
+            vm.uiState.value.requiredAccuracy shouldBe 71
+            vm.uiState.value.settingsEditPending shouldBe false
+            coVerify(exactly = 0) { trackingParamsRepository.setRequiredAccuracyMeters(any()) }
+            coVerify(exactly = 0) { trackingParamsRepository.setPreset(any()) }
+            coVerify(exactly = 0) { trackingParamsRepository.update(any()) }
+            coVerify(exactly = 0) { lifecycle.reserveStart() }
+            coVerify(exactly = 0) { lifecycle.resumeCollectionAfterUserExit(any()) }
+            coVerify(exactly = 0) { lifecycle.resumeCollectionAfterExplicitTurnOff(any()) }
+        }
+
+    @Test
+    fun `restored dormant exception survives a default edit without granting access`() = runTest(testDispatcher) {
+        paramsFlow.value = paramsFlow.value.copy(
+            locationEnabled = true, locationProfileVersion = 1, locationBalanceLevel = 3,
+            balanceProfileVersion = 1, overallBalanceLevel = 3, wifiEnabled = false,
+            ambientWifiEnabled = false, ambientLocationEnabled = false, requiredAccuracyMeters = 71,
+            minTimeSeconds = 59, minDistanceMeters = 43,
+            sourceBalanceOverrides = paramsFlow.value.sourceBalanceOverrides.copy(wifi = 2),
+        )
+        val original = paramsFlow.value
+        val vm = createViewModel()
+        advanceUntilIdle()
+        vm.adoptBalanceProfile(4)
+        advanceUntilIdle()
+        paramsFlow.value shouldBe original.copy(overallBalanceLevel = 4, locationBalanceLevel = 4)
+        val restored = createViewModel()
+        advanceUntilIdle()
+        restored.uiState.value.sourceBalanceOverrides.wifi shouldBe 2
+        restored.uiState.value.wifiEnabled shouldBe false
+        restored.uiState.value.ambientWifiEnabled shouldBe false
+        coVerify(exactly = 0) { trackingParamsRepository.setWifiEnabled(any()) }
+        coVerify(exactly = 0) { trackingParamsRepository.setAmbientWifiEnabled(any()) }
+        coVerify(exactly = 0) { trackingParamsRepository.setSourceBalanceOverride(any(), any()) }
+    }
+
+    @Test
+    fun `late partial success adjustment failure and stop cannot describe a replacement run`() =
+        runTest(testDispatcher) {
+            paramsFlow.value = paramsFlow.value.copy(
+                locationEnabled = true, stepsEnabled = true,
+                balanceProfileVersion = 1, overallBalanceLevel = 1,
+                locationProfileVersion = 1, locationBalanceLevel = 1,
+            )
+            val vm = createViewModel()
+            advanceUntilIdle()
+            val saved = vm.uiState.value
+            (saved.sourcePlans.getValue(SourceKind.LOCATION) as LocationPlan).requestedIntervalMs shouldBe 60_000L
+
+            fun publish(focus: Set<SourceKind>) {
+                val params = paramsFlow.value
+                val plan = SemanticAcquisitionPlanFactory().create(
+                    params, 7L, 1L, SourcePlanEnvironment(LocationBackend.FUSED, true, emptySet(), liveSources = focus),
+                )
+                val resolved = SourcePlanResolver().resolve(
+                    plan, emptyList(), PlanResolutionContext(emptyMap(), false, false, false),
+                )
+                trackingStatusProvider.publishResolved(
+                    params, TrackingRolloutState.eventCanonical(SourceKind.entries.toSet()), resolved,
+                    CaptureReachabilityMode.MANUAL_SESSION_CAPTURE, resolved.applicablePlans,
+                )
+            }
+
+            fun assertSaved() {
+                advanceUntilIdle()
+                vm.uiState.value.sourcePlans shouldBe saved.sourcePlans
+                vm.uiState.value.sourceStatuses shouldBe saved.sourceStatuses
+                vm.refreshPermissionState()
+                advanceUntilIdle()
+                vm.uiState.value.sourceStatuses shouldBe saved.sourceStatuses
+                vm.uiState.value.sourcePlans shouldBe saved.sourcePlans
+            }
+
+            publish(emptySet())
+            assertSaved()
+            trackingStatusProvider.publishInactive()
+            assertSaved()
+            publish(setOf(SourceKind.LOCATION, SourceKind.STEPS))
+            val focused = trackingStatusProvider.runtimeStatus.value
+            focused.active shouldBe true
+            focused.desiredRevision shouldBe 7L
+            (focused.requestedPlans.getValue(SourceKind.LOCATION) as LocationPlan).requestedIntervalMs shouldBe 5_000L
+            // Recreating settings while this focused request exists must still use the saved preference.
+            val recreated = createViewModel()
+            advanceUntilIdle()
+            recreated.uiState.value.sourcePlans shouldBe saved.sourcePlans
+            assertSaved()
+            val prior = AppliedSourcePlan(
+                7L, 7L, SourceKind.LOCATION, SourceInstanceId("prior"), 1L, 1L, SourceApplyStatus.APPLIED,
+            )
+            trackingStatusProvider.publishApplied(listOf(prior))
+            assertSaved()
+            trackingStatusProvider.publishApplied(
+                listOf(prior.copy(source = SourceKind.STEPS, status = SourceApplyStatus.DEGRADED)),
+            )
+            assertSaved()
+            trackingStatusProvider.publishFailure("OLD_RUN")
+            trackingStatusProvider.runtimeStatus.value.failureCode shouldBe "OLD_RUN"
+            assertSaved()
+            trackingStatusProvider.publishInactive()
+            trackingStatusProvider.runtimeStatus.value.active shouldBe false
+            assertSaved()
+
+            // A fresh settings emission still takes effect even when the policy number is unchanged.
+            paramsFlow.value = paramsFlow.value.copy(locationBalanceLevel = 5, overallBalanceLevel = 5)
+            advanceUntilIdle()
+            vm.uiState.value.sourcePolicyRevision shouldBe saved.sourcePolicyRevision
+            (vm.uiState.value.sourcePlans.getValue(SourceKind.LOCATION) as LocationPlan).requestedIntervalMs shouldBe 1_000L
+        }
+
+    @Test
+    fun `adaptive step levels retain logical differences with the same counter request`() {
+        val factory = SemanticAcquisitionPlanFactory()
+        val plans = (1..5).map { level ->
+            val params = TrackingParamsState(
+                locationEnabled = false, activityEnabled = false, stepsEnabled = true,
+                barometerEnabled = false, wifiEnabled = false, cellEnabled = false,
+                sourcePolicyRevision = 1L, balanceProfileVersion = 1, overallBalanceLevel = level,
+                locationProfileVersion = 1, locationBalanceLevel = level,
+            )
+            factory.create(params, 7L, 1L, SourcePlanEnvironment(LocationBackend.FUSED, true, emptySet()))
+                .plans.getValue(SourceKind.STEPS) as StepsPlan
+        }
+        plans.all { it.enabled } shouldBe true
+        plans.map { it.maximumReportLatencyMs }.distinct().size shouldBe 1
+        plans.map { it.projectionCheckpointIntervalMs }.distinct().size shouldBe 5
+        plans.map { it.movementPolicyNeedsLowLatency }.distinct().size shouldBe 2
+    }
+
     @Nested
     @DisplayName("Permission refresh")
     inner class PermissionRefresh {
@@ -2108,15 +2266,15 @@ class TrackingSettingsViewModelTest {
     }
 
     // =========================================================================
-    // Battery impact
+    // Saved source requests
     // =========================================================================
 
     @Nested
-    @DisplayName("Battery impact")
-    inner class BatteryImpactTests {
+    @DisplayName("Saved source requests")
+    inner class SourceRequestTests {
 
         @Test
-        fun `profile changes keep estimate derived from the resulting source plans`() = runTest(testDispatcher) {
+        fun `profile changes refresh requested location cadence`() = runTest(testDispatcher) {
             val vm = createViewModel()
             advanceUntilIdle()
             vm.adoptBalanceProfile(1)

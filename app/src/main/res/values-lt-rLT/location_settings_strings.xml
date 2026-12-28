@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Leisti pasiekti vietovės duomenis</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Pasirinkite adaptuojamą vietą</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Pažymimo vieta: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Įtraukimo galia ir detalės</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Pasirinkite lygį, kuriuo pritaikytina vieta. Išbalansuotas yra privalomasis; gyvos sesijos mėgsta daugiau detalių. Android ir jūsų prieiga gali apriboti rezultatą.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Pirmiausia galia</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Pažengimo galia</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Subalansuotas</string>

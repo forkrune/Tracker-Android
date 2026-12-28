@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">Δείξτε μόνο επιλεγμένα</string>
     <string name="tracking_preset_customized_summary">Έχετε ρυθμίσει λεπτομερώς την καταγραφή. Επιλέξτε μια προεπιλογή παραπάνω για επαναφορά.</string>
     <string name="settings_tracking_section_start_stop">Αυτοματοποιημένη παρακολούθηση</string>
-    <string name="settings_tracking_section_battery_detail">Ποιότητα παρακολούθησης</string>
     <string name="settings_tracking_section_data_collected">Συλλέγοντα δεδομένα</string>
     <string name="settings_tracking_section_detail">Συλλογή τοποθεσίας</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Εξωτερικά ταξίδια (προαιρετικά)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">Συγκεκριμένο κείμενο</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Τεχνική κατάσταση</string>
-    <string name="settings_technical_status_summary">Εκτίμηση μπαταρίας, άδειες και κατάσταση συλλογής.</string>
     <string name="settings_technical_status_attention">Μερικές πηγές συλλογής χρειάζονται προσοχή. Ανοίξτε για λεπτομέρειες.</string>
     <string name="settings_simple_source_controls_title">Χρησιμοποιήστε απλό έλεγχο</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Άνοιξε ρυθμίσεις βελτιστοποίησης μπαταρίας</string>
     <string name="settings_tracebox_title">Διαγνωστικά σφαλμάτων</string>
     <string name="settings_tracebox_root_summary">Τοπικά διαγνωστικά σφαλμάτων, ANR και δομής</string>
-    <string name="settings_tracking_changes_apply_live">Οι αλλαγές ενημερώνουν την τρέχουσα καταγραφή</string>
     <string name="settings_balance_title">Ενέργεια και λεπτομέρεια</string>
-    <string name="settings_balance_custom">Προσαρμοσμένες ρυθμίσεις · Επιλογή ισορροπίας</string>
-    <string name="settings_balance_value">Ισορροπία: %1$s</string>
-    <string name="settings_balance_inherit_value">Λεπτομέρειες · Γενική ισορροπία: %1$s</string>
-    <string name="settings_balance_inherit">Χρήση γενικής ισορροπίας</string>
-    <string name="settings_balance_summary">Επιλέξτε τη συνήθη ποιότητα για τις επιλεγμένες πηγές. Οι ενεργές συνεδρίες προτιμούν λεπτομέρεια για τις συμμετέχουσες πηγές. Η επιλογή ισορροπίας αντικαθιστά τους παλαιούς ρυθμούς συλλογής· οι επιλογές πηγών, η συγκατάθεση συλλογής στο παρασκήνιο και τα φίλτρα ακρίβειας διατηρούνται.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Συνέχιση παρακολούθησης</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Δεν μπόρεσα να συνεχίσω την παρακολούθηση. Δοκίμασε ξανά.</string>
 </resources>

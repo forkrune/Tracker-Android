@@ -1,5 +1,7 @@
 package com.adsamcik.tracker.stats.data.repository
 
+import androidx.room.InvalidationTracker
+import com.adsamcik.tracker.shared.base.database.AppDatabase
 import com.adsamcik.tracker.shared.base.database.dao.DomainEventDao
 import com.adsamcik.tracker.shared.base.database.data.DomainEventEntity
 import com.adsamcik.tracker.stats.api.DetectedActivityType
@@ -15,10 +17,14 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.mockk.clearMocks
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.slot
+import io.mockk.verify
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Test
@@ -35,11 +41,24 @@ import org.robolectric.annotation.Config
 class DefaultDomainEventRepositoryTest {
 
 	private val dao: DomainEventDao = mockk()
-	private val repo = DefaultDomainEventRepository(dao)
+	private val invalidations: InvalidationTracker = mockk()
+	private val database = mockk<AppDatabase> {
+		every { domainEventDao() } returns dao
+		every { invalidationTracker } returns invalidations
+	}
+	private val repo = DefaultDomainEventRepository(database)
 
 	@Before
 	fun setUp() {
 		clearMocks(dao)
+	}
+
+	@Test
+	fun `repeated event table invalidations wake the cursor without loading the latest window`() = runTest {
+		every { invalidations.createFlow("domain_event", emitInitialState = true) } returns
+			flowOf(setOf("domain_event"), setOf("domain_event"))
+		repo.observeEventChanges().toList() shouldBe listOf(Unit, Unit)
+		verify(exactly = 0) { dao.observeSinceLimited(any(), any()) }
 	}
 
 	private suspend fun verifyRoundTrip(event: DomainEvent) {

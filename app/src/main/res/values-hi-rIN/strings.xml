@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">केवल चयनित दिखाएँ</string>
     <string name="tracking_preset_customized_summary">आपने ट्रैकिंग को बारीकी से समायोजित किया है। रीसेट करने के लिए ऊपर प्रीसेट चुनें।</string>
     <string name="settings_tracking_section_start_stop">स्वचालित ट्रैकिंग</string>
-    <string name="settings_tracking_section_battery_detail">ट्रैकिंग की गुणवत्ता</string>
     <string name="settings_tracking_section_data_collected">एकत्रित आंकड़े</string>
     <string name="settings_tracking_section_detail">स्थान संग्रह</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">बाहरी यात्राएं (वैकल्पिक)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">निकटवर्ती टावर का संदर्भ</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">तकनीकी स्थिति</string>
-    <string name="settings_technical_status_summary">बैटरी अनुमान, अनुमति, और संग्रह की स्थिति।</string>
     <string name="settings_technical_status_attention">कुछ संग्रह स्रोतों पर ध्यान देने की आवश्यकता है। विवरण के लिए खुला.</string>
     <string name="settings_simple_source_controls_title">सरल नियंत्रण का प्रयोग करें</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">बैटरी अनुकूलन सेटिंग्स खोलें</string>
     <string name="settings_tracebox_title">क्रैश निदान</string>
     <string name="settings_tracebox_root_summary">स्थानीय क्रैश, ANR और संरचनात्मक निदान</string>
-    <string name="settings_tracking_changes_apply_live">बदलाव मौजूदा ट्रैकिंग पर लागू होते हैं</string>
     <string name="settings_balance_title">ऊर्जा और विवरण</string>
-    <string name="settings_balance_custom">कस्टम सेटिंग · संतुलन चुनें</string>
-    <string name="settings_balance_value">संतुलन: %1$s</string>
-    <string name="settings_balance_inherit_value">विवरण · कुल संतुलन: %1$s</string>
-    <string name="settings_balance_inherit">कुल संतुलन इस्तेमाल करें</string>
-    <string name="settings_balance_summary">चुने गए स्रोतों की सामान्य गुणवत्ता चुनें। चालू सत्र शामिल स्रोतों के विवरण को प्राथमिकता देते हैं। संतुलन चुनने से डेटा संग्रह की पुरानी दरें बदलेंगी; स्रोतों की पसंद, बैकग्राउंड की सहमति और सटीकता के फ़िल्टर सुरक्षित रहेंगे।</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">ट्रैकिंग फिर शुरू करें</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">ट्रैकिंग को फिर से शुरू नहीं किया जा सका। फिर से कोशिश करो.</string>
 </resources>

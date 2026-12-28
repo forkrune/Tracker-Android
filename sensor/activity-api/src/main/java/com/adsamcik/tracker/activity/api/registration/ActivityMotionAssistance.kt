@@ -40,6 +40,9 @@ data class ActivityMotionHint(
 /** No replay, history, durable retry, or legacy Activity flow is associated with these hints. */
 interface ActivityMotionAssistance {
 	val hints: Flow<ActivityMotionHint>
+	/** Recheck a buffered hint against the current registration inside the host's authority read. */
+	suspend fun acceptsQueuedHint(hint: ActivityMotionHint): Boolean
+
 	/** Non-null only for a currently acknowledged physical registration and process-local host lease. */
 	val currentAuthority: ActivityMotionAssistanceAuthority?
 }

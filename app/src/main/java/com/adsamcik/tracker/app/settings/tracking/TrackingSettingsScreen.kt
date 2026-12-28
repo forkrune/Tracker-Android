@@ -33,7 +33,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
-import androidx.compose.material.icons.filled.Battery6Bar
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Storage
@@ -49,6 +48,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import com.adsamcik.tracker.R as AppR
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -87,12 +90,9 @@ import com.adsamcik.tracker.app.settings.components.SettingsRowDivider
 import com.adsamcik.tracker.app.settings.components.SliderSettingsItemWithHelp
 import com.adsamcik.tracker.app.settings.components.SwitchSettingsItem
 import com.adsamcik.tracker.app.settings.components.SwitchSettingsItemWithHelp
-import com.adsamcik.tracker.app.settings.ui.TrackingPresetSelector
-import com.adsamcik.tracker.shared.preferences.tracking.TrackingPreset
 import com.adsamcik.tracker.shared.preferences.tracking.LocationBackgroundMode
 import com.adsamcik.tracker.shared.preferences.tracking.SourceCollectionFrequency
 import com.adsamcik.tracker.shared.preferences.tracking.TrackingSourceComponent
-import com.adsamcik.tracker.tracker.source.coordinator.EffectiveSourceState
 import com.adsamcik.tracker.tracker.source.model.SourceKind
 
 @Composable
@@ -482,14 +482,13 @@ internal fun TrackingSettingsContent(
         return
     }
     var technicalDetailsExpanded by remember { mutableStateOf(false) }
-    val sourceNeedsAttention = uiState.runtimeFailureCode != null ||
-        uiState.sourceStatuses.values.any { status ->
-            status.state in setOf(
-                EffectiveSourceState.BLOCKED,
-                EffectiveSourceState.DEGRADED,
-                EffectiveSourceState.FAILED,
-            )
-        }
+    var overridesExpanded by rememberSaveable { mutableStateOf(false) }
+    val showDefault = uiState.showRecordingDetail
+    val inlineAccuracy = uiState.advancedSourceControlsEnabled && uiState.locationEnabled &&
+        uiState.locationProfileVersion == null
+    val showOverrides = uiState.overallBalanceLevel != null &&
+        (showDefault || uiState.hasOverrides || uiState.stepsEnabled)
+    val sourceNeedsAttention = uiState.needsPreviewAttention
 
     LazyColumn(
         modifier = Modifier
@@ -533,34 +532,15 @@ internal fun TrackingSettingsContent(
             }
         }
         }
-        // Changes reconcile into the active source flow; status below reports any blockers.
-        if (uiState.trackingActive) {
+        if (uiState.settingsEditPending && !uiState.settingsSaveFailed &&
+            uiState.sourcePolicyReconciliationDebt == null && !uiState.locationSettingsSaveFailed) {
             item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                Text(
+                    stringResource(AppR.string.fidelity_saving),
+                    Modifier.padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodyMedium,
                 )
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Text(
-                        stringResource(com.adsamcik.tracker.R.string.settings_tracking_changes_apply_live),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
             }
-        }
         }
 
         item { TrackingTurnOffSetting(uiState, onTurnOffTracking, onResumeTracking) }
@@ -627,16 +607,29 @@ internal fun TrackingSettingsContent(
             )
         }
 
-        // --- Battery & detail ---
-        item {
-            SectionHeader(
-                stringResource(com.adsamcik.tracker.R.string.settings_tracking_section_battery_detail),
-                icon = Icons.Default.Battery6Bar,
-            )
+        if (showDefault || showOverrides) {
+            item {
+                SettingsGroupCard {
+                    if (showDefault) SourceBalanceSettingsItem(uiState, onBalanceSelected)
+                    if (showOverrides) {
+                        val action = stringResource(if (overridesExpanded) AppR.string.collapse_details
+                            else AppR.string.expand_details)
+                        TextButton(
+                            onClick = { overridesExpanded = !overridesExpanded },
+                            modifier = Modifier.fillMaxWidth().testTag("sourceDetailToggle"),
+                        ) {
+                            Text(pairLabel(stringResource(AppR.string.fidelity_sources), action))
+                        }
+                    }
+                }
+            }
         }
-
-        item {
-            SourceBalanceSettingsItem(uiState, onBalanceSelected)
+        if (showOverrides && overridesExpanded) {
+            TrackingSourceComponent.entries.forEach { source ->
+                item(key = "detail-${source.name}") {
+                    SourceBalanceOverrideItem(source, uiState, onSourceBalanceSelected)
+                }
+            }
         }
 
         // --- Data collected ---
@@ -672,6 +665,12 @@ internal fun TrackingSettingsContent(
         }
 
         if (uiState.advancedSourceControlsEnabled && uiState.balanceProfileVersion == null) {
+            if (uiState.sourcePlans.isNotEmpty() && !uiState.settingsEditPending) {
+                item {
+                    Text(stringResource(AppR.string.fidelity_preview), Modifier.padding(horizontal = 16.dp),
+                        style = MaterialTheme.typography.labelLarge)
+                }
+            }
             item {
                 AdvancedDataSourceSettings(
                     uiState = uiState,
@@ -694,7 +693,6 @@ internal fun TrackingSettingsContent(
                     onBarometerEnabledChanged = onBarometerEnabledChanged,
                     onWifiEnabledChanged = onWifiEnabledChanged,
                     onCellEnabledChanged = onCellEnabledChanged,
-					onSourceBalanceSelected = onSourceBalanceSelected,
                     onRetrySourceRecovery = onRetrySourceRecovery,
                 )
             }
@@ -714,8 +712,7 @@ internal fun TrackingSettingsContent(
         }
 
         // These parameters only control location requests/filtering, not other source cadences.
-        if (uiState.advancedSourceControlsEnabled && uiState.locationEnabled &&
-            uiState.locationProfileVersion == null) {
+        if (inlineAccuracy) {
             item {
                 SectionHeader(
                     stringResource(com.adsamcik.tracker.R.string.settings_tracking_section_detail),
@@ -748,21 +745,7 @@ internal fun TrackingSettingsContent(
                         helpTextRes = com.adsamcik.tracker.tracker.R.string.help_min_time,
                     )
                     SettingsRowDivider()
-                    SliderSettingsItemWithHelp(
-                        title =
-                            stringResource(
-                                com.adsamcik.tracker.tracker.R.string.settings_tracking_required_accuracy_title
-                            ),
-                        value = uiState.requiredAccuracy.toFloat(),
-                        valueRange = 10f..200f,
-                        steps = 18,
-                        valueLabel = {
-                            String.format(locale, meterAbbreviation,
-                                String.format(locale, "%d", it.toInt()))
-                        },
-                        onValueChange = { onRequiredAccuracyChanged(it.toInt()) },
-                        helpTextRes = com.adsamcik.tracker.tracker.R.string.help_required_accuracy,
-                    )
+                    LocationAccuracyFilter(uiState.requiredAccuracy, onRequiredAccuracyChanged)
                 }
             }
         }
@@ -793,10 +776,10 @@ internal fun TrackingSettingsContent(
                 SettingsItem(
                     title = stringResource(com.adsamcik.tracker.R.string.settings_technical_status_title),
                     subtitle = stringResource(
-                        if (sourceNeedsAttention) {
+                        if (sourceNeedsAttention && !technicalDetailsExpanded) {
                             com.adsamcik.tracker.R.string.settings_technical_status_attention
                         } else {
-                            com.adsamcik.tracker.R.string.settings_technical_status_summary
+                            if (technicalDetailsExpanded) AppR.string.collapse_details else AppR.string.expand_details
                         },
                     ),
                     icon = Icons.Default.Info,
@@ -806,9 +789,12 @@ internal fun TrackingSettingsContent(
             }
         }
         if (technicalDetailsExpanded) {
-            uiState.batteryEstimate?.let { estimate ->
+            // The same qualification limit applies to trip and all-day Location.
+            if (!inlineAccuracy && (uiState.locationEnabled || uiState.ambientLocationEnabled)) {
                 item {
-                    BatteryEstimateCard(estimate)
+                    SettingsGroupCard {
+                        LocationAccuracyFilter(uiState.requiredAccuracy, onRequiredAccuracyChanged)
+                    }
                 }
             }
             item {
@@ -857,7 +843,6 @@ private fun SimpleDataSourceSettings(
     onBarometerEnabledChanged: (Boolean) -> Unit,
     onWifiEnabledChanged: (Boolean) -> Unit,
     onCellEnabledChanged: (Boolean) -> Unit,
-	onSourceBalanceSelected: (TrackingSourceComponent, Int?) -> Unit,
 	onSourcePermission: (TrackingSourceComponent) -> Unit,
     onRetrySourceRecovery: () -> Unit,
 ) {
@@ -870,7 +855,6 @@ private fun SimpleDataSourceSettings(
             onCheckedChange = onLocationEnabledChanged,
         )
 
-		SourceBalanceOverrideItem(TrackingSourceComponent.LOCATION, uiState, onSourceBalanceSelected)
 		SourcePermissionRepair(TrackingSourceComponent.LOCATION,
 			uiState.locationEnabled && (!uiState.permissionCapabilities.hasForegroundLocation ||
 				!uiState.permissionCapabilities.locationServicesEnabled), onSourcePermission)
@@ -892,7 +876,6 @@ private fun SimpleDataSourceSettings(
             onCheckedChange = onActivityEnabledChanged,
         )
 
-		SourceBalanceOverrideItem(TrackingSourceComponent.ACTIVITY, uiState, onSourceBalanceSelected)
 		SourcePermissionRepair(TrackingSourceComponent.ACTIVITY,
 			uiState.activityEnabled && !uiState.activityPermissionGranted, onSourcePermission)
         AllDaySensorRecovery(AmbientTrackingSource.ACTIVITY, uiState.activityEnabled,
@@ -917,7 +900,6 @@ private fun SimpleDataSourceSettings(
         )
 		StepsProviderPermissionRepair(uiState, onStepsProviderPermission)
 
-		SourceBalanceOverrideItem(TrackingSourceComponent.STEPS, uiState, onSourceBalanceSelected)
         SettingsRowDivider()
         SwitchSettingsItem(
             title = stringResource(com.adsamcik.tracker.tracker.R.string.settings_barometer_enabled_title),
@@ -936,7 +918,6 @@ private fun SimpleDataSourceSettings(
             onCheckedChange = onBarometerEnabledChanged,
         )
 
-		SourceBalanceOverrideItem(TrackingSourceComponent.PRESSURE, uiState, onSourceBalanceSelected)
         AllDaySensorRecovery(AmbientTrackingSource.PRESSURE, uiState.barometerEnabled,
             uiState.ambientSourceAvailability.getValue(AmbientTrackingSource.PRESSURE), onRetrySourceRecovery)
         SettingsRowDivider()
@@ -955,7 +936,6 @@ private fun SimpleDataSourceSettings(
             onCheckedChange = onWifiEnabledChanged,
         )
 
-		SourceBalanceOverrideItem(TrackingSourceComponent.WIFI, uiState, onSourceBalanceSelected)
 		SourcePermissionRepair(TrackingSourceComponent.WIFI,
 			uiState.wifiEnabled && !uiState.wifiPermissionGranted, onSourcePermission)
         SettingsRowDivider()
@@ -973,7 +953,6 @@ private fun SimpleDataSourceSettings(
             checked = uiState.cellEnabled,
             onCheckedChange = onCellEnabledChanged,
         )
-		SourceBalanceOverrideItem(TrackingSourceComponent.CELL, uiState, onSourceBalanceSelected)
 		SourcePermissionRepair(TrackingSourceComponent.CELL,
 			uiState.cellEnabled && !uiState.cellPermissionGranted, onSourcePermission)
     }
@@ -1424,3 +1403,21 @@ private val AUTO_TRACKING_MODE_OPTIONS = listOf(
         descriptionRes = com.adsamcik.tracker.R.string.setup_auto_tracking_in_motion_desc,
     ),
 )
+
+@Composable
+private fun LocationAccuracyFilter(accuracy: Int, onChanged: (Int) -> Unit) {
+    val locale = LocalConfiguration.current.locales[0]
+    val unit = stringResource(com.adsamcik.tracker.shared.preferences.R.string.meter_abbr)
+    SliderSettingsItemWithHelp(
+        title = stringResource(com.adsamcik.tracker.tracker.R.string.settings_tracking_required_accuracy_title),
+        value = accuracy.toFloat(),
+        valueRange = 10f..200f,
+        steps = 18,
+        valueLabel = { String.format(locale, unit, String.format(locale, "%d", it.toInt())) },
+        onValueChange = { value ->
+            val meters = value.toInt().coerceAtLeast(1)
+            if (meters != accuracy) onChanged(meters)
+        },
+        helpTextRes = com.adsamcik.tracker.tracker.R.string.help_required_accuracy,
+    )
+}

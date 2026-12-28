@@ -232,7 +232,6 @@
     <string name="tracking_preset_done">Parodykite tik pasirinktas</string>
     <string name="tracking_preset_customized_summary">Tiksliai sureguliavote sekimą. Norėdami atstatyti, pasirinkite aukščiau esantį išankstinį nustatymą.</string>
     <string name="settings_tracking_section_start_stop">Automatinis sekimas</string>
-    <string name="settings_tracking_section_battery_detail">Sekimo kokybė</string>
     <string name="settings_tracking_section_data_collected">Susirinkti duomenys</string>
     <string name="settings_tracking_section_detail">Vietos rinkimas</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Išvažiavimas į lauką (nepriimtinis)</string>
@@ -295,7 +294,6 @@
     <string name="settings_cell_source_compact">Nedauginės bokšto kontekstas</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Techninė būklė</string>
-    <string name="settings_technical_status_summary">Akumuliatoriaus skaičiavimas, leidimai ir surinkimo statusas.</string>
     <string name="settings_technical_status_attention">Kai kuriems kolekcijos šaltiniams reikia atkreipti dėmesį. Atvėrę detalėms.</string>
     <string name="settings_simple_source_controls_title">Naudokite paprastas valdymo priemones</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -434,13 +432,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Atvira baterio optimizacijos nustatymas</string>
     <string name="settings_tracebox_title">Strigčių diagnostika</string>
     <string name="settings_tracebox_root_summary">Vietinė strigčių, ANR ir struktūrinė diagnostika</string>
-    <string name="settings_tracking_changes_apply_live">Pakeitimai atnaujina dabartinį sekimą</string>
     <string name="settings_balance_title">Energija ir detalumas</string>
-    <string name="settings_balance_custom">Pasirinktinės nuostatos · Pasirinkti balansą</string>
-    <string name="settings_balance_value">Balansas: %1$s</string>
-    <string name="settings_balance_inherit_value">Detalės · Bendras balansas: %1$s</string>
-    <string name="settings_balance_inherit">Naudoti bendrą balansą</string>
-    <string name="settings_balance_summary">Pasirinkite įprastą pasirinktų šaltinių kokybę. Aktyvios sesijos teikia pirmenybę dalyvaujančių šaltinių detalumui. Pasirinkus balansą pakeičiamas senasis rinkimo dažnis; šaltinių pasirinkimai, sutikimas rinkti fone ir tikslumo filtrai lieka išsaugoti.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Tęsti stebėjimą</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Negalima atnaujinti sekimo. Pabandyk dar kartą.</string>
 </resources>

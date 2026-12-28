@@ -11,11 +11,10 @@ import com.adsamcik.tracker.shared.base.data.NativeSessionActivity
 import com.adsamcik.tracker.shared.base.database.dao.ActivityDao
 import com.adsamcik.tracker.shared.base.di.ApplicationScope
 import com.adsamcik.tracker.stats.api.repository.DomainEventRepository
-import com.adsamcik.tracker.stats.api.value.EpochMs
 import dagger.hilt.android.qualifiers.ApplicationContext
 import com.adsamcik.tracker.shared.base.startup.ModuleInitializer
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -58,7 +57,8 @@ class ActivityModuleInitializer @Inject constructor(
 		}
 		appScope.launch(dispatchers.default) {
 			consumer.processUnconsumed()
-			domainEventRepository.observeEvents(EpochMs(0L)).collectLatest {
+			// A new wake must not cancel a batch between its effects and cursor acknowledgement.
+			domainEventRepository.observeEventChanges().collect {
 				consumer.processUnconsumed()
 			}
 		}

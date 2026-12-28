@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Optagelsesdetaljer</string>
+    <string name="fidelity_sources">Efter kilde</string>
+    <string name="fidelity_overview">Overblik</string>
+    <string name="fidelity_main">Vigtige ændringer</string>
+    <string name="fidelity_detailed">Detaljeret</string>
+    <string name="fidelity_finest">Flest detaljer</string>
+    <string name="fidelity_passive">Lyt efter ændringer</string>
+    <string name="fidelity_regular">Lejlighedsvis kontrol</string>
+    <string name="fidelity_frequent">Hyppigere kontrol</string>
+    <string name="fidelity_inherit">Brug standard</string>
+    <string name="fidelity_when_enabled">Når slået til</string>
+    <string name="fidelity_preview">Gemte anmodninger · kun eksempel</string>
+    <string name="fidelity_limited">Kan være begrænset</string>
+    <string name="fidelity_unavailable">Ikke tilgængelig</string>
+    <string name="fidelity_saving">Gemmer…</string>
+    <string name="fidelity_adopt">Erstatter egne intervaller. Kilder, adgang, særlige kildevalg og præcisionsfiltre bevares.</string>
+    <string name="fidelity_hint">På ture kan de første tre valg hæves til %1$s.</string>
+    <string name="fidelity_steps">Indstilling for opdatering af skridt. Skridt tælles på samme måde.</string>
+    <string name="fidelity_first_steps">Et skift kan give hyppigere opdatering af skridt.</string>
+    <string name="fidelity_radio">Ture kan anmode om ekstra kontrol, selv når der lyttes efter ændringer.</string>
+    <string name="fidelity_spacing">Erstatter egne tidsintervaller og afstande mellem rutepunkter. Adgang og præcisionsgrænser bevares.</string>
+    <string name="fidelity_direct">Direkte skridttæller</string>
+    <string name="fidelity_efficient">Sjældnere</string>
+    <string name="fidelity_responsive">Hurtig reaktion</string>
+</resources>

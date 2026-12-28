@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">Ara biss magħżula</string>
     <string name="tracking_preset_customized_summary">Irfinajt it-traċċar. Agħżel profil hawn fuq biex tirrisettja.</string>
     <string name="settings_tracking_section_start_stop">Traċċar awtomatiku</string>
-    <string name="settings_tracking_section_battery_detail">Il-kwalità tat-traċċar</string>
     <string name="settings_tracking_section_data_collected">Id-data miġbura</string>
     <string name="settings_tracking_section_detail">Ġbir tal-post</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Vjaġġi barra (fakultattivi)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">Kontext tal-torri qrib</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Stat tekniku</string>
-    <string name="settings_technical_status_summary">L-istima tal-batterija, il-permessi, u l-istatus tal-ġbir.</string>
     <string name="settings_technical_status_attention">Xi sorsi taʼ ġbir jeħtieġu attenzjoni. Ħu miftuħ għal dettalji.</string>
     <string name="settings_simple_source_controls_title">Uża kontrolli sempliċi</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Settings ta \' ottimizzazzjoni tal-batterija miftuħa</string>
     <string name="settings_tracebox_title">Dijanjostiċi tal-waqgħat</string>
     <string name="settings_tracebox_root_summary">Dijanjostiċi lokali tal-waqgħat, ANR u struttura</string>
-    <string name="settings_tracking_changes_apply_live">Il-bidliet jaġġornaw it-traċċar kurrenti</string>
     <string name="settings_balance_title">Enerġija u dettall</string>
-    <string name="settings_balance_custom">Settings personalizzati · Agħżel bilanċ</string>
-    <string name="settings_balance_value">Bilanċ: %1$s</string>
-    <string name="settings_balance_inherit_value">Dettalji · Bilanċ ġenerali: %1$s</string>
-    <string name="settings_balance_inherit">Uża l-bilanċ ġenerali</string>
-    <string name="settings_balance_summary">Agħżel il-kwalità tas-soltu għas-sorsi magħżula. Is-sessjonijiet attivi jippreferu d-dettall għas-sorsi li jieħdu sehem. L-għażla ta\' bilanċ tissostitwixxi r-rati ta\' ġbir antiki; l-għażliet tas-sorsi, il-kunsens għall-ġbir fl-isfond u l-filtri tal-preċiżjoni jinżammu.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Kompli t-traċċar</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Ma setgħux jerġgħu jsegwu. Ipprova mill-ġdid.</string>
 </resources>

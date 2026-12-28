@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Ħalli aċċess għall-post</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Agħżel id- dettall ta \' post adattattiv</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Id-dettalji tal-post: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Il-potenza tal-pożizzjoni u d-dettalji</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Agħżel livell biex jadotta Lokalizzazzjoni adattattiva. Il- bilanċ huwa l- default; sessjonijiet ħajjin jippreferu aktar dettalji. Android u l-aċċess tiegħek jistgħu jillimitaw ir-riżultat.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">L-enerġija l-ewwel</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Il-poter ta \' favori</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Ibbilanċjat</string>

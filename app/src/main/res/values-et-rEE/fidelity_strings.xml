@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Salvestuse üksikasjalikkus</string>
+    <string name="fidelity_sources">Allika järgi</string>
+    <string name="fidelity_overview">Ülevaade</string>
+    <string name="fidelity_main">Peamised muutused</string>
+    <string name="fidelity_detailed">Üksikasjalik</string>
+    <string name="fidelity_finest">Kõige üksikasjalikum</string>
+    <string name="fidelity_passive">Kuula muutusi</string>
+    <string name="fidelity_regular">Aeg-ajalt kontrollimine</string>
+    <string name="fidelity_frequent">Sagedam kontrollimine</string>
+    <string name="fidelity_inherit">Kasuta vaikeväärtust</string>
+    <string name="fidelity_when_enabled">Kui on sisse lülitatud</string>
+    <string name="fidelity_preview">Salvestatud taotlused · ainult eelvaade</string>
+    <string name="fidelity_limited">Võib olla piiratud</string>
+    <string name="fidelity_unavailable">Pole saadaval</string>
+    <string name="fidelity_saving">Salvestamine…</string>
+    <string name="fidelity_adopt">Asendab kohandatud intervallid. Allikad, juurdepääs, eriseaded ja täpsusfiltrid säilivad.</string>
+    <string name="fidelity_hint">Teekonnal võivad kolm esimest valikut tõusta tasemele „%1$s“.</string>
+    <string name="fidelity_steps">Sammude uuendamise eelistus. Sammude lugemine ei muutu.</string>
+    <string name="fidelity_first_steps">Pärast muutmist võidakse samme sagedamini uuendada.</string>
+    <string name="fidelity_radio">Teekonnal võidakse ka muutuste kuulamisel küsida lisakontrolle.</string>
+    <string name="fidelity_spacing">Asendab kohandatud ajavahed ja teekonnapunktide vahed. Juurdepääs ja täpsuspiirid säilivad.</string>
+    <string name="fidelity_direct">Otsene sammulugeja</string>
+    <string name="fidelity_efficient">Harvem</string>
+    <string name="fidelity_responsive">Kiire reageerimine</string>
+</resources>

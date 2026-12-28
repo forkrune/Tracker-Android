@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Tillad adgang til placering</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Vælg adaptive placeringsdetaljer</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Lokationsdetaljer: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Lokaliseringsstyrke og detaljer</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Vælg et niveau til at indtage adaptiv placering. Balanceret er standard; live sessioner foretrækker mere detaljer. Android og din adgang kan begrænse resultatet.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Strøm først</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Favor magt</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Afbalanceret</string>

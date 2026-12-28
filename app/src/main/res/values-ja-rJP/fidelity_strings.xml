@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">記録の細かさ</string>
+    <string name="fidelity_sources">データ元ごと</string>
+    <string name="fidelity_overview">概要</string>
+    <string name="fidelity_main">主な変化</string>
+    <string name="fidelity_detailed">詳細</string>
+    <string name="fidelity_finest">最も詳細</string>
+    <string name="fidelity_passive">変化の通知を受信</string>
+    <string name="fidelity_regular">時々確認</string>
+    <string name="fidelity_frequent">より頻繁に確認</string>
+    <string name="fidelity_inherit">既定値を使用</string>
+    <string name="fidelity_when_enabled">有効にしたとき</string>
+    <string name="fidelity_preview">保存済みのリクエスト · プレビューのみ</string>
+    <string name="fidelity_limited">制限される場合があります</string>
+    <string name="fidelity_unavailable">利用できません</string>
+    <string name="fidelity_saving">保存中…</string>
+    <string name="fidelity_adopt">独自の時間間隔を置き換えます。データ元、アクセス権、個別設定、精度フィルターは維持されます。</string>
+    <string name="fidelity_hint">移動中は最初の3つの選択肢が「%1$s」に引き上げられる場合があります。</string>
+    <string name="fidelity_steps">歩数の更新に関する設定です。歩数の数え方は変わりません。</string>
+    <string name="fidelity_first_steps">切り替えると歩数の更新が増える場合があります。</string>
+    <string name="fidelity_radio">変化の通知を受け取る設定でも、移動中は追加で確認を求める場合があります。</string>
+    <string name="fidelity_spacing">独自の時間間隔と経路上の地点間隔を置き換えます。アクセス権と精度の制限は変わりません。</string>
+    <string name="fidelity_direct">直接計測する歩数計</string>
+    <string name="fidelity_efficient">低頻度</string>
+    <string name="fidelity_responsive">すばやく反応</string>
+</resources>

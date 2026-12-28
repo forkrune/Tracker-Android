@@ -234,7 +234,6 @@
     <string name="tracking_preset_done">Len zobraziť vybrané</string>
     <string name="tracking_preset_customized_summary">Sledovanie ste doladili. Obnovenie vykonáte výberom predvoľby vyššie.</string>
     <string name="settings_tracking_section_start_stop">Automatické sledovanie</string>
-    <string name="settings_tracking_section_battery_detail">Kvalita sledovania</string>
     <string name="settings_tracking_section_data_collected">Zhromaždené údaje</string>
     <string name="settings_tracking_section_detail">Zber polohy</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Výlety vonku (voliteľné)</string>
@@ -297,7 +296,6 @@
     <string name="settings_cell_source_compact">Kontext blízkej veže</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Technický stav</string>
-    <string name="settings_technical_status_summary">Odhad batérie, povolenia a stav zberu.</string>
     <string name="settings_technical_status_attention">Niektoré zdroje zbierok potrebujú pozornosť. Otvorené pre detaily.</string>
     <string name="settings_simple_source_controls_title">Používajte jednoduché ovládanie</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -438,13 +436,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Otvorte nastavenia optimalizácie batérie</string>
     <string name="settings_tracebox_title">Diagnostika zlyhaní</string>
     <string name="settings_tracebox_root_summary">Lokálna diagnostika zlyhaní, ANR a štruktúry</string>
-    <string name="settings_tracking_changes_apply_live">Zmeny sa použijú v prebiehajúcom sledovaní</string>
     <string name="settings_balance_title">Spotreba a podrobnosti</string>
-    <string name="settings_balance_custom">Vlastné nastavenia · Vybrať vyváženie</string>
-    <string name="settings_balance_value">Vyváženie: %1$s</string>
-    <string name="settings_balance_inherit_value">Podrobnosti · Celkové vyváženie: %1$s</string>
-    <string name="settings_balance_inherit">Použiť celkové vyváženie</string>
-    <string name="settings_balance_summary">Vyberte bežnú kvalitu vybraných zdrojov. Aktívne relácie uprednostňujú podrobnosti zapojených zdrojov. Voľba vyváženia nahradí predchádzajúce frekvencie zberu; voľby zdrojov, súhlas so zberom na pozadí a filtre presnosti zostanú zachované.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Pokračovať v sledovaní</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Nemôžem pokračovať v sledovaní. Skúste to znova.</string>
 </resources>

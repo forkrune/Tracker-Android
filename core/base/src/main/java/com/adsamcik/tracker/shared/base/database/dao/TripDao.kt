@@ -29,7 +29,7 @@ interface TripDao {
 		       has_distance_anomaly AS hasDistanceAnomaly
 		FROM session_segment
 		WHERE sample_count > 0
-		ORDER BY startTimeMs DESC
+		ORDER BY startTimeMs DESC, id DESC
 		"""
 	)
 	fun getAllPaged(): PagingSource<Int, Trip>
@@ -46,7 +46,7 @@ interface TripDao {
 		       has_distance_anomaly AS hasDistanceAnomaly
 		FROM session_segment
 		WHERE start_time_ms <= :toMs AND end_time_ms >= :fromMs AND sample_count > 0
-		ORDER BY startTimeMs DESC
+		ORDER BY startTimeMs DESC, id DESC
 		"""
 	)
 	fun getPagedOverlapping(fromMs: Long, toMs: Long): PagingSource<Int, Trip>

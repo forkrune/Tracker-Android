@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">Alleen geselecteerd weergeven</string>
     <string name="tracking_preset_customized_summary">Je hebt tracking verfijnd. Kies hierboven een voorinstelling om te resetten.</string>
     <string name="settings_tracking_section_start_stop">Automatische opsporing</string>
-    <string name="settings_tracking_section_battery_detail">Trackingkwaliteit</string>
     <string name="settings_tracking_section_data_collected">Verzamelde gegevens</string>
     <string name="settings_tracking_section_detail">Locatieverzameling</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Buitenlandse reizen (optioneel)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">Nabijgelegen torencontext</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Technische status</string>
-    <string name="settings_technical_status_summary">Batterijschatting, toestemmingen en verzamelstatus.</string>
     <string name="settings_technical_status_attention">Sommige bronnen van verzameling hebben aandacht nodig. Open voor details.</string>
     <string name="settings_simple_source_controls_title">Gebruik eenvoudige controles</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Open batterijoptimalisatie-instellingen</string>
     <string name="settings_tracebox_title">Crashdiagnostiek</string>
     <string name="settings_tracebox_root_summary">Lokale crash-, ANR- en structurele diagnostiek</string>
-    <string name="settings_tracking_changes_apply_live">Wijzigingen werken de huidige tracking bij</string>
     <string name="settings_balance_title">Energie en detail</string>
-    <string name="settings_balance_custom">Aangepaste instellingen · Balans kiezen</string>
-    <string name="settings_balance_value">Balans: %1$s</string>
-    <string name="settings_balance_inherit_value">Details · Algemene balans: %1$s</string>
-    <string name="settings_balance_inherit">Algemene balans gebruiken</string>
-    <string name="settings_balance_summary">Kies de gebruikelijke kwaliteit voor je geselecteerde bronnen. Actieve sessies geven voorrang aan detail voor deelnemende bronnen. Een gekozen balans vervangt eerdere verzamelfrequenties; bronkeuzes, toestemming voor achtergrondverzameling en nauwkeurigheidsfilters blijven bewaard.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Tracking hervatten</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Ik kon niet opnieuw traceren. Probeer het nog eens.</string>
 </resources>

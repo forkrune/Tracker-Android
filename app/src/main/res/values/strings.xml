@@ -276,23 +276,7 @@
     <string name="battery_impact_low">Low impact</string>
     <string name="battery_impact_moderate">Moderate impact</string>
     <string name="battery_impact_high">High impact</string>
-    <string name="settings_battery_estimate_title" translatable="false">Estimated current battery use</string>
-    <string name="settings_battery_estimate_summary" translatable="false">An approximate comparison for these settings. Actual use varies with movement, signal conditions, and your device.</string>
-    <string name="settings_battery_estimate_show_details" translatable="false">How this estimate works</string>
-    <string name="settings_battery_estimate_hide_details" translatable="false">Hide estimate details</string>
-    <string name="settings_battery_confidence" translatable="false">Confidence: %1$s</string>
-    <string name="settings_battery_drivers" translatable="false">Main drivers: %1$s</string>
-    <string name="settings_battery_comparison" translatable="false">Comparison: %1$s</string>
-    <string name="settings_battery_assumptions" translatable="false">Assumptions: %1$s</string>
-    <string name="settings_battery_generic_prior" translatable="false">No trustworthy percentage range is available yet. This relative estimate uses generic device behavior.</string>
-    <string name="settings_battery_observed_range" translatable="false">Observed total device drain in comparable sessions: %1$.1f–%2$.1f%% per hour.</string>
-    <string name="settings_battery_incremental_range" translatable="false">Estimated incremental Tracker drain: %1$.1f–%2$.1f%% per hour.</string>
-    <string name="settings_battery_relative_range" translatable="false">Relative comparison range: %1$.1f–%2$.1f. This is not a device-drain percentage.</string>
-    <string name="settings_battery_platform_caveat" translatable="false">Android may batch, delay, or throttle delivery. Source costs can share wakeups and are not simply additive.</string>
 
-    <string name="settings_effective_status_title" translatable="false">Requested and effective status</string>
-    <string name="settings_effective_status_running" translatable="false">Tracking is active. Requested plan r%1$s; applied plan r%2$s.</string>
-    <string name="settings_effective_status_idle" translatable="false">Tracking is not active. Saved requests are shown below; permissions and device constraints are evaluated without pretending a provider is running.</string>
     <string name="settings_runtime_telemetry_title" translatable="false">Local runtime telemetry (since app start)</string>
     <string name="settings_runtime_telemetry_summary" translatable="false">Projected events: %1$d • plan revisions: %2$d • tracking frames: %3$d • frame wake lock: %4$d ms • source timer wakeups: %5$d • source requests served: %6$d</string>
     <string name="settings_advanced_source_controls_title" translatable="false">Advanced controls</string>
@@ -363,7 +347,6 @@
     <string name="tracking_preset_done">Show selected only</string>
     <string name="tracking_preset_customized_summary">You\'ve fine-tuned tracking. Pick a preset above to reset.</string>
     <string name="settings_tracking_section_start_stop">Automatic tracking</string>
-    <string name="settings_tracking_section_battery_detail">Tracking quality</string>
     <string name="settings_tracking_section_data_collected">Data collected</string>
     <string name="settings_tracking_section_detail">Location filters</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Outside trips (optional)</string>
@@ -426,7 +409,6 @@
     <string name="settings_cell_source_compact">Nearby tower context</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Technical status</string>
-    <string name="settings_technical_status_summary">Battery estimate, permissions, and collection status.</string>
     <string name="settings_technical_status_attention">Some collection sources need attention. Open for details.</string>
     <string name="settings_simple_source_controls_title">Use simple controls</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -590,13 +572,7 @@
     <string name="settings_tracebox_title">Crash diagnostics</string>
     <string name="settings_tracebox_root_summary">Local crash, ANR, and structural diagnostics</string>
 
-    <string name="settings_tracking_changes_apply_live">Changes update current tracking</string>
     <string name="settings_balance_title">Power and detail</string>
-    <string name="settings_balance_custom">Custom settings · Choose balance</string>
-    <string name="settings_balance_value">Balance: %1$s</string>
-    <string name="settings_balance_inherit_value">Details · Use overall: %1$s</string>
-    <string name="settings_balance_inherit">Use overall balance</string>
-    <string name="settings_balance_summary">Choose the usual quality for your selected sources. Live sessions favor detail for participating sources. Choosing a balance replaces legacy collection rates; source choices, background consent and accuracy filters stay as saved.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Resume tracking</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Couldn’t resume tracking. Try again.</string>
 </resources>

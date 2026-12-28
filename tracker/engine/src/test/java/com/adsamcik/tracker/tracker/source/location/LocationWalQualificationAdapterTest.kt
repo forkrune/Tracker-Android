@@ -131,6 +131,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotSame
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -140,6 +141,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.withTimeoutOrNull
@@ -1367,6 +1371,93 @@ class LocationWalQualificationAdapterTest {
 	}
 
 	@Test
+	fun `Location gap with compact partial coverage drains real points once and rejects altered proof on replay`() = roomTest {
+		val request = boundedLocationDrain()
+		val dao = database.sourceSessionDao()
+		val receipt = requireNotNull(dao.rawRunRetirements(LOGICAL_ID, RUN_ID, LOCATION_SOURCE, 2)
+			.single().validatedOrNull())
+		assertEquals("COMPLETE", receipt.stopStatus)
+		assertEquals("PARTIAL_UNOBSERVABLE", request.memberships.single().stopStatus)
+		assertEquals(0L, database.locationSampleDao().countAll())
+		val rows = database.sourceEventWalDao().eventsAfter(0L, 10)
+		val dispatchers = TestDispatchersProvider(Dispatchers.Unconfined)
+		val writer = ProtectedLocationOfflineCanonicalWriter(context, database, dispatchers,
+			newLocationPersistence(dispatchers, RoomPersistenceTransactor(database)))
+		val router = RoomSourceProductDrainRouter(database, mockk(), mockk(), mockk(), mockk(), mockk(),
+			ProtectedLocationCanonicalSourceDrain(ProtectedLocationCanonicalHandoff(database, subject, writer)))
+		for (before in listOf(0L, 2L)) {
+			val foreign = request.memberships.single().copy(sourceInstanceId = "other-owner")
+			assertIs<SourceProductDrainResult.AuthorityChanged>(
+				router.drainThrough(request.copy(memberships = listOf(foreign))))
+			assertEquals(before, database.locationSampleDao().countAll())
+			for (invalid in listOf(
+				receipt.copy(providerFlushOutcome = "FAILED"),
+				receipt.copy(providerFlushOutcome = "TIMED_OUT"),
+				receipt.copy(registrationRemovalOutcome = "FAILED"),
+				receipt.copy(appDrainComplete = false),
+				receipt.copy(callbackEntryBarrierSequence = 1L),
+				receipt.copy(lastSourceSequence = requireNotNull(receipt.lastSourceSequence) + 1L),
+				receipt.copy(leaseGeneration = receipt.leaseGeneration + 1L),
+				receipt.copy(cutoffElapsedRealtimeNanos = receipt.cutoffElapsedRealtimeNanos - 1L),
+			)) {
+				assertEquals(1, dao.updateRunRetirement(invalid))
+				assertIs<SourceProductDrainResult.AuthorityChanged>(router.drainThrough(request))
+				assertEquals(before, database.locationSampleDao().countAll())
+			}
+			assertEquals(1, dao.updateRunRetirement(receipt))
+			val result = assertIs<SourceProductDrainResult.Complete>(router.drainThrough(request))
+			assertEquals(rows.last().admissionOrdinal, result.lastMaterializedAdmissionOrdinal)
+			assertEquals(2L, database.locationSampleDao().countAll())
+			rows.forEach { assertNotNull(database.locationPurposeDao().receiptByEvent(it.eventId)) }
+		}
+		assertEquals("PARTIAL_UNOBSERVABLE", dao.completenessForServiceRun(LOGICAL_ID, RUN_ID).single().stopStatus)
+		assertEquals(receipt, dao.rawRunRetirements(LOGICAL_ID, RUN_ID, LOCATION_SOURCE, 2).single().validatedOrNull())
+	}
+
+	// A completed provider drain with a single failed callback. The native fixture retains
+	// two valid fixes in the same delivery. Callback sequence and WAL sequence are distinct.
+	private suspend fun boundedLocationDrain(): SourceProductDrainRequest {
+		writeNativeMovingSession(drain = false)
+		val endpoint = database.sourceEventWalDao().eventsAfter(0L, 10).last()
+		val dao = database.sourceSessionDao()
+		val session = requireNotNull(dao.session(LOGICAL_ID))
+		dao.updateSession(session.copy(state = "STOPPING", currentServiceRunId = RUN_ID, completedAtMs = null))
+		dao.updateServiceRun(requireNotNull(dao.serviceRun(RUN_ID)).copy(state = "STOPPING", completedAtMs = null,
+			runtimeAcknowledgement = "PENDING", presentationAcknowledgement = SourceServiceRunEntity.PRESENTATION_PENDING,
+			presentationAcknowledgedAtMs = null))
+		val receipt = SourceRunRetirementEntity(LOGICAL_ID, RUN_ID, LOCATION_SOURCE, SOURCE_INSTANCE,
+			REGISTRATION_GENERATION, "bounded-location", 1, LEASE_GENERATION, 900_000_000L, 2_000L,
+			SourceRunRetirementEntity.STATE_ACKNOWLEDGED, PLAN_REVISION, 2L, endpoint.sourceSequence,
+			endpoint.admissionOrdinal, 1L, 2L, 2L, "REMOVED", "COMPLETE",
+			"PROVIDER_COMPLETENESS_UNOBSERVABLE", true, "COMPLETE", 2_000L)
+		dao.insertRunRetirementIntent(receipt)
+		dao.saveCompleteness(SourceSessionCompletenessEntity(LOGICAL_ID, RUN_ID, LOCATION_SOURCE, SOURCE_INSTANCE,
+			REGISTRATION_GENERATION, endpoint.admissionOrdinal, endpoint.sourceSequence, true,
+			"PROVIDER_COMPLETENESS_UNOBSERVABLE", "PARTIAL_UNOBSERVABLE", 2L, 2L, 2_000L))
+		val claim = SourceDrainRetirementClaim(SourceKind.LOCATION, SOURCE_INSTANCE, REGISTRATION_GENERATION,
+			receipt.actionId, receipt.attemptCount, receipt.leaseGeneration, cleanupOnly = false)
+		return assertIs<SourceProductDrainPlan.Ready>(buildSourceProductDrainPlan(database, LOGICAL_ID, RUN_ID,
+			900_000_000L, 2_000L, endpoint.admissionOrdinal, SourceProductDrainAuthority(
+				mapOf(LOCATION_SOURCE to dao.manifestSources(LOGICAL_ID, MANIFEST_REVISION)), listOf(claim))))
+			.requests.single()
+	}
+
+	@Test
+	fun `extra compact Location rows cannot extend a verified claim or disappear beyond the read bound`() = roomTest {
+		val request = boundedLocationDrain()
+		val dao = database.sourceSessionDao()
+		val compact = dao.completenessForServiceRun(LOGICAL_ID, RUN_ID).single()
+		// These additional rows deliberately have no corresponding ownership or retirement proof.
+		for (offset in 1L..63L) {
+			dao.saveCompleteness(compact.copy(registrationGeneration = compact.registrationGeneration + offset))
+		}
+		assertEquals("SOURCE_DRAIN_COMPLETENESS_CHANGED", authenticateSourceProductDrainRequest(database, request))
+		dao.saveCompleteness(compact.copy(registrationGeneration = compact.registrationGeneration + 64L))
+		assertEquals("SOURCE_DRAIN_COMPLETENESS_OVERFLOW", authenticateSourceProductDrainRequest(database, request))
+		assertEquals(0L, database.locationSampleDao().countAll())
+	}
+
+	@Test
 	fun `retired interrupted Location drains admitted points without claiming complete acquisition`() = roomTest {
 		val request = interruptedLocationDrain()
 		val raw = database.sourceEventWalDao().eventsAfter(0L, 10)
@@ -1680,6 +1771,13 @@ class LocationWalQualificationAdapterTest {
 	fun `fallback receipt cancellation propagates after successful cleanup releases lifecycle`() =
 		roomTest {
 			assertFallbackReceiptCancellation(cleanupFails = false)
+		}
+
+	@Test
+	fun `fallback cancellation retains the permit until the cleanup transaction child has finished`() =
+		roomTest {
+			val tail = DelayedCleanupTransaction(RoomPersistenceTransactor(database))
+			assertFallbackReceiptCancellation(cleanupFails = false, cleanupTail = tail)
 		}
 
 	@Test
@@ -4203,10 +4301,48 @@ class LocationWalQualificationAdapterTest {
 		)
 	}
 
+	// Keep a child of the cleanup job alive after the real Room result, as when the transaction
+	// executor has resumed its caller but has not yet exited its runBlocking scope.
+	private class DelayedCleanupTransaction(
+		private val delegate: TrackingPersistenceTransactor,
+	) : TrackingPersistenceTransactor {
+		private val pending = CompletableDeferred<Boolean>()
+		private val release = CompletableDeferred<Unit>()
+		var armed = false
+
+		override suspend fun <R> inTransaction(block: suspend () -> R): R {
+			val result = delegate.inTransaction(block)
+			if (armed) {
+				armed = false
+				CoroutineScope(currentCoroutineContext()).launch {
+					pending.complete(true)
+					release.await()
+				}
+			}
+			return result
+		}
+
+		suspend fun assertPermitHeld(draining: Job, lease: ExclusiveTrackingPersistenceLifecycleLease) {
+			draining.invokeOnCompletion { pending.complete(false) }
+			try {
+				assertTrue(pending.await(), "The cleanup transaction must run before drain completion")
+				assertFalse(draining.isCompleted)
+				val premature = lease.tryAcquireOfflineLocationRecovery()
+				premature?.release()
+				assertNull(premature, "The offline permit must cover the transaction child")
+			} finally {
+				release.complete(Unit)
+			}
+		}
+	}
+
 	// Keep the real fallback receipt cancellation, retained failure chain, cleanup retry and lease-release
 	// assertions together.
 	@Suppress("LongMethod")
-	private suspend fun CoroutineScope.assertFallbackReceiptCancellation(cleanupFails: Boolean) {
+	private suspend fun CoroutineScope.assertFallbackReceiptCancellation(
+		cleanupFails: Boolean,
+		cleanupTail: DelayedCleanupTransaction? = null,
+	) {
 		installValidFixture(
 			payloadVersion = LOCATION_MOCK_PROVENANCE_PAYLOAD_VERSION,
 			deliveryPayloads = listOf(locationPayload(isMock = false)),
@@ -4216,7 +4352,8 @@ class LocationWalQualificationAdapterTest {
 		installProtectedHandoffAuthority(ordinal)
 		val dispatchers = TestDispatchersProvider(Dispatchers.Unconfined)
 		val lifecycleLease = ExclusiveTrackingPersistenceLifecycleLease()
-		val persistence = spyk(newLocationPersistence(dispatchers, RoomPersistenceTransactor(database)))
+		val transactor = cleanupTail ?: RoomPersistenceTransactor(database)
+		val persistence = spyk(newLocationPersistence(dispatchers, transactor))
 		val originalWriteFailure = IllegalStateException("original offline write failure")
 		val cleanupRetryFailure = IllegalStateException("offline cleanup retry failure")
 		var stopCalls = 0
@@ -4276,7 +4413,9 @@ class LocationWalQualificationAdapterTest {
 		}
 		fallbackReceiptEntered.await()
 
+		cleanupTail?.armed = true
 		draining.cancel()
+		cleanupTail?.assertPermitHeld(draining, lifecycleLease)
 		draining.join()
 		assertFailsWith<CancellationException> { draining.await() }
 		val cancellation = propagatedCancellation.await()

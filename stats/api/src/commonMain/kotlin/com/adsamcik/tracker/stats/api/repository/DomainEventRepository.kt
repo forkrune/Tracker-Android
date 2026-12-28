@@ -3,6 +3,7 @@ package com.adsamcik.tracker.stats.api.repository
 import com.adsamcik.tracker.stats.api.event.DomainEvent
 import com.adsamcik.tracker.stats.api.value.EpochMs
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /**
  * A persisted [DomainEvent] paired with its row id. Consumers ack via
@@ -25,6 +26,13 @@ interface DomainEventRepository {
 	 * with [markBatchConsumed] so events are processed by persisted id.
 	 */
 	fun observeEvents(since: EpochMs): Flow<List<DomainEvent>>
+
+	/**
+	 * Wake cursor consumers once on each subscription, then on committed event table changes.
+	 * A wake can cover multiple events. Always drain by persisted ID, even for late timestamps.
+	 * The default keeps existing non-Room implementations compatible.
+	 */
+	fun observeEventChanges(): Flow<Unit> = observeEvents(EpochMs(0L)).map { Unit }
 
 	/**
 	 * Fetch the next unconsumed batch in persisted-id order. Use with

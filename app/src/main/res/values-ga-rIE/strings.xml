@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">Ní thaispeántar ach roghnaithe</string>
     <string name="tracking_preset_customized_summary">Tá an rianú mionchoigeartaithe agat. Roghnaigh réamhshocrú thuas chun athshocrú.</string>
     <string name="settings_tracking_section_start_stop">Rannú uathoibríoch</string>
-    <string name="settings_tracking_section_battery_detail">Cáilíocht rianála</string>
     <string name="settings_tracking_section_data_collected">Sonraí a bhailítear</string>
     <string name="settings_tracking_section_detail">Bailiú suímh</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Cuairteanna lasmuigh (féideartha)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">Context tower nearby</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Stádas teicniúil</string>
-    <string name="settings_technical_status_summary">Measúnú ceallraí, ceadanna, agus stádas an bhailiúcháin.</string>
     <string name="settings_technical_status_attention">Ní mór aird a thabhairt ar roinnt foinsí bhailiúcháin. Oscailte do mhionsonraí.</string>
     <string name="settings_simple_source_controls_title">Bain úsáid as rialacháin simplí</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Cinntíocht uasghrádú bataraí oscailte</string>
     <string name="settings_tracebox_title">Diagnóisic tuairteála</string>
     <string name="settings_tracebox_root_summary">Diagnóisic áitiúil maidir le tuairteanna, ANR agus struchtúr</string>
-    <string name="settings_tracking_changes_apply_live">Nuashonraíonn athruithe an rianú reatha</string>
     <string name="settings_balance_title">Cumhacht agus mionsonraí</string>
-    <string name="settings_balance_custom">Socruithe saincheaptha · Roghnaigh cothromaíocht</string>
-    <string name="settings_balance_value">Cothromaíocht: %1$s</string>
-    <string name="settings_balance_inherit_value">Mionsonraí · Cothromaíocht iomlán: %1$s</string>
-    <string name="settings_balance_inherit">Úsáid an chothromaíocht iomlán</string>
-    <string name="settings_balance_summary">Roghnaigh an ghnáthcháilíocht do na foinsí roghnaithe. Tugann seisiúin ghníomhacha tús áite do mhionsonraí sna foinsí rannpháirteacha. Tagann cothromaíocht roghnaithe in áit na seanrátaí bailithe; coinneofar roghanna foinsí, toiliú bailithe sa chúlra agus scagairí cruinnis.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Atosaigh an rianú</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Ní raibh sé in ann leanúint ar aghaidh ag lorg. Déan iarracht arís.</string>
 </resources>

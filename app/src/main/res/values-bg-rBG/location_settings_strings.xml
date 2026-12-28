@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Разрешаване на достъпа до местоположението</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Изберете адаптивното местоположение</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Детайли за местоположението: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Мощността и детайлите на местоположението</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Изберете ниво, за да приемете адаптивно местоположение. Балансиран е дефолтът; живите сесии предпочитат повече детайли. Android и вашият достъп може да ограничи резултата.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Първо енергия.</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Популярност на силата</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Балансирано</string>

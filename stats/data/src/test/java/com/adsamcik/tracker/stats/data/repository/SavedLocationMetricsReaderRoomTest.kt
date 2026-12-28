@@ -16,6 +16,7 @@ import io.kotest.matchers.shouldBe
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
@@ -34,13 +35,69 @@ class SavedLocationMetricsReaderRoomTest {
     private lateinit var database: AppDatabase
     private lateinit var reader: SavedLocationMetricsReader
     private val queries = CopyOnWriteArrayList<String>()
+    @Volatile private var probe: java.util.concurrent.CountDownLatch? = null
 
     @Before fun setup() {
         database = AppDatabase.inMemoryBuilder(ApplicationProvider.getApplicationContext<Context>())
-            .allowMainThreadQueries().setQueryCallback({ sql, _ -> queries += sql }, java.util.concurrent.Executor(Runnable::run)).build()
+            .allowMainThreadQueries().setQueryCallback({ sql, _ ->
+                queries += sql
+                if ("FROM source_evidence_state" in sql) { probe?.countDown() }
+            }, java.util.concurrent.Executor(Runnable::run)).build()
         reader = SavedLocationMetricsReader(database, TestDispatchersProvider(Dispatchers.Unconfined))
     }
     @After fun close() = database.close()
+
+    @Test fun `chart window qualifies empty and uses one snapshot for saved and measured days`() = runBlocking {
+        database.sourceEvidenceStateDao().ensure()
+        val daily = DefaultDailySummaryRepository(database.dailySummaryDao(), reader)
+        val current = daily.awaitHistory(0L, null)
+        val empty = withTimeout(5_000) { daily.observeChartWindow(0, 181, "UTC").first() }
+        empty.history shouldBe current
+        empty.available shouldBe true
+        empty.days.isEmpty() shouldBe true
+        database.dailySummaryDao().upsert(0, 999_999f, 0, 1_000L, 1, 1_000L, 2_000L, "UTC")
+        database.locationSampleDao().insert(listOf(point(1_000L, 0, 3f), point(2_000L, 10_000, 8f)))
+        queries.clear()
+        val actual = withTimeout(5_000) { daily.observeChartWindow(0, 181, "UTC").first() }
+        actual.available shouldBe true
+        actual.days.single().tripCount shouldBe 1
+        assertTrue(actual.days.single().totalDistance.raw in 1f..999_998f)
+        queries.count { "FROM effective_location_sample AS location_sample LEFT JOIN location_accepted_receipt" in it } shouldBe 1
+        actual.history shouldBe daily.awaitHistory(0L, null)
+        Unit
+    }
+
+    @Test fun `a damaged only point is not a qualified empty window`() = runBlocking {
+        database.sourceEvidenceStateDao().ensure()
+        database.locationSampleDao().insert(point(1_000L, 0, null).copy(latE7 = null, lonE7 = null))
+        val daily = DefaultDailySummaryRepository(database.dailySummaryDao(), reader)
+        val damaged = withTimeout(5_000) { daily.observeChartWindow(0, 181, "UTC").first() }
+        damaged.available shouldBe false
+        damaged.days.isEmpty() shouldBe true
+        Unit
+    }
+
+    @Test fun `a visible chart observer sees daily and point commits through the same subscription`() = runBlocking {
+        database.sourceEvidenceStateDao().ensure()
+        val daily = DefaultDailySummaryRepository(database.dailySummaryDao(), reader)
+        var insertedTrip = false
+        var insertedPoints = false
+        val result = withTimeout(5_000) {
+            daily.observeChartWindow(0, 181, "UTC").first { frame ->
+                if (!insertedTrip) {
+                    insertedTrip = true
+                    database.dailySummaryDao().upsert(0, 0f, 0, 1_000L, 1, 1_000L, 2_000L, "UTC")
+                } else if (!insertedPoints && frame.days.singleOrNull()?.tripCount == 1) {
+                    insertedPoints = true
+                    database.locationSampleDao().insert(listOf(point(1_000L, 0, 3f), point(2_000L, 10_000, 8f)))
+                }
+                frame.days.singleOrNull()?.hasMeasuredDistance == true
+            }
+        }
+        result.available shouldBe true
+        result.days.single().tripCount shouldBe 1
+        assertTrue(result.days.single().totalDistance.raw > 1f)
+    }
 
     @Test fun `correction changes shared trip and summary values while original rows remain intact`() = runTest {
         database.sourceEvidenceStateDao().ensure()
@@ -117,9 +174,54 @@ class SavedLocationMetricsReaderRoomTest {
         queries.count { "FROM effective_location_sample AS location_sample LEFT JOIN location_accepted_receipt" in it } shouldBe 1
     }
 
+    @Test fun `only the authority singleton waits for bootstrap and delayed settlement`() = runBlocking<Unit> {
+        val daily = DefaultDailySummaryRepository(database.dailySummaryDao(), reader)
+        probe = java.util.concurrent.CountDownLatch(1)
+        val bootstrap = async(Dispatchers.IO) { daily.awaitHistory(0L, null) }
+        try {
+            assertTrue(requireNotNull(probe).await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(!bootstrap.isCompleted)
+            database.sourceEvidenceStateDao().ensure()
+            withTimeout(5_000) { bootstrap.await() }.epoch shouldBe 0L
+            queries.clear()
+            probe = java.util.concurrent.CountDownLatch(1)
+            val settlement = async(Dispatchers.IO) { daily.awaitHistory(1L, 50L) }
+            assertTrue(requireNotNull(probe).await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(!settlement.isCompleted)
+            database.sourceEvidenceStateDao().updateLifecycle(1L, 50L, 500L)
+            withTimeout(5_000) { settlement.await() }.epoch shouldBe 1L
+            assertTrue(queries.none { "FROM daily_summary" in it || "FROM effective_location_sample" in it })
+        } finally {
+            bootstrap.cancel()
+        }
+    }
+
+    @Test fun `a damaged current week is distinct from a valid older day`() = runBlocking<Unit> {
+        database.sourceEvidenceStateDao().ensure()
+        database.locationSampleDao().insert(listOf(point(1_000L, 0, null),
+            point(180L * 86_400_000L + 1_000L, 0, null).copy(latE7 = null, lonE7 = null)))
+        val daily = DefaultDailySummaryRepository(database.dailySummaryDao(), reader)
+        val mixed = daily.observeChartWindow(0, 181, "UTC").first()
+        mixed.days.single().dayEpoch shouldBe 0L
+        assertTrue(180L in mixed.incompleteDays)
+    }
+
+    private fun readBoundary(kind: String) = if (kind == "chartDays") {
+        "FROM daily_summary WHERE date_epoch_day"
+    } else {
+        "FROM effective_location_sample AS location_sample LEFT JOIN location_accepted_receipt"
+    }
+
+    private suspend fun verifyFreshChart(charts: DefaultDailySummaryRepository) {
+        val fresh = charts.observeChartWindow(0, 181, "UTC").first()
+        fresh.history.revision shouldBe 1L
+        fresh.days.single().tripCount shouldBe 2
+        fresh.days.single().hasMeasuredDistance shouldBe true
+    }
+
     @Test fun `WAL snapshot allows provider writes`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        for (kind in listOf("summary", "metrics")) {
+        for (kind in listOf("summary", "metrics", "charts", "chartDays")) {
             // Robolectric includes the test name in its directory; keep native Windows paths short.
             val name = "wal-$kind.db"
             val entered = java.util.concurrent.CountDownLatch(1)
@@ -128,7 +230,8 @@ class SavedLocationMetricsReaderRoomTest {
             val actual = AppDatabase.fileBuilder(context, name)
                 .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                 .setQueryCallback({ sql, _ ->
-                    if ("FROM effective_location_sample AS location_sample LEFT JOIN location_accepted_receipt" in sql &&
+                    val boundary = readBoundary(kind)
+                    if (boundary in sql &&
                         armed.compareAndSet(true, false)) {
                         entered.countDown()
                         check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
@@ -139,6 +242,8 @@ class SavedLocationMetricsReaderRoomTest {
                 actual.locationSampleDao().insert(point(1_000, 0, null))
                 val summary = SavedLocationSummaryReader(actual, Dispatchers.IO)
                 val metrics = SavedLocationMetricsReader(actual, TestDispatchersProvider(Dispatchers.IO))
+                val charts = DefaultDailySummaryRepository(actual.dailySummaryDao(), metrics)
+                actual.dailySummaryDao().upsert(0, 0f, 0, 1_000L, 1, 1_000L, 2_000L, "UTC")
                 armed.set(true)
                 val reading = async(Dispatchers.IO) {
                     if (kind == "summary") {
@@ -146,18 +251,27 @@ class SavedLocationMetricsReaderRoomTest {
                             as com.adsamcik.tracker.stats.api.repository.SavedLocationSummaryRead.Snapshot
                         saved.readSnapshot.sourceEvidenceRevision shouldBe 0L
                         saved.summary.pointCount
-                    } else metrics.read().pointCount
+                    } else if (kind.startsWith("chart")) {
+                        val old = charts.observeChartWindow(0, 181, "UTC").first()
+                        old.history.revision shouldBe 0L
+                        old.days.single().hasMeasuredDistance shouldBe false
+                        old.days.single().tripCount.toLong()
+                    } else { metrics.read().pointCount }
                 }
                 assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
                 // This commit must finish while the earlier read is deliberately held open.
                 withTimeout(5_000) { async(Dispatchers.IO) { actual.withTransaction {
                     actual.locationSampleDao().insert(point(2_000, 10_000, null))
+                    actual.dailySummaryDao().upsert(0, 0f, 0, 2_000L, 2, 2_000L, 3_000L, "UTC")
                     actual.sourceEvidenceStateDao().incrementRevision(3_000)
                 } }.await() }
                 release.countDown()
                 withTimeout(5_000) { reading.await() } shouldBe 1L
                 actual.locationSampleDao().countAll() shouldBe 2L
                 metrics.read().pointCount shouldBe 2L
+                if (kind.startsWith("chart")) {
+                    verifyFreshChart(charts)
+                }
             } finally {
                 release.countDown()
                 actual.close()

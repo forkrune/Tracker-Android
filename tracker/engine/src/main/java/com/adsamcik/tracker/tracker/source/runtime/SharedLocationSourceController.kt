@@ -65,11 +65,17 @@ class SharedLocationSourceController @Inject constructor(
 			@Suppress("TooGenericExceptionCaught") failure: Throwable
 		) {
 			uiLeases.remove(leaseId)
+			if (uiLeases.isEmpty()) {
+				physicalRuntime.finishDurableUiReplay()
+			}
 			withContext(NonCancellable) { runCatching { reconcileAfterUiLeaseChange() } }
 			throw failure
 		}
 		if (!accepted) {
 			uiLeases.remove(leaseId)
+			if (uiLeases.isEmpty()) {
+				physicalRuntime.finishDurableUiReplay()
+			}
 			withContext(NonCancellable) { runCatching { reconcileAfterUiLeaseChange() } }
 			return@withLock null
 		}
@@ -79,6 +85,9 @@ class SharedLocationSourceController @Inject constructor(
 	internal suspend fun releaseUiLease(leaseId: Long) = mutex.withLock {
 		if (uiLeases.remove(leaseId) == null) {
 			return@withLock
+		}
+		if (uiLeases.isEmpty()) {
+			physicalRuntime.finishDurableUiReplay()
 		}
 		try {
 			if (!reconcileAfterUiLeaseChange()) {
@@ -91,6 +100,7 @@ class SharedLocationSourceController @Inject constructor(
 			// If authority cannot be read, stop physical work rather than keep an
 			// elevated request alive after its explicit consumer has gone away.
 			uiLeases.clear()
+			physicalRuntime.finishDurableUiReplay()
 			physicalRuntime.failUiLeases()
 			withContext(NonCancellable) { runCatching { physicalRuntime.closeShared() } }
 			throw failure
@@ -135,27 +145,7 @@ class SharedLocationSourceController @Inject constructor(
 		}
 	}
 
-	private fun uiPlan(): LocationPlan? {
-		val requests = uiLeases.values
-		if (requests.isEmpty()) {
-			return null
-		}
-		return LocationPlan(
-			revision = 0L,
-			backend = LocationBackend.FUSED,
-			mode = if (requests.any(UiLocationRequest::highAccuracy)) {
-				LocationMode.HIGH_ACCURACY
-			}
-				else {
-				LocationMode.BALANCED
-			},
-			requestedIntervalMs = requests.minOf(UiLocationRequest::intervalMillis),
-			minimumUpdateIntervalMs = requests.minOf(UiLocationRequest::minUpdateIntervalMillis),
-			minimumDisplacementMeters = requests.minOf(UiLocationRequest::minimumDisplacementMeters),
-			maximumBatchDelayMs = 0L,
-			preciseLocationAvailable = requests.any(UiLocationRequest::highAccuracy),
-		)
-	}
+	private fun uiPlan(): LocationPlan? = uiLocationPlan(uiLeases.values)
 
 	override suspend fun start(plan: LocationPlan, sink: SourceEventSink): SourceStartResult =
 		mutex.withLock { startLocked(null, plan, sink) }
@@ -674,6 +664,26 @@ class SharedLocationSourceController @Inject constructor(
 		is SourceApplyResult.Failed -> SourceStartResult.Failed(state, retryable)
 		is SourceApplyResult.RolledBack -> SourceStartResult.Failed(state, retryable = true)
 	}
+}
+
+private fun uiLocationPlan(requests: Collection<UiLocationRequest>): LocationPlan? {
+	if (requests.isEmpty()) {
+		return null
+	}
+	return LocationPlan(
+		revision = 0L,
+		backend = LocationBackend.FUSED,
+		mode = if (requests.any(UiLocationRequest::highAccuracy)) {
+			LocationMode.HIGH_ACCURACY
+		} else {
+			LocationMode.BALANCED
+		},
+		requestedIntervalMs = requests.minOf(UiLocationRequest::intervalMillis),
+		minimumUpdateIntervalMs = requests.minOf(UiLocationRequest::minUpdateIntervalMillis),
+		minimumDisplacementMeters = requests.minOf(UiLocationRequest::minimumDisplacementMeters),
+		maximumBatchDelayMs = 0L,
+		preciseLocationAvailable = requests.any(UiLocationRequest::highAccuracy),
+	)
 }
 
 /** Explicit foreground use can raise the physical request without granting a durable purpose. */

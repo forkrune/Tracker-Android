@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">Visa endast utvalda</string>
     <string name="tracking_preset_customized_summary">Du har finjusterat spårningen. Välj en förinställning ovan för att återställa.</string>
     <string name="settings_tracking_section_start_stop">Automatisk spårning</string>
-    <string name="settings_tracking_section_battery_detail">Spårningskvalitet</string>
     <string name="settings_tracking_section_data_collected">Uppgifter som samlats in</string>
     <string name="settings_tracking_section_detail">Platsinsamling</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Utlandsresor (valfri)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">Kontext i närliggande torn</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Teknisk status</string>
-    <string name="settings_technical_status_summary">Batteriets beräkning, tillstånd och insamlingsstatus.</string>
     <string name="settings_technical_status_attention">Vissa insamlingskällor behöver uppmärksamhet. Öppna för detaljer.</string>
     <string name="settings_simple_source_controls_title">Använd enkla kontroller</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Öppna inställningar för batterioptimering</string>
     <string name="settings_tracebox_title">Kraschdiagnostik</string>
     <string name="settings_tracebox_root_summary">Lokal krasch-, ANR- och strukturdiagnostik</string>
-    <string name="settings_tracking_changes_apply_live">Ändringar uppdaterar den pågående spårningen</string>
     <string name="settings_balance_title">Energi och detaljer</string>
-    <string name="settings_balance_custom">Anpassade inställningar · Välj balans</string>
-    <string name="settings_balance_value">Balans: %1$s</string>
-    <string name="settings_balance_inherit_value">Detaljer · Övergripande balans: %1$s</string>
-    <string name="settings_balance_inherit">Använd övergripande balans</string>
-    <string name="settings_balance_summary">Välj den vanliga kvaliteten för dina valda källor. Aktiva sessioner prioriterar detaljer för deltagande källor. En vald balans ersätter tidigare insamlingsfrekvenser; källval, samtycke till bakgrundsinsamling och noggrannhetsfilter bevaras.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Återuppta spårning</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Jag kunde inte återuppta spårningen. Försök igen.</string>
 </resources>

@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">Näita ainult valitud</string>
     <string name="tracking_preset_customized_summary">Olete jälgimist peenhäälestanud. Lähtestamiseks valige ülal eelseadistus.</string>
     <string name="settings_tracking_section_start_stop">Automaatne jälgimine</string>
-    <string name="settings_tracking_section_battery_detail">Jälgimise kvaliteet</string>
     <string name="settings_tracking_section_data_collected">Kogutud andmed</string>
     <string name="settings_tracking_section_detail">Asukoha kogumine</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Väljapoole sõidud (valimine)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">Lähedane torn kontekst</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Tehniline seisund</string>
-    <string name="settings_technical_status_summary">Akku hinnang, lubadused ja kogumise seisund.</string>
     <string name="settings_technical_status_attention">Mõned kogumisallikad vajavad tähelepanu. Avatud üksikasjad.</string>
     <string name="settings_simple_source_controls_title">Kasuta lihtsat juhtimist</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Avatud akumuleeri optimeerimisseadmed</string>
     <string name="settings_tracebox_title">Krahhi diagnostika</string>
     <string name="settings_tracebox_root_summary">Kohalikud krahhi-, ANR-i ja struktuursed diagnostikaandmed</string>
-    <string name="settings_tracking_changes_apply_live">Muudatused uuendavad käimasolevat jälgimist</string>
     <string name="settings_balance_title">Energia ja üksikasjad</string>
-    <string name="settings_balance_custom">Kohandatud seaded · Vali tasakaal</string>
-    <string name="settings_balance_value">Tasakaal: %1$s</string>
-    <string name="settings_balance_inherit_value">Üksikasjad · Üldine tasakaal: %1$s</string>
-    <string name="settings_balance_inherit">Kasuta üldist tasakaalu</string>
-    <string name="settings_balance_summary">Vali valitud allikate tavapärane kvaliteet. Aktiivsed seansid eelistavad osalevate allikate puhul üksikasju. Tasakaalu valimine asendab vanad kogumissagedused; allikavalikud, taustal kogumise nõusolek ja täpsusfiltrid jäävad salvestatuks.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Jätka jälgimist</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Ma ei suutnud jälgimist jätkata. Proovi uuesti.</string>
 </resources>

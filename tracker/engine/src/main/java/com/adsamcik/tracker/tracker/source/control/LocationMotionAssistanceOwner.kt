@@ -3,11 +3,13 @@ package com.adsamcik.tracker.tracker.source.control
 import androidx.room.withTransaction
 import com.adsamcik.tracker.activity.ActivityTransitionData
 import com.adsamcik.tracker.activity.ActivityTransitionType
+import com.adsamcik.tracker.activity.api.registration.ActivityMotionHint
 import com.adsamcik.tracker.activity.api.registration.ActivityMotionAssistance
 import com.adsamcik.tracker.activity.api.registration.ActivityMotionAssistanceAuthority
 import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationArbiter
 import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationDemand
 import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationOwner
+import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationSnapshot
 import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationStatus
 import com.adsamcik.tracker.activity.api.registration.LocationMotionPurpose
 import com.adsamcik.tracker.shared.base.database.AppDatabase
@@ -67,19 +69,19 @@ class LocationMotionAssistanceOwner @Inject constructor(
 					if (hint.authority != currentAuthority || hint.authority != assistance.currentAuthority) {
 						return@withLock
 					}
-					if (!snapshot.active || snapshot.identity != hint.registrationIdentity ||
-						ActivityRegistrationOwner.LOCATION_MOTION_ASSISTANCE !in snapshot.owners
-					) {
+					if (!snapshot.ownsMotionHint(hint)) {
 						return@withLock
 					}
 					val authority = try {
-						optionalAuthority(scope)
+						optionalAuthority(scope, hint)
 					} catch (cancelled: CancellationException) {
 						throw cancelled
 					} catch (_: Exception) {
 						null
 					}
-					if (authority != hint.authority) {
+					if (authority != hint.authority || assistance.currentAuthority != hint.authority ||
+						!arbiter.snapshot().ownsMotionHint(hint)
+					) {
 						return@withLock
 					}
 					controller.onMotionAssistance(scope.scopeId, scope.clockDomainId,
@@ -135,9 +137,12 @@ class LocationMotionAssistanceOwner @Inject constructor(
 		}
 	}
 
-	private suspend fun optionalAuthority(scope: LocationMotionScope): ActivityMotionAssistanceAuthority? =
+	private suspend fun optionalAuthority(
+		scope: LocationMotionScope,
+		hint: ActivityMotionHint? = null,
+	): ActivityMotionAssistanceAuthority? =
 		database.withTransaction {
-			if (clock.current() != scope.clockDomainId) {
+			if (clock.current() != scope.clockDomainId || (hint != null && !assistance.acceptsQueuedHint(hint))) {
 				return@withTransaction null
 			}
 			val dao = database.sourcePolicyDao()
@@ -198,6 +203,9 @@ class LocationMotionAssistanceOwner @Inject constructor(
 			.map { ActivityTransitionData(it, ActivityTransitionType.ENTER) }.toSet()
 	}
 }
+
+private fun ActivityRegistrationSnapshot.ownsMotionHint(hint: ActivityMotionHint): Boolean =
+	active && identity == hint.registrationIdentity && ActivityRegistrationOwner.LOCATION_MOTION_ASSISTANCE in owners
 
 private fun SourcePolicyEntity.motionPurposeFor(scope: LocationMotionScope): LocationMotionPurpose? = when {
 	LocationMotionPurpose.BACKGROUND in scope.purposes && ambientPersistenceEligible &&

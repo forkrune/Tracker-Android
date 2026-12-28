@@ -9650,21 +9650,21 @@ private fun SourcePolicyEntity.allows(plan: SourcePlan, requestedLevel: Int? = n
 				plan.minimumUpdateIntervalMs >= 30_000L &&
 				plan.minimumDisplacementMeters >= 50f &&
 				plan.maximumBatchDelayMs >= 120_000L
-			is ActivityPlan -> plan.mode == ActivityMode.TRANSITIONS_ONLY &&
-				plan.desiredDetectionLatencyMs >= 60_000L &&
-				plan.confidenceThresholdPercent >= 75
+			is ActivityPlan -> balanceProfileVersion == null && plan == ActivityPlan(
+				plan.revision, ActivityMode.CONTINUOUS_RECOGNITION, 60_000L, 75, setOf(0, 1),
+			)
 			is StepsPlan -> plan.maximumReportLatencyMs >= 300_000L &&
 				plan.projectionCheckpointIntervalMs >= 60_000L &&
 				!plan.movementPolicyNeedsLowLatency
 			is PressurePlan -> plan.hardwareSamplePeriodMicros >= 1_000_000 &&
 				plan.maximumReportLatencyMicros >= 60_000_000 &&
 				plan.aggregationWindowMs >= 60_000L
-			is WifiPlan -> plan.mode.ordinal <= WifiMode.CACHED_ONLY.ordinal &&
-				plan.minimumAttemptIntervalMs >= 15 * 60_000L &&
-				plan.maximumAcceptableResultAgeMs >= 10 * 60_000L &&
-				plan.unchangedResultDedupeWindowMs >= 30 * 60_000L &&
-				plan.backoff.initialDelayMs >= 30_000L &&
-				plan.backoff.maximumDelayMs >= 30 * 60_000L && plan.backoff.multiplier >= 2.0
+			is WifiPlan -> balanceProfileVersion == null && plan.mode == WifiMode.BROADCAST_DRIVEN &&
+				plan.minimumAttemptIntervalMs == 15 * 60_000L &&
+				plan.maximumAcceptableResultAgeMs == 10 * 60_000L &&
+				plan.unchangedResultDedupeWindowMs == 30 * 60_000L &&
+				plan.backoff.initialDelayMs == 30_000L &&
+				plan.backoff.maximumDelayMs == 30 * 60_000L && plan.backoff.multiplier == 2.0
 			is CellPlan -> plan.mode.ordinal <= CellMode.OBSERVE_CHANGES.ordinal &&
 				plan.minimumRefreshAttemptIntervalMs >= 15 * 60_000L &&
 				plan.maximumAcceptableCachedAgeMs >= 10 * 60_000L &&
@@ -9672,14 +9672,10 @@ private fun SourcePolicyEntity.allows(plan: SourcePlan, requestedLevel: Int? = n
 				plan.backoff.maximumDelayMs >= 30 * 60_000L && plan.backoff.multiplier >= 2.0
 		}
 		2 -> when (plan) {
-			is LocationPlan -> plan.mode.ordinal <= LocationMode.BALANCED.ordinal &&
-				plan.requestedIntervalMs >= requireNotNull(locationMinTimeSeconds) * 1_000L &&
-				plan.minimumUpdateIntervalMs >= requireNotNull(locationMinTimeSeconds) * 1_000L &&
-				plan.minimumDisplacementMeters >= requireNotNull(locationMinDistanceMeters).toFloat() &&
-				plan.maximumBatchDelayMs >= maxOf(10_000L, requireNotNull(locationMinTimeSeconds) * 5_000L)
-			is ActivityPlan -> plan.mode == ActivityMode.TRANSITIONS_ONLY &&
-				plan.desiredDetectionLatencyMs >= 30_000L &&
-				plan.confidenceThresholdPercent >= 65
+			is LocationPlan -> allowsLegacyBalancedLocation(plan)
+			is ActivityPlan -> balanceProfileVersion == null && plan == ActivityPlan(
+				plan.revision, ActivityMode.CONTINUOUS_RECOGNITION, 30_000L, 65, setOf(0, 1),
+			)
 			is StepsPlan -> plan.maximumReportLatencyMs >= 60_000L &&
 				plan.projectionCheckpointIntervalMs >= 15_000L &&
 				!plan.movementPolicyNeedsLowLatency

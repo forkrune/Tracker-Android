@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">仅显示选择</string>
     <string name="tracking_preset_customized_summary">您已微调跟踪设置。选择上方预设可重置。</string>
     <string name="settings_tracking_section_start_stop">自动追踪</string>
-    <string name="settings_tracking_section_battery_detail">追踪质量</string>
     <string name="settings_tracking_section_data_collected">收集的数据</string>
     <string name="settings_tracking_section_detail">位置收集</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">外出旅行 (可选)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">附近的塔的背景</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">技术状况</string>
-    <string name="settings_technical_status_summary">电池估计,许可证和收藏状态.</string>
     <string name="settings_technical_status_attention">一些收藏来源需要注意.开放详细.</string>
     <string name="settings_simple_source_controls_title">使用简单的控制</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">打开电池优化设置</string>
     <string name="settings_tracebox_title">崩溃诊断</string>
     <string name="settings_tracebox_root_summary">本地崩溃、ANR 和结构诊断</string>
-    <string name="settings_tracking_changes_apply_live">更改会应用于当前跟踪</string>
     <string name="settings_balance_title">能耗与详细程度</string>
-    <string name="settings_balance_custom">自定义设置 · 选择平衡</string>
-    <string name="settings_balance_value">平衡：%1$s</string>
-    <string name="settings_balance_inherit_value">详情 · 使用整体平衡：%1$s</string>
-    <string name="settings_balance_inherit">使用整体平衡</string>
-    <string name="settings_balance_summary">选择已选数据源的常规质量。活动会话会优先提高参与数据源的详细程度。选择平衡会替换旧的采集频率，但保留数据源选择、后台采集授权和精度筛选设置。</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">恢复追踪</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">无法恢复跟踪.再试一次.</string>
 </resources>

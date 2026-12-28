@@ -329,6 +329,9 @@ interface SourceEventWalDao {
 	 * `source_event_id` keeps repair exactly once in effect. Filter the released v1 wire shape before
 	 * loading payloads; pending protected carriers belong to the canonical handoff, not this repair.
 	 * The repair still verifies the complete carrier, payload, lifecycle and permanent writer owner.
+	 * The LIMIT expression probes the existing provider index in the same snapshot. When no
+	 * Location row has a provider key, the required IS NOT NULL predicate cannot match. This
+	 * avoids scanning all current deliveries on every offline writer start.
 	 */
 	@Query(
 		"SELECT wal.* FROM source_event_wal AS wal " +
@@ -346,7 +349,10 @@ interface SourceEventWalDao {
 			"AND wal.authorization_purpose_eligibility_mask = 0 " +
 			"AND wal.source_policy_revision IS NULL AND wal.capture_consent_epoch IS NULL " +
 			"AND wal.session_manifest_revision IS NULL AND wal.lifecycle_lease_generation IS NULL " +
-			"ORDER BY wal.admission_ordinal ASC LIMIT :limit",
+			"ORDER BY wal.admission_ordinal ASC " +
+			"LIMIT CASE WHEN EXISTS(SELECT 1 FROM source_event_wal " +
+			"WHERE source_kind = :sourceKind AND provider_dedup_key IS NOT NULL) " +
+			"THEN :limit ELSE 0 END",
 	)
 	suspend fun locationEventsMissingCanonicalObservation(
 		sourceKind: Int,

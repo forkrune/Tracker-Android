@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Povoliť prístup k polohe</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Vyberte adaptivné detaily polohy</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Podrobnosť polohy: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Síla umiestnenia a podrobnosti</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Vyberte úroveň, ktorá bude prispôsobená polohe. Zvyvažovaná je predvolená; živé stretnutia preferujú viac detailov. Android a váš prístup môže obmedziť výsledok.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Najprv sila</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Sláva priazeň</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Vyvážené</string>

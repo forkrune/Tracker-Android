@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">記錄詳細程度</string>
+    <string name="fidelity_sources">依來源</string>
+    <string name="fidelity_overview">概覽</string>
+    <string name="fidelity_main">主要變化</string>
+    <string name="fidelity_detailed">詳細</string>
+    <string name="fidelity_finest">最詳細</string>
+    <string name="fidelity_passive">接收變化通知</string>
+    <string name="fidelity_regular">偶爾檢查</string>
+    <string name="fidelity_frequent">更頻繁地檢查</string>
+    <string name="fidelity_inherit">使用預設值</string>
+    <string name="fidelity_when_enabled">啟用時</string>
+    <string name="fidelity_preview">已儲存的要求 · 僅供預覽</string>
+    <string name="fidelity_limited">可能受限</string>
+    <string name="fidelity_unavailable">無法使用</string>
+    <string name="fidelity_saving">儲存中…</string>
+    <string name="fidelity_adopt">將取代自訂時間間隔。所選來源、存取權限、個別設定和精確度篩選條件維持不變。</string>
+    <string name="fidelity_hint">行程中，前三個選項可能會提升至「%1$s」。</string>
+    <string name="fidelity_steps">設定步數更新偏好。計步方式不變。</string>
+    <string name="fidelity_first_steps">切換後，步數更新可能更頻繁。</string>
+    <string name="fidelity_radio">即使只接收變化通知，行程中也可能要求額外檢查。</string>
+    <string name="fidelity_spacing">將取代自訂時間間隔和路線點間距。存取權限和精確度限制維持不變。</string>
+    <string name="fidelity_direct">直接計步器</string>
+    <string name="fidelity_efficient">較低頻率</string>
+    <string name="fidelity_responsive">快速回應</string>
+</resources>

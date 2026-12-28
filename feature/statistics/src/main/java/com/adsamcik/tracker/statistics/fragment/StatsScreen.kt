@@ -1,6 +1,11 @@
 package com.adsamcik.tracker.statistics.fragment
 
 import com.adsamcik.tracker.shared.model.SegmentSource
+import com.adsamcik.tracker.statistics.presenter.StructuralStatus
+import com.adsamcik.tracker.statistics.presenter.StatsRow
+import com.adsamcik.tracker.statistics.presenter.TripScroll
+import androidx.compose.foundation.lazy.LazyListState
+import com.adsamcik.tracker.stats.api.repository.AmbientStepsHistoryCause
 import com.adsamcik.tracker.shared.utils.style.compose.TerrainCardShape
 
 import android.content.Context
@@ -33,6 +38,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.itemKey
 import com.adsamcik.tracker.shared.model.Trip
 import com.adsamcik.tracker.shared.base.extension.formatAsDuration
 import com.adsamcik.tracker.shared.base.extension.formatReadable
@@ -76,6 +82,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.paging.LoadState
+import kotlinx.coroutines.flow.collect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -133,6 +146,8 @@ enum class StatsHeaderAction {
     Wifi,
 }
 
+private const val WEEK_START_OFFSET = 6L
+
 /** Test host expects this signature. */
 @Composable
 fun StatsScreen(
@@ -147,8 +162,10 @@ fun StatsScreen(
     selectedHeaderAction: StatsHeaderAction? = null,
     weeklyBars: List<DayBar> = emptyList(),
     weeklyStepsSummary: StepsDailyDisplay = StepsDailyDisplay.Snapshot(
-        0L, listOf(StepsDailyDisplayDay(LocalDate.now().toEpochDay(),
-            StepsDailyDisplayValue.Unavailable(StepsNumericUnverifiableReason.NOT_CAPTURED))),
+        0L, List(7) { offset ->
+            StepsDailyDisplayDay(LocalDate.now().toEpochDay() - WEEK_START_OFFSET + offset,
+                StepsDailyDisplayValue.Unavailable(StepsNumericUnverifiableReason.NOT_CAPTURED))
+        },
     ),
     stepsSelected: Boolean = false,
     heatmapData: Map<LocalDate, Float> = emptyMap(),
@@ -159,7 +176,14 @@ fun StatsScreen(
     activeDateFilterLabel: String? = null,
     onStartTracking: () -> Unit = {},
     // Optional paging trips supplied by route; tests omit it and rely on placeholders.
-    sessions: LazyPagingItems<Trip>? = null,
+    sessions: LazyPagingItems<StatsRow>? = null,
+    tripScroll: TripScroll? = null,
+    structuralStatus: StructuralStatus = StructuralStatus.Ready,
+    onRetryCharts: () -> Unit = {},
+    stepsSelectionKnown: Boolean = true,
+    incompleteWeek: Boolean = false,
+    onRetrySteps: (() -> Unit)? = null,
+    chartEnded: Boolean = false,
 ){
     val navigationLayout = rememberMainNavigationLayout()
     // MainRoot reserves `96.dp + navBarInset` for the floating nav pill in BottomBar
@@ -197,6 +221,12 @@ fun StatsScreen(
                 weeklyBars = weeklyBars,
                 weeklyStepsSummary = weeklyStepsSummary,
                 stepsSelected = stepsSelected,
+                stepsSelectionKnown = stepsSelectionKnown,
+                incompleteWeek = incompleteWeek,
+                onRetrySteps = onRetrySteps,
+                chartEnded = chartEnded,
+                structuralStatus = structuralStatus,
+                onRetryCharts = onRetryCharts,
                 heatmapData = heatmapData,
                 onTripClick = onTripClick,
                 onTripViewOnMap = onTripViewOnMap,
@@ -204,6 +234,7 @@ fun StatsScreen(
                 onExportGpx = onExportGpx,
                 activeDateFilterLabel = activeDateFilterLabel,
                 pagingItems = sessions,
+                tripScroll = tripScroll,
                 sessionRefreshState = refreshState,
                 onStartTracking = onStartTracking,
             )
@@ -280,6 +311,7 @@ private fun ErrorState(onRetry: () -> Unit) {
         Spacer(Modifier.height(16.dp))
         Button(
             onClick = onRetry,
+            modifier = Modifier.testTag("stats_retry_sessions"),
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary)
         ) { 
@@ -302,21 +334,35 @@ private fun ContentState(
     weeklyBars: List<DayBar> = emptyList(),
     weeklyStepsSummary: StepsDailyDisplay,
     stepsSelected: Boolean,
+    stepsSelectionKnown: Boolean,
+    incompleteWeek: Boolean,
+    onRetrySteps: (() -> Unit)?,
+    chartEnded: Boolean,
+    structuralStatus: StructuralStatus,
+    onRetryCharts: () -> Unit,
     heatmapData: Map<LocalDate, Float> = emptyMap(),
     onTripClick: (Long) -> Unit = {},
     onTripViewOnMap: (Long, Long, Long) -> Unit = { _, _, _ -> },
     onTripDelete: (Long) -> Unit = {},
     onExportGpx: (Trip) -> Unit = {},
     activeDateFilterLabel: String? = null,
-    pagingItems: LazyPagingItems<Trip>? = null,
+    pagingItems: LazyPagingItems<StatsRow>? = null,
+    tripScroll: TripScroll? = null,
     sessionRefreshState: RefreshUiState = RefreshUiState.Content,
     onStartTracking: () -> Unit = {},
 ){
     val sessionCount = if (sessionRefreshState == RefreshUiState.Content) pagingItems?.itemCount ?: 5 else 0
-    val showEmptyCollectionPrompt = sessionRefreshState == RefreshUiState.Empty &&
-        !stepsSelected &&
-        (weeklyStepsSummary as? StepsDailyDisplay.Snapshot)?.days?.all {
-            (it.value as? StepsDailyDisplayValue.Unavailable)?.reason == StepsNumericUnverifiableReason.NOT_CAPTURED
+    val prepend = pagingItems?.loadState?.prepend
+    val showPrepend = prepend is LoadState.Loading || prepend is LoadState.Error
+    val showEmptyCollectionPrompt = sessionRefreshState == RefreshUiState.Empty && !showPrepend &&
+        activeDateFilterLabel == null && appendState == AppendUiState.NotLoading &&
+        structuralStatus == StructuralStatus.Ready && stepsSelectionKnown && !stepsSelected &&
+        !incompleteWeek && (weeklyStepsSummary as? StepsDailyDisplay.Snapshot)?.days?.let { days ->
+            days.size == 7 && days.all { day ->
+                val absent = day.value as? StepsDailyDisplayValue.Unavailable
+                absent != null && absent.reason == StepsNumericUnverifiableReason.NOT_CAPTURED &&
+                    absent.causes.all { it == AmbientStepsHistoryCause.NO_EVIDENCE }
+            }
         } == true &&
         weeklyBars.none { it.hasNonStepTrackedActivity } && heatmapData.isEmpty()
     val showSparseSummary = (sessionRefreshState != RefreshUiState.Content || pagingItems != null) &&
@@ -328,8 +374,25 @@ private fun ContentState(
             (it.value as? StepsDailyDisplayValue.Unavailable)?.reason == StepsNumericUnverifiableReason.PARTIAL_CAPTURE
     } == true
     val showWeeklyStepsSummary = stepsSelected || hasSavedWeeklySteps
+    val showChartStatus = chartEnded || structuralStatus != StructuralStatus.Ready
+    val listState = remember { LazyListState() }
+    if (pagingItems != null && tripScroll != null) {
+        if (sessionRefreshState == RefreshUiState.Content && pagingItems.itemCount > 0) {
+            val headers = 1 + listOf(showWeeklyStepsSummary, onRetrySteps != null, showChartStatus,
+                heatmapData.isNotEmpty(), !activeDateFilterLabel.isNullOrBlank(), showPrepend).count { it }
+            val rows = pagingItems.itemSnapshotList.items
+            // The old effect saves its own layout even if refresh skips the Loading frame.
+            key(tripScroll, pagingItems, rows.first().source) {
+                RememberTripPosition(listState, tripScroll, rows, headers)
+            }
+        } else if (sessionRefreshState == RefreshUiState.Empty && !showPrepend &&
+            appendState == AppendUiState.NotLoading) {
+            LaunchedEffect(tripScroll) { tripScroll.anchor = null }
+        }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             top = RidgelineSpacing.Lg,
@@ -354,10 +417,39 @@ private fun ContentState(
             item(key = "weekly_steps_summary") {
                 SparseStatsSummaryCard(
                     visibleSessionCount = if (showSparseSummary) sessionCount else 0,
+                    structuralStatus = structuralStatus,
+                    incompleteWeek = incompleteWeek,
                     weeklyBars = weeklyBars,
                     weeklyStepsSummary = weeklyStepsSummary,
                     showStepsValues = true,
                 )
+            }
+        }
+
+        if (onRetrySteps != null) {
+            item(key = "steps_retry") {
+                TextButton(onClick = onRetrySteps, modifier = Modifier.testTag("stats_retry_steps")) {
+                    Text(stringResource(R.string.stats_steps) + " · " + stringResource(R.string.action_retry))
+                }
+            }
+        }
+        if (showChartStatus) {
+            item(key = "chart_status") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(
+                            when (structuralStatus) {
+                                StructuralStatus.Pending -> R.string.stats_summary_loading
+                                StructuralStatus.Unavailable -> R.string.stats_summary_error
+                                StructuralStatus.Ready -> R.string.stats_heatmap_title
+                            },
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onRetryCharts, modifier = Modifier.testTag("stats_retry_charts")) {
+                        Text(stringResource(R.string.action_retry))
+                    }
+                }
             }
         }
 
@@ -401,12 +493,23 @@ private fun ContentState(
             RefreshUiState.Content -> Unit
         }
 
+        if (showPrepend && (sessionRefreshState == RefreshUiState.Content ||
+                sessionRefreshState == RefreshUiState.Empty)) {
+            item(key = "prepend_status") {
+                if (prepend is LoadState.Error) LoadMoreError(onRetry, "stats_prepend_error")
+                else Box(Modifier.fillMaxWidth().testTag("stats_prepend_loading"),
+                    contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+        }
         if (sessionRefreshState == RefreshUiState.Content && pagingItems != null) {
             val count = pagingItems.itemCount
             
-            items(count) { index ->
-                val trip = pagingItems[index]
-                if (trip != null) {
+            items(count, key = pagingItems.itemKey { it.trip.id }) { index ->
+                val row = pagingItems[index]
+                if (row != null) {
+                    val trip = row.trip
                     // Derive header visibility from previous item's date, not mutable state
                     val tripDate = if (trip.startTimeMs > 0) {
                         Instant.ofEpochMilli(trip.startTimeMs)
@@ -415,7 +518,7 @@ private fun ContentState(
                     } else null
                     
                     // Compare with previous item to decide if header is needed
-                    val prevTrip = if (index > 0) pagingItems.peek(index - 1) else null
+                    val prevTrip = if (index > 0) pagingItems.peek(index - 1)?.trip else null
                     val prevDate = prevTrip?.let {
                         if (it.startTimeMs > 0) {
                             Instant.ofEpochMilli(it.startTimeMs)
@@ -428,13 +531,15 @@ private fun ContentState(
                         DateHeader(trip.startTimeMs)
                     }
                     
-                    TripRow(
-                        trip = trip,
-                        onClick = { onTripClick(trip.id) },
-                        onViewOnMap = { onTripViewOnMap(trip.id, trip.startTimeMs, trip.endTimeMs) },
-                        onDelete = { onTripDelete(trip.id) },
-                        onExportGpx = { onExportGpx(trip) },
-                    )
+                    key(row.source) {
+                        TripRow(
+                            trip = trip,
+                            onClick = { row.act { onTripClick(trip.id) } },
+                            onViewOnMap = { row.act { onTripViewOnMap(trip.id, trip.startTimeMs, trip.endTimeMs) } },
+                            onDelete = { row.act { onTripDelete(trip.id) } },
+                            onExportGpx = { row.act { onExportGpx(trip) } },
+                        )
+                    }
                 }
             }
         } else if (sessionRefreshState == RefreshUiState.Content) {
@@ -454,6 +559,8 @@ private fun ContentState(
             item(key = "sparse_summary_footer") {
                 SparseStatsSummaryCard(
                     visibleSessionCount = sessionCount,
+                    structuralStatus = structuralStatus,
+                    incompleteWeek = incompleteWeek,
                     weeklyBars = weeklyBars,
                     weeklyStepsSummary = weeklyStepsSummary,
                     showStepsValues = false,
@@ -469,11 +576,43 @@ private fun ContentState(
     }
 }
 
+/** Runs only for a presented source. A failed refresh leaves the last good anchor intact. */
+@Composable
+private fun RememberTripPosition(list: LazyListState, scroll: TripScroll, rows: List<StatsRow>, headers: Int) {
+    val currentRows = rememberUpdatedState(rows)
+    val currentHeaders = rememberUpdatedState(headers)
+    var ready by remember { mutableStateOf(false) }
+    fun save() {
+        val first = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex } ?: return
+        val index = first.index - currentHeaders.value
+        if (index < 0 && first.key is String) scroll.anchor = null
+        val row = currentRows.value.getOrNull(index) ?: return
+        if (row.trip.id == first.key) {
+            scroll.anchor = TripScroll.Anchor(row.trip.id, row.position, list.firstVisibleItemScrollOffset)
+        }
+    }
+    DisposableEffect(Unit) { onDispose { if (ready) save() } }
+    LaunchedEffect(Unit) {
+        scroll.anchor?.let { target ->
+            val index = currentRows.value.indexOfFirst { it.trip.id == target.id }
+            if (index >= 0) list.scrollToItem(currentHeaders.value + index, target.offset)
+            else {
+                // A changed window may not contain this ID. Never apply its offset to a neighbour.
+                scroll.anchor = null
+                list.scrollToItem(0)
+            }
+        }
+        ready = true
+        // No per-pixel observation. Capture row changes, scroll completion and final disposal.
+        snapshotFlow { list.firstVisibleItemIndex to list.isScrollInProgress }.collect { save() }
+    }
+}
+
 @Composable
 private fun AppendStateSection(state: AppendUiState, onRetry: () -> Unit) {
     when (state) {
         AppendUiState.Loading -> Column(Modifier.fillMaxWidth()) { repeat(3) { PlaceholderRow(it) } }
-        AppendUiState.Error -> AppendErrorRow(onRetry)
+        AppendUiState.Error -> LoadMoreError(onRetry, "stats_append_error")
         AppendUiState.NotLoading -> Unit
     }
 }
@@ -641,6 +780,8 @@ private fun ActiveFilterCard(label: String) {
 
 @Composable
 private fun SparseStatsSummaryCard(
+    incompleteWeek: Boolean,
+    structuralStatus: StructuralStatus,
     visibleSessionCount: Int,
     weeklyBars: List<DayBar>,
     weeklyStepsSummary: StepsDailyDisplay,
@@ -663,9 +804,13 @@ private fun SparseStatsSummaryCard(
     val activeDays = remember(summaryBars, weeklyStepsSummary) {
         sparseSummaryActiveDayCount(summaryBars, weeklyStepsSummary)
     }
-    val distanceText = remember(totalDistanceM, weeklyBars, settings) {
-        sparseDistanceText(resources, weeklyBars, totalDistanceM, settings.lengthSystem)
+    val completeStructure = structuralStatus == StructuralStatus.Ready && !incompleteWeek
+    val distanceText = remember(totalDistanceM, weeklyBars, settings, completeStructure) {
+        sparseDistanceText(resources, weeklyBars, totalDistanceM, settings.lengthSystem, completeStructure)
     }
+    val stepsComplete = (weeklyStepsSummary as? StepsDailyDisplay.Snapshot)?.days?.all {
+        it.value is StepsDailyDisplayValue.Complete
+    } == true
 
     GlassCard(
         modifier = modifier
@@ -718,13 +863,11 @@ private fun SparseStatsSummaryCard(
                 )
                 SummaryMetricCard(
                     label = stringResource(R.string.stats_sparse_summary_active_days),
-                    value = if (visibleSessionCount == 0 &&
-                        (weeklyStepsSummary as? StepsDailyDisplay.Snapshot)?.days?.all {
-                            it.value is StepsDailyDisplayValue.Complete
-                        } != true
-                    ) {
-                        stringResource(R.string.stats_metric_not_available_short)
-                    } else activeDays.formatReadable(),
+                    value = when {
+                        completeStructure && stepsComplete -> activeDays.formatReadable()
+                        activeDays > 0 -> "≥ " + activeDays.formatReadable()
+                        else -> stringResource(R.string.stats_metric_not_available_short)
+                    },
                     modifier = Modifier.weight(1f).testTag("stats_summary_active_days"),
                 )
             }
@@ -758,6 +901,7 @@ private fun sparseDistanceText(
     weeklyBars: List<DayBar>,
     totalDistanceM: Float,
     lengthSystem: LengthSystem,
+    completeStructure: Boolean,
 ): String {
     if (weeklyBars.none { it.hasMeasuredDistance }) {
         return "—"
@@ -767,7 +911,9 @@ private fun sparseDistanceText(
         digits = if (totalDistanceM >= 1000f) { 1 } else { 2 },
         unit = lengthSystem,
     )
-    return if (weeklyBars.any { it.distanceIsPartial || !it.hasMeasuredDistance && it.hasNonStepTrackedActivity }) {
+    return if (!completeStructure || weeklyBars.any {
+            it.distanceIsPartial || !it.hasMeasuredDistance && it.hasNonStepTrackedActivity
+        }) {
         resources.getString(R.string.stats_recorded_partial_value, measured)
     } else {
         measured
@@ -1040,7 +1186,7 @@ internal fun TripRow(
     val resources = context.resources
     val settings = remember { TrackerSettingsQuick.snapshot(context) }
     var showMenu by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var pendingDelete by remember(trip) { mutableStateOf<(() -> Unit)?>(null) }
     
     val durationMs = trip.durationMs
     
@@ -1094,9 +1240,10 @@ internal fun TripRow(
         )
     }
 
-    if (showDeleteDialog && onDelete != null) {
+    val confirmed = pendingDelete
+    if (confirmed != null) {
         AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
+            onDismissRequest = { pendingDelete = null },
             title = { Text(stringResource(R.string.trip_detail_delete_confirm_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1120,15 +1267,15 @@ internal fun TripRow(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        showDeleteDialog = false
-                        onDelete()
+                        pendingDelete = null
+                        confirmed()
                     }
                 ) {
                     Text(stringResource(R.string.trip_detail_delete_confirm))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
+                TextButton(onClick = { pendingDelete = null }) {
                     Text(stringResource(R.string.trip_detail_cancel))
                 }
             },
@@ -1254,7 +1401,7 @@ internal fun TripRow(
                     text = { Text(stringResource(R.string.trip_detail_delete)) },
                     onClick = {
                         showMenu = false
-                        showDeleteDialog = true
+                        pendingDelete = onDelete
                     },
                 )
             }
@@ -1378,12 +1525,12 @@ private fun PlaceholderRow(index: Int) {
 }
 
 @Composable
-private fun AppendErrorRow(onRetry: () -> Unit) {
+private fun LoadMoreError(onRetry: () -> Unit, tag: String) {
     Row(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp)
-            .testTag("stats_append_error"),
+            .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -1392,6 +1539,8 @@ private fun AppendErrorRow(onRetry: () -> Unit) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.error
         )
-        OutlinedButton(onClick = onRetry) { Text(stringResource(R.string.action_retry)) }
+        OutlinedButton(onClick = onRetry, modifier = Modifier.testTag("${tag}_retry")) {
+            Text(stringResource(R.string.action_retry))
+        }
     }
 }

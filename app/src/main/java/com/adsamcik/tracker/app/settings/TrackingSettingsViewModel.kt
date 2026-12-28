@@ -6,7 +6,6 @@ import android.os.Build
 import android.os.PowerManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.adsamcik.tracker.app.common.ui.BatteryImpact
 import com.adsamcik.tracker.shared.base.extension.hasActivityPermission
 import com.adsamcik.tracker.shared.base.extension.hasCellScanPermission
 import com.adsamcik.tracker.shared.base.extension.hasPressureSensor
@@ -29,14 +28,11 @@ import com.adsamcik.tracker.shared.preferences.tracking.SourcePolicyRevisionReco
 import com.adsamcik.tracker.shared.preferences.tracking.SourcePolicyRevisionReconciliationState
 import com.adsamcik.tracker.shared.preferences.tracking.TrackingSourceComponent
 import com.adsamcik.tracker.shared.preferences.tracking.UnavailableSourcePolicyRevisionReconciliationCoordinator
-import com.adsamcik.tracker.tracker.source.battery.BatteryImpactEstimate
-import com.adsamcik.tracker.tracker.source.battery.ImpactLevel
 import com.adsamcik.tracker.tracker.source.coordinator.EffectiveSourceStatus
 import com.adsamcik.tracker.tracker.source.coordinator.PlanResolutionContext
 import com.adsamcik.tracker.tracker.source.coordinator.SourceConstraint
 import com.adsamcik.tracker.tracker.source.coordinator.SourcePlanEnvironment
 import com.adsamcik.tracker.tracker.source.coordinator.TrackingCoordinatorMetrics
-import com.adsamcik.tracker.tracker.source.coordinator.TrackingRuntimeStatus
 import com.adsamcik.tracker.tracker.source.coordinator.TrackingSettingsPreviewEnvironment
 import com.adsamcik.tracker.tracker.source.coordinator.TrackingSettingsStatusProvider
 import com.adsamcik.tracker.tracker.source.model.LocationBackend
@@ -79,8 +75,6 @@ import javax.inject.Inject
 data class TrackingSettingsUiState(
     val isLoaded: Boolean = false,
     val currentPreset: TrackingPreset = TrackingPreset.DEFAULT,
-    val currentBatteryImpact: BatteryImpact = BatteryImpact.MODERATE,
-    val batteryEstimate: BatteryImpactEstimate? = null,
     val locationEnabled: Boolean = true,
     val activityEnabled: Boolean = true,
     val stepsEnabled: Boolean = true,
@@ -127,13 +121,9 @@ data class TrackingSettingsUiState(
     val sourceStatuses: Map<SourceKind, EffectiveSourceStatus> = emptyMap(),
     val sourcePlans: Map<SourceKind, SourcePlan> = emptyMap(),
     val sourceFrequencyOptions: Map<SourceKind, Map<SourceCollectionFrequency, SourcePlan>> = emptyMap(),
-    val trackingActive: Boolean = false,
+    val settingsEditPending: Boolean = false,
 	val sourcePolicyAvailable: Boolean = false,
 	val sourcePolicyRevision: Long? = null,
-	val runtimeSourcePolicyRevision: Long? = null,
-    val desiredPlanRevision: Long? = null,
-    val appliedPlanRevision: Long? = null,
-    val runtimeFailureCode: String? = null,
     val ambientStepsSettingsFailure: AmbientStepsSettingsReconciliationFailure? = null,
 	val stepsProviderRepairFailed: Boolean = false,
 	val trackingTurnedOff: Boolean = false,
@@ -228,19 +218,17 @@ class TrackingSettingsViewModel internal constructor(
             }
         }
         viewModelScope.launch {
+            // Receipts have no run identity. A reused revision cannot prove a current trip,
+            // even for failure and stop. Settings only projects the saved request and a local preview.
             combine(
                 trackingParamsRepository.data,
-                trackingStatusProvider.runtimeStatus,
-				purposeAvailabilityReader.availability,
-			) { params, runtimeStatus, purposeAvailability ->
-				Triple(params, runtimeStatus, purposeAvailability)
-			}
-                .collect { (params, runtimeStatus, purposeAvailability) ->
+                purposeAvailabilityReader.availability,
+            ) { params, availability -> params to availability }
+                .collect { (params, purposeAvailability) ->
                 latestParams = params
 				latestPurposeAvailability = purposeAvailability
                 updateUiState(
 					params,
-					runtimeStatus,
 					trackingStatusProvider.telemetry.value,
 					purposeAvailability,
 				)
@@ -272,7 +260,6 @@ class TrackingSettingsViewModel internal constructor(
         latestParams?.let { params ->
             updateUiState(
                 params,
-                trackingStatusProvider.runtimeStatus.value,
                 trackingStatusProvider.telemetry.value,
 				latestPurposeAvailability,
             )
@@ -789,8 +776,10 @@ class TrackingSettingsViewModel internal constructor(
     }
 
     fun setRequiredAccuracy(accuracy: Int) {
-		launchSourcePolicyMutation("accuracy", { it.copy(requiredAccuracy = accuracy) }, markCustomPreset = true) {
-			trackingParamsRepository.setRequiredAccuracyMeters(accuracy)
+        val normalized = accuracy.coerceAtLeast(1)
+        if (_uiState.value.requiredAccuracy == normalized) return
+        launchSourcePolicyMutation("accuracy", { it.copy(requiredAccuracy = normalized) }, markCustomPreset = true) {
+            trackingParamsRepository.setRequiredAccuracyMeters(normalized)
 		}
     }
 
@@ -861,7 +850,6 @@ class TrackingSettingsViewModel internal constructor(
     @Suppress("LongMethod")
     private fun updateUiState(
         params: TrackingParamsState,
-        runtimeStatus: TrackingRuntimeStatus,
         telemetry: TrackingCoordinatorMetrics,
         purposeAvailability: CurrentTrackingPurposeAvailability,
     ) {
@@ -873,14 +861,11 @@ class TrackingSettingsViewModel internal constructor(
         val activityPermissionGranted = activityPermissionProbe()
         val stepCounterAvailable = context.hasStepCounterSensor
         val preview = trackingStatusProvider.preview(params, previewEnvironment(capabilities))
-        val estimate = preview.batteryEstimate
 
         _uiState.update {
             applyPendingSettingsEdits(it.copy(
                 isLoaded = true,
                 currentPreset = params.preset,
-                currentBatteryImpact = estimate.level.toUiImpact(),
-                batteryEstimate = estimate,
                 locationEnabled = params.locationEnabled,
                 activityEnabled = params.activityEnabled,
                 stepsEnabled = params.stepsEnabled,
@@ -931,18 +916,9 @@ class TrackingSettingsViewModel internal constructor(
                 ),
                 advancedSourceControlsEnabled = params.advancedSourceControlsEnabled,
                 sourceCollectionSettings = params.sourceCollectionSettings,
-                sourceStatuses = if (runtimeStatus.active) {
-                    runtimeStatus.sources
-                } else {
-                    preview.sources
-                },
-                sourcePlans = if (runtimeStatus.active) {
-                    runtimeStatus.requestedPlans
-                } else {
-                    preview.requestedPlans
-                },
+                sourceStatuses = preview.sources,
+                sourcePlans = preview.requestedPlans,
                 sourceFrequencyOptions = preview.frequencyOptions,
-                trackingActive = runtimeStatus.active,
 				trackingTurnedOff = if (lifecycleCommandAuthority == null) {
 					it.trackingTurnedOff
 				}
@@ -952,10 +928,6 @@ class TrackingSettingsViewModel internal constructor(
 				},
 				sourcePolicyAvailable = params.sourcePolicyRevision != null,
 				sourcePolicyRevision = params.sourcePolicyRevision,
-				runtimeSourcePolicyRevision = runtimeStatus.sourcePolicyRevision,
-                desiredPlanRevision = runtimeStatus.desiredRevision,
-                appliedPlanRevision = runtimeStatus.appliedRevision,
-                runtimeFailureCode = runtimeStatus.failureCode,
                 runtimeTelemetry = telemetry,
             ))
         }
@@ -995,11 +967,20 @@ class TrackingSettingsViewModel internal constructor(
 		settingsSaves.trySend(Unit)
 	}
 
-	private fun applyPendingSettingsEdits(state: TrackingSettingsUiState): TrackingSettingsUiState =
-		pendingSettingsEdits.values.fold(state) { result, edit -> edit.preview(result) }
-			.copy(settingsSaveFailed = pendingSettingsEdits.values.any { it.failed },
-                locationSettingsSaveFailed = state.locationSettingsSaveFailed ||
-                    pendingSettingsEdits.values.any { it.failed && it.key.startsWith("location-") })
+    private fun applyPendingSettingsEdits(state: TrackingSettingsUiState): TrackingSettingsUiState {
+        val pending = pendingSettingsEdits.values
+        if (pending.isEmpty()) return state.copy(settingsEditPending = false, settingsSaveFailed = false)
+        return pending.fold(state) { value, edit -> edit.preview(value) }.copy(
+            settingsEditPending = true,
+            settingsSaveFailed = pending.any { it.failed },
+            locationSettingsSaveFailed = state.locationSettingsSaveFailed ||
+                pending.any { it.failed && it.key.startsWith("location-") },
+            // A draft must not reuse the previous selection's preview or timing badges.
+            sourceStatuses = emptyMap(),
+            sourcePlans = emptyMap(),
+            sourceFrequencyOptions = emptyMap(),
+        )
+    }
 
 	private suspend fun saveSettingsEdit(edit: PendingSettingsEdit) {
 		if (commitSettingsEdit(edit) && publishCommittedSettingsEdit(edit)) {
@@ -1159,12 +1140,6 @@ class TrackingSettingsViewModel internal constructor(
     private companion object {
         const val AUTO_TRACKING_MODE_DISABLED = 0
         const val AUTO_TRACKING_MODE_ALL_MOVEMENT = 2
-
-        fun ImpactLevel.toUiImpact(): BatteryImpact = when (this) {
-            ImpactLevel.LOW -> BatteryImpact.LOW
-            ImpactLevel.MODERATE -> BatteryImpact.MODERATE
-            ImpactLevel.HIGH -> BatteryImpact.HIGH
-        }
     }
 }
 

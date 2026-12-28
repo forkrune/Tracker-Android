@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Helyhozzáférés engedélyezése</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Válassza ki az alkalmazkodó helymeghatározást</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Helyezkedési részlet: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Helyezési erő és részlet</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Válasszon egy szintet, hogy alkalmazkodjon a helyhez. A kiegyensúlyozott az alapértelmezett; a élő ülések jobban szeretnek a részleteket. Android és a hozzáférésed korlátozhatja a eredményt.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">A hatalom először.</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Támogatja a hatalmat</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Kiegyensúlyozott</string>

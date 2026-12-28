@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Tallennuksen tarkkuustaso</string>
+    <string name="fidelity_sources">Lähteittäin</string>
+    <string name="fidelity_overview">Yleiskuva</string>
+    <string name="fidelity_main">Tärkeimmät muutokset</string>
+    <string name="fidelity_detailed">Yksityiskohtainen</string>
+    <string name="fidelity_finest">Tarkin taso</string>
+    <string name="fidelity_passive">Kuuntele muutoksia</string>
+    <string name="fidelity_regular">Satunnaiset tarkistukset</string>
+    <string name="fidelity_frequent">Tiheämmät tarkistukset</string>
+    <string name="fidelity_inherit">Käytä oletusta</string>
+    <string name="fidelity_when_enabled">Kun käytössä</string>
+    <string name="fidelity_preview">Tallennetut pyynnöt · vain esikatselu</string>
+    <string name="fidelity_limited">Voi olla rajoitettu</string>
+    <string name="fidelity_unavailable">Ei saatavilla</string>
+    <string name="fidelity_saving">Tallennetaan…</string>
+    <string name="fidelity_adopt">Korvaa mukautetut aikavälit. Lähteet, käyttöoikeudet, lähdekohtaiset asetukset ja tarkkuussuodattimet säilyvät.</string>
+    <string name="fidelity_hint">Matkalla kolme ensimmäistä valintaa voivat nousta tasolle %1$s.</string>
+    <string name="fidelity_steps">Askelpäivitysten asetus. Askeleet lasketaan samalla tavalla.</string>
+    <string name="fidelity_first_steps">Vaihto voi tihentää askelpäivityksiä.</string>
+    <string name="fidelity_radio">Matkalla voidaan pyytää lisätarkistuksia myös muutoksia kuunneltaessa.</string>
+    <string name="fidelity_spacing">Korvaa omat aikavälit ja reittipisteiden etäisyydet. Käyttöoikeudet ja tarkkuusrajat säilyvät.</string>
+    <string name="fidelity_direct">Suora askelmittari</string>
+    <string name="fidelity_efficient">Harvemmin</string>
+    <string name="fidelity_responsive">Nopea vaste</string>
+</resources>

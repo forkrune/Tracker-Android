@@ -162,6 +162,8 @@ sealed interface StepsDailyDisplay {
 	data class Snapshot(
 		val sourceEvidenceRevision: Long,
 		val days: List<StepsDailyDisplayDay>,
+		/** Captured alongside the display evidence. Absent stamps cannot authorize Statistics. */
+		val history: ChartHistory? = null,
 	) : StepsDailyDisplay {
 		init {
 			require(sourceEvidenceRevision >= 0L)

@@ -118,6 +118,26 @@ class DefaultActivityMotionAssistance @Inject constructor(
 				}
 		}
 
+	// Recognition-only callbacks no longer perform incidental cleanup. Check the live
+	// environment and generation at use, even if no further callback ever arrives.
+	override suspend fun acceptsQueuedHint(hint: ActivityMotionHint): Boolean {
+		val expected = synchronized(monitor) { active } ?: return false
+		if (hint.authority != expected.authority || hint.registrationIdentity != expected.identity ||
+			ActivityTransitionData(hint.activityType, hint.transitionType) !in expected.transitions ||
+			isEnvironmentBlocked(expected.authority)
+		) {
+			return false
+		}
+		val registration = database.sourceBrokerDao().registration(
+			ACTIVITY_SOURCE_KIND, expected.identity.registrationGeneration,
+		) ?: return false
+		val acceptedAt = registration.acceptedElapsedRealtimeNanos
+		return acceptedAt != null && registration.matchesAssistance(expected) && qualifiesMotionAssistanceTime(
+			hint.observedElapsedRealtimeNanos, hint.receivedElapsedRealtimeNanos,
+			maxOf(acceptedAt, expected.authority.effectiveElapsedRealtimeNanos),
+		) && synchronized(monitor) { active === expected }
+	}
+
 	/** No callback payload is persisted or sent to the legacy/automatic Activity flows. */
 	internal suspend fun publish(batch: ActivityRecognitionEvidenceBatch) {
 		val expected = synchronized(monitor) { active } ?: return

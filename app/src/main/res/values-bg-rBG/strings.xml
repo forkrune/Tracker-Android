@@ -230,7 +230,6 @@
     <string name="tracking_preset_done">Покажете само избрани</string>
     <string name="tracking_preset_customized_summary">Настроили сте проследяването. Изберете предварителна настройка по-горе, за да го нулирате.</string>
     <string name="settings_tracking_section_start_stop">Автоматично проследяване</string>
-    <string name="settings_tracking_section_battery_detail">Качество на проследяването</string>
     <string name="settings_tracking_section_data_collected">Събрани данни</string>
     <string name="settings_tracking_section_detail">Събиране на местоположение</string>
     <string name="settings_tracking_section_ambient" tools:ignore="MissingTranslation">Извънземни пътувания (по избор)</string>
@@ -293,7 +292,6 @@
     <string name="settings_cell_source_compact">Контекст на близката кула</string>
     <string name="settings_source_summary_with_status">%1$s\n%2$s</string>
     <string name="settings_technical_status_title">Технически състояние</string>
-    <string name="settings_technical_status_summary">Оценка на батерията, разрешения и състояние на събирането.</string>
     <string name="settings_technical_status_attention">Някои източници на колекции се нуждаят от внимание. Отворена за подробности.</string>
     <string name="settings_simple_source_controls_title">Използвайте прости контролни устройства</string>
     <string name="tracking_preset_battery_saver_name">@string/tracking_preset_power_save_name</string>
@@ -430,13 +428,7 @@
     <string name="background_reliability_open_battery_settings_action" tools:ignore="MissingTranslation">Отворете настройките за оптимизация на батерията</string>
     <string name="settings_tracebox_title">Диагностика при сривове</string>
     <string name="settings_tracebox_root_summary">Локална диагностика на сривове, ANR и структура</string>
-    <string name="settings_tracking_changes_apply_live">Промените обновяват текущото проследяване</string>
     <string name="settings_balance_title">Енергия и подробност</string>
-    <string name="settings_balance_custom">Персонализирани настройки · Изберете баланс</string>
-    <string name="settings_balance_value">Баланс: %1$s</string>
-    <string name="settings_balance_inherit_value">Подробности · Общ баланс: %1$s</string>
-    <string name="settings_balance_inherit">Използване на общия баланс</string>
-    <string name="settings_balance_summary">Изберете обичайното качество за избраните източници. Активните сесии предпочитат подробност за участващите източници. Избирането на баланс заменя старите честоти на събиране; изборът на източници, съгласието за фоново събиране и филтрите за точност се запазват.</string>
     <string name="settings_resume_tracking" tools:ignore="MissingTranslation">Възобновяване на проследяването</string>
     <string name="settings_resume_tracking_failed" tools:ignore="MissingTranslation">Не можах да продължим проследяването. Опитай пак.</string>
 </resources>

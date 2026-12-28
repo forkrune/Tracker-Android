@@ -355,6 +355,9 @@ internal class ActivityReceiver : BroadcastReceiver() {
 		entryPoint: ActivityReceiverEntryPoint,
 		batch: ActivityRecognitionEvidenceBatch,
 	) {
+		// The transient helper consumes physical transitions only. Durable selection, retry
+		// ownership and callback completion remain independent of this optional work.
+		if (batch.transitions.isEmpty()) return
 		try {
 			val assistance = entryPoint.motionAssistance()
 			if (assistance.currentAuthority == null) {

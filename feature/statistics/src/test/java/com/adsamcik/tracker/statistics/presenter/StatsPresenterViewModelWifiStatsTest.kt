@@ -147,6 +147,7 @@ class StatsPresenterViewModelWifiStatsTest {
 			savedStateHandle = SavedStateHandle(),
 			clock = FixedClock(System.currentTimeMillis()),
 			dispatchers = DefaultDispatchersProvider,
+			lifecycle = io.mockk.mockk(),
 		).also { viewModelStore.put("stats-${nextViewModelId++}", it) }
 	}
 

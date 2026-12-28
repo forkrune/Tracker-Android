@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">允許存取位置資訊</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">選擇適應位置詳細</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">位置詳情: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">位置能力和細節</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">選取適應位置的水平.預設是平衡; 實時會議更喜歡更多細節.Android 您的接入可能會限制結果.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">首先是電源</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">支持權力</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">平衡</string>

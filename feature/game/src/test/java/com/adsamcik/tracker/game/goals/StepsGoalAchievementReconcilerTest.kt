@@ -204,7 +204,7 @@ class StepsGoalAchievementReconcilerTest {
 	fun `qualified row and exact unlock outbox commit atomically`() = runTest {
 		database.sourceEvidenceStateDao().ensure(SourceEvidenceState(revision = 1L))
 		database.stepsGoalEffectDao().recordDecision(effect(MONDAY))
-		val events = DefaultDomainEventRepository(database.domainEventDao())
+		val events = DefaultDomainEventRepository(database)
 		val reconciler = reconciler(testScheduler, events)
 		reconciler.reconcile(100L) shouldBe StepsGoalAchievementReconcileResult.Applied(true)
 

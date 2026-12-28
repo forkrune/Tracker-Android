@@ -8,7 +8,6 @@ import com.adsamcik.tracker.points.event.PointsDomainEventConsumer
 import com.adsamcik.tracker.shared.base.di.ApplicationScope
 import com.adsamcik.tracker.shared.base.startup.ModuleInitializer
 import com.adsamcik.tracker.stats.api.repository.DomainEventRepository
-import com.adsamcik.tracker.stats.api.value.EpochMs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
@@ -32,7 +31,7 @@ class PointsInitializer @Inject constructor(
 	override fun initialize() {
 		appScope.launch(dispatchers.default) {
 			consumer.processUnconsumed()
-			domainEventRepository.observeEvents(EpochMs(0L)).collect {
+			domainEventRepository.observeEventChanges().collect {
 				consumer.processUnconsumed()
 			}
 		}

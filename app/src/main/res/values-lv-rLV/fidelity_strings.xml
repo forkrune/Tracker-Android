@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Ieraksta detalizācija</string>
+    <string name="fidelity_sources">Pēc avota</string>
+    <string name="fidelity_overview">Pārskats</string>
+    <string name="fidelity_main">Galvenās izmaiņas</string>
+    <string name="fidelity_detailed">Detalizēti</string>
+    <string name="fidelity_finest">Visdetalizētāk</string>
+    <string name="fidelity_passive">Sekot izmaiņām</string>
+    <string name="fidelity_regular">Retas pārbaudes</string>
+    <string name="fidelity_frequent">Biežākas pārbaudes</string>
+    <string name="fidelity_inherit">Izmantot noklusējumu</string>
+    <string name="fidelity_when_enabled">Kad ieslēgts</string>
+    <string name="fidelity_preview">Saglabātie pieprasījumi · tikai priekšskatījums</string>
+    <string name="fidelity_limited">Var būt ierobežots</string>
+    <string name="fidelity_unavailable">Nav pieejams</string>
+    <string name="fidelity_saving">Saglabā…</string>
+    <string name="fidelity_adopt">Aizstāj pielāgotos intervālus. Avoti, piekļuve, atsevišķie iestatījumi un precizitātes filtri nemainās.</string>
+    <string name="fidelity_hint">Braucienā pirmās trīs izvēles var paaugstināt līdz līmenim “%1$s”.</string>
+    <string name="fidelity_steps">Soļu atjaunināšanas iestatījums. Skaitīšanas veids nemainās.</string>
+    <string name="fidelity_first_steps">Pēc maiņas soļu skaits var tikt atjaunināts biežāk.</string>
+    <string name="fidelity_radio">Braucienā var pieprasīt papildu pārbaudes, pat sekojot izmaiņām.</string>
+    <string name="fidelity_spacing">Aizstāj pielāgotos laika intervālus un attālumus starp maršruta punktiem. Piekļuve un precizitātes robežas nemainās.</string>
+    <string name="fidelity_direct">Tiešais soļu skaitītājs</string>
+    <string name="fidelity_efficient">Retāk</string>
+    <string name="fidelity_responsive">Ātra reakcija</string>
+</resources>

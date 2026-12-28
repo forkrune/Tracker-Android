@@ -1,5 +1,6 @@
 package com.adsamcik.tracker.statistics.navigation
 
+import androidx.compose.runtime.collectAsState
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
@@ -25,8 +26,11 @@ fun NavGraphBuilder.statsGraph(
     onSetTripDetailFallback: (Any) -> Unit,
     routePreviewRenderer: RoutePreviewRenderer,
 ) {
-    composable<Stats> {
+    composable<Stats> { entry ->
+        // Includes visible overlays and transitions. Full coverage ends demand.
+        val visible = navController.visibleEntries.collectAsState().value
         com.adsamcik.tracker.statistics.fragment.StatsRoute(
+            destinationVisible = entry in visible,
             onTripClick = { tripId ->
                 onSetTripDetailFallback(Stats)
                 navController.navigate(TripDetail(tripId)) {

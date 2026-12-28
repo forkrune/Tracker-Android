@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">Luba juurdepääs asukohale</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">Vali adaptiivsed asukoht detailid</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">Asukoht: %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">Asukohtvõimsus ja üksikasjad</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">Valige adaptiivse asukoha vastuvõtmiseks tasand. Tasakaalustatud on standard; elus istungid eelistavad rohkem üksikasju. Android ja teie juurdepääs võib piirata tulemust.</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">Võimsus kõigepealt</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">Ega võim</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">Tasakaalustatud</string>

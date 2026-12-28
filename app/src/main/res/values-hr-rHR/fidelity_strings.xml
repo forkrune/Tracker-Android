@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Detaljnost snimanja</string>
+    <string name="fidelity_sources">Po izvoru</string>
+    <string name="fidelity_overview">Pregled</string>
+    <string name="fidelity_main">Glavne promjene</string>
+    <string name="fidelity_detailed">Detaljno</string>
+    <string name="fidelity_finest">Najdetaljnije</string>
+    <string name="fidelity_passive">Prati promjene</string>
+    <string name="fidelity_regular">Povremene provjere</string>
+    <string name="fidelity_frequent">Češće provjere</string>
+    <string name="fidelity_inherit">Upotrijebi zadano</string>
+    <string name="fidelity_when_enabled">Kad je uključeno</string>
+    <string name="fidelity_preview">Spremljeni zahtjevi · samo pregled</string>
+    <string name="fidelity_limited">Moguće ograničenje</string>
+    <string name="fidelity_unavailable">Nedostupno</string>
+    <string name="fidelity_saving">Spremanje…</string>
+    <string name="fidelity_adopt">Zamjenjuje prilagođene intervale. Izvori, pristup, pojedinačne postavke i filtri točnosti ostaju isti.</string>
+    <string name="fidelity_hint">Na putovanju se prve tri opcije mogu podići na razinu „%1$s“.</string>
+    <string name="fidelity_steps">Postavka ažuriranja koraka. Način brojanja ostaje isti.</string>
+    <string name="fidelity_first_steps">Promjena može omogućiti češće ažuriranje koraka.</string>
+    <string name="fidelity_radio">Na putovanju su moguće dodatne provjere čak i pri praćenju promjena.</string>
+    <string name="fidelity_spacing">Zamjenjuje prilagođene vremenske razmake i udaljenosti između točaka rute. Pristup i granice točnosti ostaju isti.</string>
+    <string name="fidelity_direct">Izravni brojač koraka</string>
+    <string name="fidelity_efficient">Rjeđe</string>
+    <string name="fidelity_responsive">Brz odziv</string>
+</resources>

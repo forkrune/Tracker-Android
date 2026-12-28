@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Szczegółowość zapisu</string>
+    <string name="fidelity_sources">Według źródła</string>
+    <string name="fidelity_overview">Przegląd</string>
+    <string name="fidelity_main">Główne zmiany</string>
+    <string name="fidelity_detailed">Szczegółowo</string>
+    <string name="fidelity_finest">Najwięcej szczegółów</string>
+    <string name="fidelity_passive">Nasłuchuj zmian</string>
+    <string name="fidelity_regular">Sporadyczne kontrole</string>
+    <string name="fidelity_frequent">Częstsze kontrole</string>
+    <string name="fidelity_inherit">Użyj ustawienia domyślnego</string>
+    <string name="fidelity_when_enabled">Po włączeniu</string>
+    <string name="fidelity_preview">Zapisane żądania · tylko podgląd</string>
+    <string name="fidelity_limited">Możliwe ograniczenia</string>
+    <string name="fidelity_unavailable">Niedostępne</string>
+    <string name="fidelity_saving">Zapisywanie…</string>
+    <string name="fidelity_adopt">Zastępuje własne odstępy czasu. Wybrane źródła, dostęp, indywidualne ustawienia i filtry dokładności pozostają bez zmian.</string>
+    <string name="fidelity_hint">W trasie pierwsze trzy opcje mogą zostać podniesione do poziomu „%1$s”.</string>
+    <string name="fidelity_steps">Preferencja aktualizacji kroków. Sposób liczenia pozostaje ten sam.</string>
+    <string name="fidelity_first_steps">Po zmianie kroki mogą być aktualizowane częściej.</string>
+    <string name="fidelity_radio">W trasie możliwe są dodatkowe kontrole nawet przy nasłuchiwaniu zmian.</string>
+    <string name="fidelity_spacing">Zastępuje własne odstępy czasu i odległości między punktami trasy. Dostęp i limity dokładności pozostają bez zmian.</string>
+    <string name="fidelity_direct">Bezpośredni licznik kroków</string>
+    <string name="fidelity_efficient">Rzadziej</string>
+    <string name="fidelity_responsive">Szybka reakcja</string>
+</resources>

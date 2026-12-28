@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Dettall tar-reġistrazzjoni</string>
+    <string name="fidelity_sources">Skont is-sors</string>
+    <string name="fidelity_overview">Ħarsa ġenerali</string>
+    <string name="fidelity_main">Bidliet ewlenin</string>
+    <string name="fidelity_detailed">Dettaljat</string>
+    <string name="fidelity_finest">L-aktar dettaljat</string>
+    <string name="fidelity_passive">Isma’ għall-bidliet</string>
+    <string name="fidelity_regular">Verifiki kultant</string>
+    <string name="fidelity_frequent">Verifiki aktar spiss</string>
+    <string name="fidelity_inherit">Uża l-valur prestabbilit</string>
+    <string name="fidelity_when_enabled">Meta jkun attivat</string>
+    <string name="fidelity_preview">Talbiet issejvjati · previżjoni biss</string>
+    <string name="fidelity_limited">Jista’ jkun limitat</string>
+    <string name="fidelity_unavailable">Mhux disponibbli</string>
+    <string name="fidelity_saving">Qed jiġi ssejvjat…</string>
+    <string name="fidelity_adopt">Dan jieħu post l-intervalli personalizzati. Is-sorsi, l-aċċess, is-settings individwali u l-filtri tal-preċiżjoni jibqgħu l-istess.</string>
+    <string name="fidelity_hint">Fi vjaġġ l-ewwel tliet għażliet jistgħu jogħlew għal %1$s.</string>
+    <string name="fidelity_steps">Preferenza għall-aġġornamenti tal-passi. L-għadd jibqa’ jsir bl-istess mod.</string>
+    <string name="fidelity_first_steps">Il-bidla tista’ twassal għal aġġornamenti tal-passi aktar spissi.</string>
+    <string name="fidelity_radio">Fi vjaġġ jistgħu jintalbu verifiki żejda anki waqt is-smigħ għall-bidliet.</string>
+    <string name="fidelity_spacing">Jieħu post l-intervalli tal-ħin u l-ispazji personalizzati bejn il-punti tar-rotta. L-aċċess u l-limiti tal-preċiżjoni jibqgħu l-istess.</string>
+    <string name="fidelity_direct">Kontatur dirett tal-passi</string>
+    <string name="fidelity_efficient">Inqas spiss</string>
+    <string name="fidelity_responsive">Rispons malajr</string>
+</resources>

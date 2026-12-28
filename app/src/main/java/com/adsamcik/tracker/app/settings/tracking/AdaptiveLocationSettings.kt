@@ -1,5 +1,8 @@
 package com.adsamcik.tracker.app.settings.tracking
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -176,14 +179,16 @@ private fun LocationBalancePreference(
 	state: TrackingSettingsUiState,
 	onRequestBalance: () -> Unit,
 ) {
-	if (state.balanceProfileVersion == null) {
+    // The ordinary screen has one default. Keep standalone Location adoption in its own context.
+    if (state.balanceProfileVersion == null && (state.locationBalanceLevel != null ||
+            state.advancedSourceControlsEnabled || state.ambientLocationEnabled)) {
 		TextButton(onClick = onRequestBalance, modifier = Modifier.testTag("locationBalance")) {
 			Text(
 				if (state.locationBalanceLevel == null) {
 					stringResource(R.string.settings_location_adopt_profile)
 				} else {
 					stringResource(R.string.settings_location_balance_value,
-						locationBalanceLabel(state.locationBalanceLevel))
+                        detailLabel(state.locationBalanceLevel))
 				},
 			)
 		}
@@ -239,15 +244,25 @@ private fun LocationBalanceDialog(
 ) {
 	AlertDialog(
 		onDismissRequest = onDismiss,
-		title = { Text(stringResource(R.string.settings_location_balance_title)) },
-		text = {
-			Column(Modifier.selectableGroup()) {
-				Text(stringResource(R.string.settings_location_balance_summary))
-				for (level in 1..5) {
-					LocationChoice(locationBalanceLabel(level), selectedLevel == level,
-					"locationBalance-$level") { onSelected(level) }
-				}
-			}
+        title = { Text(stringResource(R.string.fidelity_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (selectedLevel == null) {
+                    Text(stringResource(R.string.fidelity_spacing))
+                }
+                FidelityHint()
+                Column(Modifier.selectableGroup()) {
+                    for (level in 1..5) {
+                        LocationChoice(detailLabel(level), selectedLevel == level, "locationBalance-$level") {
+                            if (level == selectedLevel) {
+                                onDismiss()
+                            } else {
+                                onSelected(level)
+                            }
+                        }
+                    }
+                }
+            }
 		},
 		confirmButton = {
 			TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
@@ -284,7 +299,7 @@ private fun LocationSwitch(title: String, checked: Boolean, tag: String, onCheck
 internal fun LocationChoice(title: String, selected: Boolean, tag: String, onClick: () -> Unit) {
 	Row(
 		Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onClick)
-			.padding(vertical = 8.dp).testTag(tag),
+            .heightIn(min = 48.dp).padding(vertical = 8.dp).testTag(tag),
 		verticalAlignment = Alignment.CenterVertically,
 	) {
 		RadioButton(selected, onClick = null)

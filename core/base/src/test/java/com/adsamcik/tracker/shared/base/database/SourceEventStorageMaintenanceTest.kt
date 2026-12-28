@@ -752,6 +752,31 @@ class SourceEventStorageMaintenanceTest {
 	}
 
 	@Test
+	fun `proof trim preserves exact sparse newest ordinals and sibling sources`() = runTest {
+		val source = SourceDestinationOwnerEntity.SOURCE_LOCATION
+		val other = SourceDestinationOwnerEntity.SOURCE_WIFI
+		val dao = database.sourceEventRetentionProofDao()
+		val rows = listOf(1L, 7L, 29L, 81L).map { ordinal ->
+			val rowSource = if (ordinal == 7L) {
+				other
+			} else {
+				source
+			}
+			SourceEventRetentionProofEntity.createFromWal(
+				event(rowSource, ordinal, false, "trim-$ordinal", true),
+			)
+		}
+		dao.insertAll(rows).size shouldBe rows.size
+		dao.trimSourceToNewest(source, -1) shouldBe 0
+		dao.trimSourceToNewest(source, 3) shouldBe 0
+		dao.trimSourceToNewest(source, 2) shouldBe 1
+		dao.allForSource(source) shouldBe rows.takeLast(2)
+		dao.trimSourceToNewest(source, 2) shouldBe 0
+		dao.trimSourceToNewest(source, 0) shouldBe 2
+		dao.allForSource(other) shouldBe listOf(rows[1])
+	}
+
+	@Test
 	fun `event proof trimming retains every capture run scope beyond 4096 events`() = runTest {
 		val rows = (1L..4_097L).map { ordinal ->
 			event(

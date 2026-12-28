@@ -2,7 +2,11 @@ package com.adsamcik.tracker.statistics.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performClick
+import androidx.paging.compose.LazyPagingItems
+import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -12,14 +16,15 @@ import androidx.paging.PagingState
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.paging.map
+import com.adsamcik.tracker.statistics.presenter.StatsRow
+import kotlinx.coroutines.flow.map
 import com.adsamcik.tracker.statistics.fragment.*
 import com.adsamcik.tracker.shared.model.SegmentSource
 import com.adsamcik.tracker.shared.model.Trip
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import kotlin.random.Random
 
 /**
  * Instrumented test verifying refresh -> content transition with a fake PagingSource
@@ -37,7 +42,7 @@ class StatsPagingIntegrationTest {
             // Generate deterministic fake data
             val items = List(pageSize) { idx ->
                 Trip(
-                    id = (page * pageSize + idx).toLong() + 1,
+                    id = 5L * page + idx + 1,
                     startTimeMs = 1000L * (idx + 1),
                     endTimeMs = 1000L * (idx + 2),
                     distanceM = 100f * (idx + 1),
@@ -59,11 +64,19 @@ class StatsPagingIntegrationTest {
         override fun getRefreshKey(state: PagingState<Int, Trip>): Int? = null
     }
 
+    private lateinit var presented: LazyPagingItems<StatsRow>
+    private var clicked: Long? = null
+
     @Composable
     private fun TestRoute() {
-        val pager = Pager(PagingConfig(pageSize = 5, enablePlaceholders = false)) { FakeSessionPagingSource() }
-        val items = pager.flow.collectAsLazyPagingItems()
-        val refreshState = when(val ls = items.loadState.refresh){
+        val pager = androidx.compose.runtime.remember {
+            Pager(PagingConfig(pageSize = 5, initialLoadSize = 5, prefetchDistance = 1, enablePlaceholders = false)) { FakeSessionPagingSource() }
+        }
+        val items = androidx.compose.runtime.remember(pager) {
+            pager.flow.map { data -> data.map { StatsRow(it) } }
+        }.collectAsLazyPagingItems()
+        androidx.compose.runtime.SideEffect { presented = items }
+        val refreshState = when(items.loadState.refresh){
             is androidx.paging.LoadState.Loading -> RefreshUiState.Loading
             is androidx.paging.LoadState.Error -> RefreshUiState.Error
             is androidx.paging.LoadState.NotLoading -> if (items.itemCount==0) RefreshUiState.Empty else RefreshUiState.Content
@@ -77,6 +90,7 @@ class StatsPagingIntegrationTest {
             refreshState = refreshState,
             appendState = appendState,
             sessions = items,
+            onTripClick = { clicked = it },
             onRetry = { items.retry() },
             onShowSummary = {},
             onShowWeek = {},
@@ -87,9 +101,19 @@ class StatsPagingIntegrationTest {
     @Test
     fun paging_refresh_to_content_rendersSessions() {
         composeRule.setContent { TestRoute() }
-        // Advance until idle so initial load completes
-        composeRule.waitForIdle()
-        // We expect at least one session row; due to paging load we should have 5
-        composeRule.onAllNodesWithTag("stats_session_row").assertCountEquals(5)
+        composeRule.waitUntil(5_000) { ::presented.isInitialized && presented.itemCount >= 5 }
+        composeRule.runOnIdle {
+            assertEquals((1L..5L).toList(), presented.itemSnapshotList.items.take(5).map { it.trip.id })
+        }
+        val list = composeRule.onNode(hasScrollToIndexAction())
+        list.performScrollToKey(5L)
+        composeRule.waitUntil(5_000) { presented.itemCount == 10 }
+        composeRule.runOnIdle {
+            assertEquals((1L..10L).toList(), presented.itemSnapshotList.items.map { it.trip.id })
+        }
+        list.performScrollToKey(10L)
+        val rows = composeRule.onAllNodesWithTag("stats_session_row")
+        rows[rows.fetchSemanticsNodes().lastIndex].assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertEquals(10L, requireNotNull(clicked)) }
     }
 }

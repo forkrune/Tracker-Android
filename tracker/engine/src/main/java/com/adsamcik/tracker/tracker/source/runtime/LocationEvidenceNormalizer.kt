@@ -5,8 +5,18 @@ import androidx.core.location.LocationCompat
 import com.adsamcik.tracker.shared.base.constant.CoordinateConstants
 
 /** Canonical source-field ordering for provider batches, independent of callback list permutation. */
-internal fun normalizeLocationBatch(locations: List<Location>): List<Location> = locations
-	.map { it.withValidOptionalFields() }
+internal fun normalizeLocationBatch(locations: List<Location>): List<Location> {
+	val clean = locations.map { it.withValidOptionalFields() }
+	// Strictly increasing primary keys already imply total order and distinct identities.
+	for (index in 1 until clean.size) {
+		if (clean[index - 1].elapsedRealtimeNanos >= clean[index].elapsedRealtimeNanos) {
+			return canonicalizeLocationTiesAndDisorder(clean)
+		}
+	}
+	return clean
+}
+
+private fun canonicalizeLocationTiesAndDisorder(clean: List<Location>): List<Location> = clean
 	.withIndex()
 	.map { indexed ->
 		IndexedProviderObservation(

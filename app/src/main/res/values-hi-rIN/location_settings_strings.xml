@@ -12,8 +12,6 @@
     <string name="settings_location_allow_access" tools:ignore="MissingTranslation">लोकेशन का ऐक्सेस दें</string>
     <string name="settings_location_adopt_profile" tools:ignore="MissingTranslation">अनुकूलन स्थान विवरण चुनें</string>
     <string name="settings_location_balance_value" tools:ignore="MissingTranslation">स्थान विवरणः %1$s</string>
-    <string name="settings_location_balance_title" tools:ignore="MissingTranslation">स्थान शक्ति और विवरण</string>
-    <string name="settings_location_balance_summary" tools:ignore="MissingTranslation">अनुकूलन स्थान को अपनाने के लिए एक स्तर चुनें। संतुलित डिफ़ॉल्ट है; लाइव सत्र अधिक विवरण पसंद करते हैं। Android और आपकी पहुंच परिणाम को सीमित कर सकती है।</string>
     <string name="settings_location_balance_1" tools:ignore="MissingTranslation">बिजली पहले</string>
     <string name="settings_location_balance_2" tools:ignore="MissingTranslation">पक्ष शक्ति</string>
     <string name="settings_location_balance_3" tools:ignore="MissingTranslation">संतुलित</string>

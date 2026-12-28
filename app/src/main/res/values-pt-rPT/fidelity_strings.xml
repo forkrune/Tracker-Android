@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fidelity_title">Detalhe do registo</string>
+    <string name="fidelity_sources">Por fonte</string>
+    <string name="fidelity_overview">Resumo</string>
+    <string name="fidelity_main">Principais alterações</string>
+    <string name="fidelity_detailed">Detalhado</string>
+    <string name="fidelity_finest">Máximo detalhe</string>
+    <string name="fidelity_passive">Receber alterações</string>
+    <string name="fidelity_regular">Verificações ocasionais</string>
+    <string name="fidelity_frequent">Verificações mais frequentes</string>
+    <string name="fidelity_inherit">Usar predefinição</string>
+    <string name="fidelity_when_enabled">Quando ativado</string>
+    <string name="fidelity_preview">Pedidos guardados · apenas pré-visualização</string>
+    <string name="fidelity_limited">Pode haver limitações</string>
+    <string name="fidelity_unavailable">Indisponível</string>
+    <string name="fidelity_saving">A guardar…</string>
+    <string name="fidelity_adopt">Substitui os intervalos personalizados. Mantém as fontes, o acesso, as definições individuais e os filtros de precisão.</string>
+    <string name="fidelity_hint">Em viagem, as três primeiras opções podem subir para «%1$s».</string>
+    <string name="fidelity_steps">Preferência de atualização dos passos. A contagem mantém-se igual.</string>
+    <string name="fidelity_first_steps">A alteração pode tornar as atualizações de passos mais frequentes.</string>
+    <string name="fidelity_radio">Em viagem podem ser pedidas verificações adicionais mesmo ao receber alterações.</string>
+    <string name="fidelity_spacing">Substitui os intervalos personalizados de tempo e distância no percurso. O acesso e os limites de precisão mantêm-se.</string>
+    <string name="fidelity_direct">Contador de passos direto</string>
+    <string name="fidelity_efficient">Menos frequente</string>
+    <string name="fidelity_responsive">Resposta rápida</string>
+</resources>

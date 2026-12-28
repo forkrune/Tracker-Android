@@ -30,8 +30,16 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.adsamcik.tracker.app.settings.tracking.needsPreviewAttention
+import com.adsamcik.tracker.tracker.source.model.SourceKind
+import com.adsamcik.tracker.tracker.source.coordinator.EffectiveSourceState
+import com.adsamcik.tracker.tracker.source.coordinator.EffectiveSourceStatus
+import com.adsamcik.tracker.shared.preferences.tracking.LocationBackgroundMode
+import androidx.compose.ui.test.assertCountEquals
+import android.icu.text.MeasureFormat
+import android.icu.util.Measure
+import android.icu.util.MeasureUnit
 import androidx.compose.ui.test.performScrollToNode
-import com.adsamcik.tracker.app.common.ui.BatteryImpact
 import com.adsamcik.tracker.app.settings.TrackingSettingsUiState
 import com.adsamcik.tracker.app.settings.tracking.TrackingSettingsContent
 import com.adsamcik.tracker.app.settings.tracking.shouldRequestStepsMotionPermission
@@ -43,13 +51,6 @@ import com.adsamcik.tracker.shared.preferences.tracking.TrackingParamsState
 import com.adsamcik.tracker.shared.preferences.tracking.TrackingSourceComponent
 import com.adsamcik.tracker.shared.preferences.tracking.SourcePolicyRevisionReconciliationDebt
 import com.adsamcik.tracker.shared.preferences.tracking.SourcePolicyRevisionReconciliationFailure
-import com.adsamcik.tracker.tracker.source.battery.BatteryImpactEstimate
-import com.adsamcik.tracker.tracker.source.battery.EstimateConfidence
-import com.adsamcik.tracker.tracker.source.battery.EstimateTarget
-import com.adsamcik.tracker.tracker.source.battery.EvidenceSource
-import com.adsamcik.tracker.tracker.source.battery.ImpactAssumption
-import com.adsamcik.tracker.tracker.source.battery.ImpactDriver
-import com.adsamcik.tracker.tracker.source.battery.ImpactLevel
 import com.adsamcik.tracker.tracker.source.coordinator.TrackingCoordinatorMetrics
 import com.adsamcik.tracker.tracker.source.coordinator.SemanticAcquisitionPlanFactory
 import com.adsamcik.tracker.tracker.source.coordinator.SourcePlanEnvironment
@@ -91,7 +92,6 @@ class TrackingSettingsScreenTest {
     private val defaultUiState = TrackingSettingsUiState(
         isLoaded = true,
         currentPreset = TrackingPreset.BALANCED,
-        currentBatteryImpact = BatteryImpact.MODERATE,
         locationEnabled = true,
         activityEnabled = true,
         stepsEnabled = true,
@@ -155,8 +155,8 @@ class TrackingSettingsScreenTest {
         composeTestRule.onNodeWithTag("trackingSettingsList")
             .performScrollToNode(hasTestTag("trackingBalance"))
         composeTestRule.onNodeWithTag("trackingBalance").performClick()
-        (1..5).forEach { composeTestRule.onNodeWithTag("trackingBalance-$it").assertIsDisplayed() }
-        composeTestRule.onNodeWithTag("trackingBalance-2").performClick()
+        (1..5).forEach { composeTestRule.onNodeWithTag("trackingBalance-$it").performScrollTo().assertIsDisplayed() }
+        composeTestRule.onNodeWithTag("trackingBalance-2").performScrollTo().performClick()
         selected shouldBe 2
     }
 
@@ -261,11 +261,10 @@ class TrackingSettingsScreenTest {
             AppTheme { TrackingSettingsContent(state, onSourceBalanceSelected = { source, level -> selected = source to level },
                 onWifiEnabledChanged = { participationChanges++ }, onAmbientWifiEnabledChanged = { participationChanges++ }) }
         }
-        composeTestRule.onNodeWithTag("trackingSettingsList")
-            .performScrollToNode(hasTestTag("sourceBalance-WIFI"))
-        composeTestRule.onNodeWithTag("sourceBalance-WIFI").performClick()
-        composeTestRule.onNodeWithTag("sourceBalance-WIFI-inherit").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("sourceBalance-WIFI-5").performClick()
+        scrollToTag("sourceDetailToggle").performClick()
+        scrollToTag("sourceBalance-WIFI").performClick()
+        composeTestRule.onNodeWithTag("sourceBalance-WIFI-inherit").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("sourceBalance-WIFI-5").performScrollTo().performClick()
         selected shouldBe (TrackingSourceComponent.WIFI to 5)
         participationChanges shouldBe 0
     }
@@ -289,21 +288,15 @@ class TrackingSettingsScreenTest {
 	}
 
     @Test
-    fun trackingNoticeIsHiddenWhileIdle() {
+    fun draftOffersNoConfirmationBeforeCommit() {
         composeTestRule.setContent {
-            AppTheme { TrackingSettingsContent(uiState = defaultUiState) }
+            AppTheme { TrackingSettingsContent(defaultUiState.copy(settingsEditPending = true)) }
         }
+        composeTestRule.onNodeWithText("Saving…").assertIsDisplayed()
+        scrollToTag("technicalStatusToggle").performClick()
+        scrollToTag("effectiveTrackingStatus")
+        composeTestRule.onNodeWithText("Saved requests", substring = true).assertDoesNotExist()
         composeTestRule.onNodeWithText("Changes update current tracking", substring = true).assertDoesNotExist()
-    }
-
-    @Test
-    fun trackingNoticeAppearsDuringAnActiveTrip() {
-        composeTestRule.setContent {
-            AppTheme {
-                TrackingSettingsContent(uiState = defaultUiState.copy(trackingActive = true))
-            }
-        }
-        composeTestRule.onNodeWithText("Changes update current tracking", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -745,6 +738,38 @@ class TrackingSettingsScreenTest {
 		) shouldBe false
 	}
 
+    @Test
+    fun directCounterWarningDoesNotInvalidateReadyAllDaySteps() {
+        val direct = EffectiveSourceStatus(
+            SourceKind.STEPS, null, SourceCollectionFrequency.BALANCED, "BALANCED", "OFF",
+            EffectiveSourceState.BLOCKED, setOf("HARDWARE_UNAVAILABLE"), null, null,
+        )
+        val availability = defaultUiState.ambientSourceAvailability + (AmbientTrackingSource.STEPS to
+            AmbientSourceOperationalAvailability(
+                source = AmbientTrackingSource.STEPS, state = AmbientSourceOperationalState.READY,
+                mechanism = AmbientAcquisitionMechanism.LOCAL_RECORDING_STEPS,
+                operationalIdentity = ambientPurposeIdentity(AmbientTrackingSource.STEPS),
+            ))
+        val state = defaultUiState.copy(
+            stepsEnabled = true, stepCounterAvailable = false, activityPermissionGranted = true,
+            ambientSourceAvailability = availability, sourceStatuses = mapOf(SourceKind.STEPS to direct),
+        )
+        state.needsPreviewAttention shouldBe false
+        var prompts = 0
+        composeTestRule.setContent {
+            AppTheme {
+                TrackingSettingsContent(state, onSourcePermission = { prompts++ },
+                    onStepsProviderPermission = { prompts++ })
+            }
+        }
+        scrollTo("Step recording is ready")
+        scrollToTag("technicalStatusToggle").performClick()
+        scrollTo("Direct step counter · Unavailable")
+        composeTestRule.onNodeWithText("Direct step counter · Unavailable").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Step count · Unavailable").assertDoesNotExist()
+        prompts shouldBe 0
+    }
+
 	@Test
 	fun localRecordingReadinessAppearsOnTheSingleStepsChoice() {
 		val availability = defaultUiState.ambientSourceAvailability +
@@ -924,6 +949,41 @@ class TrackingSettingsScreenTest {
 		repairs shouldBe 1
 	}
 
+    @Test
+    fun failedWriteAndProviderRepairRemainIndependentWhenThePreviewIsHidden() {
+        val debt = SourcePolicyRevisionReconciliationDebt(
+            1L, listOf(SourcePolicyRevisionReconciliationFailure.SourcePolicyUnavailable),
+        )
+        val state = localRecordingMotionPermissionState().copy(
+            stepsProviderRepairFailed = true, sourcePolicyReconciliationDebt = debt,
+            settingsSaveFailed = true, settingsEditPending = true,
+        )
+        var saves = 0
+        var reconciliations = 0
+        var repairs = 0
+        var edits = 0
+        composeTestRule.setContent {
+            AppTheme {
+                TrackingSettingsContent(
+                    state, onRetrySettingsSave = { saves++ }, onRetrySourceRecovery = { reconciliations++ },
+                    onStepsProviderPermission = { repairs++ }, onStepsEnabledChanged = { edits++ },
+                    onResumeTracking = { edits++ },
+                )
+            }
+        }
+        scrollToTag("trackingSettingsSaveRetry").performClick()
+        scrollToTag("trackingSourceRecoveryRetry").performClick()
+        scrollToTag("stepsMotionRepairError").assertIsDisplayed()
+        scrollToTag("stepsMotionRepair").performClick()
+        scrollToTag("technicalStatusToggle").performClick()
+        scrollToTag("effectiveTrackingStatus")
+        composeTestRule.onNodeWithText("Saved requests", substring = true).assertDoesNotExist()
+        saves shouldBe 1
+        reconciliations shouldBe 1
+        repairs shouldBe 1
+        edits shouldBe 0
+    }
+
 	@Test
 	fun enablingStepsCanRequestMotionForEitherDirectSensorOrLocalRecording() {
 		val providerOnly = localRecordingMotionPermissionState()
@@ -1086,11 +1146,10 @@ class TrackingSettingsScreenTest {
 
         scrollTo("Technical status")
         composeTestRule.onNodeWithTag("technicalStatusToggle").performClick()
-        scrollTo("Requested and effective status")
-        composeTestRule.onNodeWithTag("effectiveTrackingStatus").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Tracking is not active", substring = true)
-            .performScrollTo()
-            .assertIsDisplayed()
+        scrollToTag("effectiveTrackingStatus").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Saved requests", substring = true).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("applied plan", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("batteryEstimateCard").assertDoesNotExist()
     }
 
     @Test
@@ -1110,7 +1169,7 @@ class TrackingSettingsScreenTest {
 
         scrollTo("Location")
         composeTestRule.onNodeWithTag("sourceFrequency-Location").performClick()
-        composeTestRule.onNodeWithText("Responsive").performClick()
+        composeTestRule.onNodeWithText("Responsive").performScrollTo().performClick()
         selected shouldBe (TrackingSourceComponent.LOCATION to SourceCollectionFrequency.RESPONSIVE)
     }
 
@@ -1150,10 +1209,13 @@ class TrackingSettingsScreenTest {
             }
         }
 
+        val locale = ApplicationProvider.getApplicationContext<Context>().resources.configuration.locales[0]
+        val formatter = MeasureFormat.getInstance(locale, MeasureFormat.FormatWidth.SHORT)
+        fun seconds(count: Int) = formatter.format(Measure(count, MeasureUnit.SECOND))
         listOf(
-            "1 sec updates",
+            "${seconds(1)} updates",
             "Continuous",
-            "≤ 5 sec batching",
+            "≤ ${seconds(5)} batching",
             "20 samples/sec",
             "Active scan",
             "Network changes",
@@ -1164,50 +1226,11 @@ class TrackingSettingsScreenTest {
     }
 
     @Test
-    fun batteryCardShowsConfidenceAndDoesNotInventHoursOrPercentages() {
-        val estimate = BatteryImpactEstimate(
-            level = ImpactLevel.MODERATE,
-            estimatedPercentPerHour = null,
-            estimateTarget = EstimateTarget.QUALITATIVE_RELATIVE_TRACKER_IMPACT,
-            candidatePlanId = "candidate",
-            comparisonBaselineId = "balanced",
-            evidenceSource = EvidenceSource.GENERIC_PRIOR,
-            sampleCount = 0,
-            observationDurationMs = 0,
-            confidence = EstimateConfidence.LOW,
-            uncertainty = null,
-            dominantDrivers = listOf(ImpactDriver.LOCATION),
-            assumptions = listOf(ImpactAssumption("generic_device_prior")),
-            calibrationVersion = 0,
-        )
-        composeTestRule.setContent {
-            AppTheme {
-                TrackingSettingsContent(uiState = defaultUiState.copy(batteryEstimate = estimate))
-            }
-        }
-
-        composeTestRule.onNodeWithTag("batteryEstimateCard").assertDoesNotExist()
-        scrollTo("Technical status")
-        composeTestRule.onNodeWithTag("technicalStatusToggle").performClick()
-        scrollTo("Estimated current battery use")
-        composeTestRule.onNodeWithTag("batteryEstimateCard").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Confidence: Low").assertDoesNotExist()
-        composeTestRule.onNodeWithText("How this estimate works").performClick()
-        scrollTo("Confidence: Low")
-        composeTestRule.onNodeWithText("Confidence: Low").assertIsDisplayed()
-        scrollTo("No trustworthy percentage")
-        composeTestRule.onNodeWithText("No trustworthy percentage", substring = true).assertIsDisplayed()
-    }
-
-    @Test
-    fun activeStatusShowsPayloadFreeRuntimeTelemetry() {
+    fun processCountersAreIndependentOfTripReceipts() {
         composeTestRule.setContent {
             AppTheme {
                 TrackingSettingsContent(
                     uiState = defaultUiState.copy(
-                        trackingActive = true,
-                        desiredPlanRevision = 8L,
-                        appliedPlanRevision = 8L,
 							runtimeTelemetry = TrackingCoordinatorMetrics.ZERO.copy(
 								projectedEventCount = 9L,
 								planRevisionCount = 2L,
@@ -1243,6 +1266,30 @@ class TrackingSettingsScreenTest {
         }
 
         composeTestRule.onNodeWithText("Location filters", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-port")
+    fun ambientOnlyLocationKeepsOneSharedOffGridFilterAndNoWriteOnOpenOrClose() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val title = context.getString(com.adsamcik.tracker.tracker.R.string.settings_tracking_required_accuracy_title)
+        val state = defaultUiState.copy(
+            locationEnabled = false, ambientLocationEnabled = true,
+            locationBackgroundMode = LocationBackgroundMode.ADAPTIVE,
+            balanceProfileVersion = 1, overallBalanceLevel = 2, locationProfileVersion = 1,
+            locationBalanceLevel = 2, requiredAccuracy = 71,
+        )
+        var writes = 0
+        composeTestRule.setContent {
+            AppTheme { TrackingSettingsContent(state, onRequiredAccuracyChanged = { writes++ }) }
+        }
+        scrollToTag("trackingBalance").performClick()
+        composeTestRule.onNodeWithTag("trackingBalance-2").performScrollTo().performClick()
+        scrollToTag("technicalStatusToggle").performClick()
+        scrollTo(title)
+        composeTestRule.onAllNodesWithText(title).assertCountEquals(1)
+        scrollToTag("technicalStatusToggle").performClick()
+        writes shouldBe 0
     }
 
     @Test

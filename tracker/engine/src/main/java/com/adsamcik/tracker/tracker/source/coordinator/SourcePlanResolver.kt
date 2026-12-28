@@ -105,7 +105,9 @@ class SourcePlanResolver @Inject constructor() {
 		val constrainedPlans = desired.plans.mapValues { (source, plan) ->
 			val reasons = mutableSetOf<SourceDegradedReason>()
 			val sourceFloors = directDemands[source].orEmpty()
-			val targetSatisfiesFloors = sourceFloors.all(plan::satisfies)
+			// A preview may omit capture demands. An impossible legacy cadence still has to
+			// surface as an unsatisfied floor, including when there is another healthy source.
+			val targetSatisfiesFloors = plan.hasFeasibleLegacyTiming() && sourceFloors.all(plan::satisfies)
 			val adaptationAllowed = sourceFloors.all(SourceDemand::adaptiveReductionAllowed)
 			val constraint = context.constraints[source] ?: SourceConstraint()
 			if (!constraint.hardwareAvailable) reasons += SourceDegradedReason.HARDWARE_UNAVAILABLE
@@ -227,6 +229,10 @@ class SourcePlanResolver @Inject constructor() {
 			dominantDemand = dominant,
 		)
 	}
+
+	private fun SourcePlan.hasFeasibleLegacyTiming(): Boolean =
+		this !is LocationPlan || adaptiveProfileVersion != null || mode != LocationMode.BALANCED ||
+			LegacyBalancedLocationTiming.withinDeadline(this)
 
 	private fun SourcePlan.disabled(): SourcePlan = when (this) {
 		is LocationPlan -> copy(mode = LocationMode.DISABLED)

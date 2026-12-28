@@ -33,35 +33,45 @@ class SegmentsAggregator(
 		}
 		val ordered = features.orderedByTime()
 		val budget = min(maxPoints, ctx.maxPoints.takeIf { it >= 2 } ?: maxPoints)
-		val contiguous = splitOnGaps(ordered).filter { it.size >= 2 }
+		val limit = minOf(maxPaths, (budget / 2).coerceAtLeast(1))
+		val contiguous = newestPaths(ordered, limit)
 		if (contiguous.isEmpty()) return SpatialData.Segments(emptyList())
 		return SpatialData.Segments(downSamplePaths(contiguous, budget))
 	}
 
-	private fun splitOnGaps(points: List<WeightedGeoFeature>): List<List<WeightedGeoFeature>> {
-		val paths = mutableListOf<MutableList<WeightedGeoFeature>>()
-		points.forEach { point ->
-			val current = paths.lastOrNull()
-			if (current == null || point.time - current.last().time > maxGapMs) {
-				paths += mutableListOf(point)
-			} else {
-				current += point
+	// Select the same suffix as filter(size >= 2).takeLast(limit) before copying fixes.
+	// These views are local to aggregate. Restore time order before dividing the budget.
+	private fun newestPaths(
+		points: List<WeightedGeoFeature>,
+		limit: Int,
+	): List<List<WeightedGeoFeature>> {
+		if (limit == 0) return emptyList()
+		val paths = ArrayList<List<WeightedGeoFeature>>()
+		var end = points.size
+		for (start in points.lastIndex downTo 0) {
+			if (start > 0 && points[start].time - points[start - 1].time <= maxGapMs) continue
+			if (end - start >= 2) {
+				require(limit >= 0) { "Path limit must be non-negative" }
+				paths.add(points.subList(start, end))
+				if (paths.size == limit) break
 			}
+			end = start
 		}
+		paths.reverse()
 		return paths
 	}
 
 	private fun downSamplePaths(
-		paths: List<List<WeightedGeoFeature>>,
+		kept: List<List<WeightedGeoFeature>>,
 		budget: Int,
 	): List<List<WeightedGeoFeature>> {
-		val kept = paths.takeLast(minOf(maxPaths, (budget / 2).coerceAtLeast(1)))
-		if (kept.sumOf { it.size } <= budget) return kept
+		// Copy unsampled paths too. A returned subList would retain the entire input.
+		if (kept.sumOf { it.size } <= budget) return kept.map { it.toList() }
 		val baseBudget = (budget / kept.size).coerceAtLeast(2)
 		val remainder = budget - baseBudget * kept.size
 		return kept.mapIndexed { index, path ->
 			val pathBudget = (baseBudget + if (index < remainder) 1 else 0).coerceAtMost(path.size)
-			if (path.size > pathBudget) downSampleKeepingWeights(path, pathBudget) else path
+			if (path.size > pathBudget) downSampleKeepingWeights(path, pathBudget) else path.toList()
 		}
 	}
 
