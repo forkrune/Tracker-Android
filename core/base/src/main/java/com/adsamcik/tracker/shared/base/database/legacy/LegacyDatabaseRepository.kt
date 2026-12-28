@@ -7,6 +7,8 @@ import com.adsamcik.tracker.shared.base.database.openDatabasePreservingFiles
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlinx.coroutines.flow.Flow
@@ -69,9 +71,26 @@ class LegacyDatabaseRepository(
 ) {
 	private val appContext = context.applicationContext
 	private val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+	private val preservedFile: File get() = File(appContext.filesDir, "data-backup/legacy-database")
+	private val releasedFile: File get() = appContext.getDatabasePath(LEGACY_DATABASE_NAME)
 	private val databaseFile: File
-		get() = sourceFileOverride ?: File(appContext.filesDir, "data-backup/legacy-database").takeIf(File::isFile)
-			?: appContext.getDatabasePath(LEGACY_DATABASE_NAME)
+		get() = sourceFileOverride ?: preservedFile.takeIf(File::isFile) ?: releasedFile
+
+	/** The restore coordinator owns this AtomicFile. A committed journal fences cross-visit transfers. */
+	val confirmedRestoreJournal: File
+		get() = File(appContext.noBackupFilesDir, "data-restore/confirmed.properties")
+
+	private fun existsOrUnknown(file: File) = !Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+
+	private fun restorePending(): Boolean {
+		val journal = confirmedRestoreJournal
+		return existsOrUnknown(journal) || existsOrUnknown(File(journal.path + ".bak"))
+	}
+
+	private fun ambiguousFamily(): Boolean =
+		databaseFamily(preservedFile).any(::existsOrUnknown) && databaseFamily(releasedFile).any(::existsOrUnknown)
+
+	private fun mayTransfer(): Boolean = sourceFileOverride == null && !restorePending() && !ambiguousFamily()
 
 	val states: Flow<LegacyDatabaseState> = generation
 		.map { currentState() }
@@ -84,12 +103,58 @@ class LegacyDatabaseRepository(
 	 */
 	fun hasSourceDatabase(): Boolean = PROCESS_LOCK.withLock { databaseFile.isFile }
 
-	/** A logical data import can replace the preserved source without replacing live Room files. */
-	fun refreshRestoredData() = PROCESS_LOCK.withLock { notifyChanged() }
+	/** No suspension while the process-wide family lock is held. The journal spans suspensions. */
+	fun <T> withRestoreBoundary(operation: () -> T): T = PROCESS_LOCK.withLock {
+		val preserved = preservedFile
+		val released = releasedFile
+		require(preserved.canonicalFile.toPath().startsWith(appContext.filesDir.canonicalFile.toPath()))
+		// A preserved asset is copied as a single file. An orphaned released sidecar has no snapshot owner.
+		if (sourceFileOverride != null || ambiguousFamily() ||
+			databaseFamily(preserved).drop(1).any(::existsOrUnknown) ||
+			existsOrUnknown(File(preserved.path + ".bak")) ||
+			(!released.isFile && databaseFamily(released).any(::existsOrUnknown)) ||
+			(existsOrUnknown(preserved) && !preserved.isFile)) {
+			throw LegacyDatabaseException("Legacy data cannot be safely replaced")
+		}
+		operation()
+	}
 
-	/** Called only after a confirmed replacement has preserved the previous dataset. */
-	fun removeReleasedSourceAfterConfirmedRestore() = PROCESS_LOCK.withLock {
-		val released = appContext.getDatabasePath(LEGACY_DATABASE_NAME)
+	/** Synchronous durability is required before any replacement or completion replay. */
+	fun revokeExportForRestore() = PROCESS_LOCK.withLock {
+		check(confirmedRestoreJournal.isFile)
+		if (!preferences.edit().remove(KEY_EXPORTED).commit()) {
+			throw LegacyDatabaseException("Legacy export permission could not be cleared")
+		}
+		notifyChanged()
+	}
+
+	/** Clear-all has its own explicit authority. It must still retire any old export bit. */
+	fun clearPreservedForFullDeletion(discardStaging: () -> Unit) = PROCESS_LOCK.withLock {
+		val file = preservedFile
+		require(file.canonicalFile.toPath().startsWith(appContext.filesDir.canonicalFile.toPath()))
+		check(preferences.edit().remove(KEY_EXPORTED).commit())
+		discardStaging()
+		if (file.exists() && !file.delete()) throw IOException("Preserved imported data could not be removed")
+		notifyChanged()
+	}
+
+	/** Only a previously single released family can be retired by this non-suspending handoff. */
+	fun replaceAfterConfirmedRestore(change: (File) -> Unit): Unit = withRestoreBoundary {
+		val released = releasedFile
+		val retireReleased = released.isFile
+		revokeExportForRestore()
+		try {
+			change(preservedFile)
+			// The only allowed second main is the just-verified publication from this locked handoff.
+			check(confirmedRestoreJournal.isFile && released.isFile == retireReleased)
+			check(databaseFamily(preservedFile).drop(1).none(::existsOrUnknown))
+			if (retireReleased) removeReleasedSource(released)
+		} finally {
+			notifyChanged()
+		}
+	}
+
+	private fun removeReleasedSource(released: File) {
 		val owner = released.parentFile!!.canonicalFile.toPath()
 		for (file in databaseFamily(released).reversed()) {
 			require(file.canonicalFile.toPath().startsWith(owner))
@@ -97,7 +162,6 @@ class LegacyDatabaseRepository(
 				throw LegacyDatabaseException("Previous legacy data could not be removed")
 			}
 		}
-		notifyChanged()
 	}
 
 	fun currentState(): LegacyDatabaseState = PROCESS_LOCK.withLock {
@@ -121,7 +185,7 @@ class LegacyDatabaseRepository(
 				?: LegacyImportStatus.NOT_STARTED,
 			report = readReport(),
 			lastError = preferences.getString(KEY_LAST_ERROR, null),
-			externallyExported = preferences.getBoolean(KEY_EXPORTED, false),
+			externallyExported = preferences.getBoolean(KEY_EXPORTED, false) && mayTransfer(),
 		)
 	}
 
@@ -175,6 +239,7 @@ class LegacyDatabaseRepository(
 	 */
 	fun export(output: OutputStream): LegacyDatabaseInfo {
 		return PROCESS_LOCK.withLock {
+			if (!mayTransfer()) throw LegacyDatabaseException("Legacy export is unavailable during replacement")
 			val info = prepareForRead()
 			try {
 				output.use { destination ->
@@ -183,6 +248,7 @@ class LegacyDatabaseRepository(
 			} catch (error: IOException) {
 				throw LegacyDatabaseException("The legacy database could not be exported", error)
 			}
+			if (!mayTransfer()) throw LegacyDatabaseException("Legacy data changed during export")
 			preferences.edit { putBoolean(KEY_EXPORTED, true) }
 			notifyChanged()
 			info
@@ -191,14 +257,14 @@ class LegacyDatabaseRepository(
 
 	/** Deletes only the legacy database family, and only after external export. */
 	fun delete(): Long = PROCESS_LOCK.withLock {
+		if (!mayTransfer()) throw LegacyDatabaseException("Legacy deletion is unavailable during replacement")
 		val state = currentState()
 		if (!state.canDelete) {
 			throw LegacyDatabaseException(
 				"The legacy database must be exported before it can be deleted",
 			)
 		}
-		val files =
-            (databaseFamily(databaseFile) + databaseFamily(appContext.getDatabasePath(LEGACY_DATABASE_NAME))).distinct()
+		val files = databaseFamily(checkNotNull(state.database).file)
 		val bytes = files.sumOf { it.takeIf(File::isFile)?.length() ?: 0L }
 		// Remove expendable sidecars first so a failure cannot strand only WAL bytes after the
 		// authoritative main file has already disappeared.

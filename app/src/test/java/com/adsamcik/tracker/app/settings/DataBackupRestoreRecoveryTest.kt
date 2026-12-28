@@ -22,6 +22,8 @@ import com.adsamcik.tracker.shared.base.database.data.SourceEvidenceState
 import com.adsamcik.tracker.shared.base.database.data.LocationSample
 import com.adsamcik.tracker.shared.base.database.data.SampleQuality
 import com.adsamcik.tracker.shared.base.database.legacy.ACTIVE_DATABASE_NAME
+import com.adsamcik.tracker.shared.base.database.legacy.LegacyDatabaseRepository
+import com.adsamcik.tracker.shared.base.database.legacy.LEGACY_DATABASE_NAME
 import com.adsamcik.tracker.shared.base.startup.TrackingStartupGate
 import com.adsamcik.tracker.shared.base.startup.TrackingStartupResult
 import com.adsamcik.tracker.shared.preferences.lifecycle.DefaultCollectedDataLifecycleStore
@@ -46,6 +48,7 @@ import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.Runs
 import io.mockk.verify
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 import java.util.Properties
@@ -78,10 +81,24 @@ class DataBackupRestoreRecoveryTest {
     @Test
     fun `restore refuses checkpoint`() = restoreScenario(true)
 
+    @Test
+    fun `distinct legacy families block confirmation before any mutation`() =
+        restoreScenario(false, Conflict.BEFORE_CONFIRMATION)
+
+    @Test
+    fun `distinct families on replay keep journal safety copy and both originals`() =
+        restoreScenario(false, Conflict.ON_REPLAY)
+
+    @Test
+    fun `equal size legacy replacement revokes permission before interrupted handoff and after restart`() =
+        restoreScenario(false, Conflict.REFUSED_RENAME)
+
+    private enum class Conflict { BEFORE_CONFIRMATION, ON_REPLAY, REFUSED_RENAME }
+
     // Keep the real backup, interrupted asset handoff and checkpoint/recovery assertions together with
     // their cleanup.
     @Suppress("LongMethod")
-    private fun restoreScenario(rejectPreservedCheckpoint: Boolean) = runTest {
+    private fun restoreScenario(rejectPreservedCheckpoint: Boolean, conflict: Conflict? = null) = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         resetCollectedDataLifecycleForTests(context)
         context.deleteDatabase(ACTIVE_DATABASE_NAME)
@@ -89,7 +106,20 @@ class DataBackupRestoreRecoveryTest {
         val basemapDirectory = File(context.filesDir, "basemap")
         val restoreRoot = File(context.noBackupFilesDir, "data-restore")
         restoreRoot.deleteRecursively(); basemapDirectory.deleteRecursively()
-        context.deleteDatabase(com.adsamcik.tracker.shared.base.database.legacy.LEGACY_DATABASE_NAME)
+        context.deleteDatabase(LEGACY_DATABASE_NAME)
+        val preserved = File(context.filesDir, "data-backup/legacy-database")
+        check(!preserved.exists())
+        preserved.parentFile!!.mkdirs()
+        val replacement = File(context.cacheDir, "restore-legacy-fixture.db")
+        val exportPreferences = context.getSharedPreferences("legacy_database_v27", Context.MODE_PRIVATE)
+        check(exportPreferences.edit().clear().commit())
+        if (conflict != null) {
+            SQLiteDatabase.openOrCreateDatabase(replacement, null).use {
+                it.execSQL("CREATE TABLE saved_legacy_value (value TEXT)")
+                it.execSQL("INSERT INTO saved_legacy_value VALUES ('incoming dataset')")
+                it.version = 12
+            }
+        }
         val source = AppDatabase.fileBuilder(context, ACTIVE_DATABASE_NAME).allowMainThreadQueries().build()
         try {
             source.sourceEvidenceStateDao().ensure(SourceEvidenceState(collectedDataEpoch = 7L))
@@ -99,7 +129,7 @@ class DataBackupRestoreRecoveryTest {
         File(basemapDirectory, "custom.pmtiles").writeText("PMTiles\u0003restored")
         try {
             writeClosedBackupFixture(archive, context.getDatabasePath(ACTIVE_DATABASE_NAME),
-                File(basemapDirectory, "custom.pmtiles"))
+                File(basemapDirectory, "custom.pmtiles"), replacement.takeIf { conflict != null })
         } finally {
             context.deleteDatabase(ACTIVE_DATABASE_NAME)
             basemapDirectory.deleteRecursively()
@@ -114,7 +144,7 @@ class DataBackupRestoreRecoveryTest {
             }
             target.sourceEvidenceStateDao().ensure(SourceEvidenceState(collectedDataEpoch = 0L))
             target.locationSampleDao().insert(point(1L, 100L))
-            val legacyFile = context.getDatabasePath(com.adsamcik.tracker.shared.base.database.legacy.LEGACY_DATABASE_NAME)
+            val legacyFile = context.getDatabasePath(LEGACY_DATABASE_NAME)
             android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(legacyFile, null).use { old ->
                 old.execSQL("CREATE TABLE saved_legacy_value (value TEXT)")
                 old.execSQL("INSERT INTO saved_legacy_value VALUES ('previous dataset')")
@@ -156,6 +186,26 @@ class DataBackupRestoreRecoveryTest {
             } finally { exportedReader.discard(exportedPreview.token) }
             val initial = coordinator()
             val preview = initial.inspect(archiveUri).shouldBeInstanceOf<DataBackupInspection.Ready>().preview
+            val repository = LegacyDatabaseRepository(context)
+            if (conflict != null) {
+                repository.export(ByteArrayOutputStream())
+                repository.currentState().canDelete shouldBe true
+                legacyFile.length() shouldBe replacement.length()
+                legacyFile.readBytes().contentEquals(replacement.readBytes()) shouldBe false
+            }
+            if (conflict == Conflict.BEFORE_CONFIRMATION) {
+                replacement.copyTo(preserved)
+                val releasedBytes = legacyFile.readBytes()
+                initial.restore(preview) shouldBe DataBackupRestoreResult.Unavailable
+                lifecycle.snapshot().epoch shouldBe 0L
+                target.locationSampleDao().byIds(listOf(1L)).single().timeMs shouldBe 100L
+                barrier.isClosed shouldBe false
+                File(restoreRoot, "confirmed.properties").exists() shouldBe false
+                legacyFile.readBytes().contentEquals(releasedBytes) shouldBe true
+                preserved.readBytes().contentEquals(replacement.readBytes()) shouldBe true
+                repository.currentState().canDelete shouldBe false
+                return@runTest
+            }
             val preferences = context.getSharedPreferences("user-settings-fixture", Context.MODE_PRIVATE)
             preferences.edit().putString("quality", "balanced").commit()
             // A file where the asset's parent directory belongs makes only the asset handoff fail.
@@ -193,6 +243,30 @@ class DataBackupRestoreRecoveryTest {
             target.locationSampleDao().byIds(listOf(2L)).single().timeMs shouldBe 200L
 
             basemapDirectory.delete(); basemapDirectory.mkdirs()
+            if (conflict != null) {
+                exportPreferences.getBoolean("exported", false) shouldBe false
+                LegacyDatabaseRepository(context).currentState().canDelete shouldBe false
+                val original = legacyFile.readBytes()
+                val journalBytes = confirmation.readBytes()
+                val safetyBytes = safetyCopy.readBytes()
+                if (conflict == Conflict.ON_REPLAY) {
+                    replacement.copyTo(preserved)
+                } else {
+                    PosixAtomicFileRenameShadow.refuseLegacyPublication = true
+                }
+                coordinator().reconcilePendingRestore() shouldBe false
+                barrier.isClosed shouldBe true
+                confirmation.readBytes().contentEquals(journalBytes) shouldBe true
+                safetyCopy.readBytes().contentEquals(safetyBytes) shouldBe true
+                legacyFile.readBytes().contentEquals(original) shouldBe true
+                File(exportedReader.directory(preview.token), "files/data-backup/legacy-database").isFile shouldBe true
+                if (conflict == Conflict.ON_REPLAY) {
+                    preserved.readBytes().contentEquals(replacement.readBytes()) shouldBe true
+                    File(basemapDirectory, "custom.pmtiles").exists() shouldBe false
+                    return@runTest
+                }
+                PosixAtomicFileRenameShadow.refuseLegacyPublication = false
+            }
             coordinator().reconcilePendingRestore() shouldBe true
             barrier.isClosed shouldBe false
             lifecycle.snapshot().epoch shouldBe 8L
@@ -209,11 +283,26 @@ class DataBackupRestoreRecoveryTest {
             restoredChoices[TrackingSourceComponent.STEPS].enabled shouldBe true
             (restoredChoices.revision > localChoices.revision) shouldBe true
             legacyFile.exists() shouldBe false
-            com.adsamcik.tracker.shared.base.database.legacy.LegacyDatabaseRepository(context).hasSourceDatabase() shouldBe false
-            DatabaseBackupScope.discover(context).none { it.archivePath.contains("legacy-database") ||
-                it.archivePath == "databases/${com.adsamcik.tracker.shared.base.database.legacy.LEGACY_DATABASE_NAME}" } shouldBe true
+            if (conflict == Conflict.REFUSED_RENAME) {
+                val reopened = LegacyDatabaseRepository(context)
+                preserved.readBytes().contentEquals(replacement.readBytes()) shouldBe true
+                reopened.currentState().database?.file shouldBe preserved
+                reopened.currentState().canDelete shouldBe false
+                reopened.export(ByteArrayOutputStream())
+                reopened.currentState().canDelete shouldBe true
+            } else {
+                LegacyDatabaseRepository(context).hasSourceDatabase() shouldBe false
+                DatabaseBackupScope.discover(context).none { it.archivePath.contains("legacy-database") ||
+                    it.archivePath == "databases/$LEGACY_DATABASE_NAME" } shouldBe true
+            }
         } finally {
             PosixAtomicFileRenameShadow.refusePreservedRestoreJournal = false
+            PosixAtomicFileRenameShadow.refuseLegacyPublication = false
+            SQLiteDatabase.deleteDatabase(preserved)
+            SQLiteDatabase.deleteDatabase(replacement)
+            File(preserved.path + ".new").delete()
+            context.deleteDatabase(LEGACY_DATABASE_NAME)
+            check(exportPreferences.edit().clear().commit())
             unmockkObject(TrackerServiceApi)
             unmockkObject(SQLiteXSupportSQLite)
             target.close(); points.close()
@@ -223,9 +312,10 @@ class DataBackupRestoreRecoveryTest {
         }
     }
 
-    private fun writeClosedBackupFixture(archive: File, database: File, basemap: File) {
-        val files = mapOf("databases/$ACTIVE_DATABASE_NAME" to database.readBytes(),
+    private fun writeClosedBackupFixture(archive: File, database: File, basemap: File, legacy: File?) {
+        val files = mutableMapOf("databases/$ACTIVE_DATABASE_NAME" to database.readBytes(),
             "files/basemap/custom.pmtiles" to basemap.readBytes())
+        if (legacy != null) files["files/data-backup/legacy-database"] = legacy.readBytes()
         val entries = files.map { (path, bytes) ->
             val checksum = MessageDigest.getInstance("SHA-256").digest(bytes)
                 .joinToString("") { "%02x".format(it.toInt() and 0xff) }
@@ -361,6 +451,49 @@ class DataBackupRestoreCompletionTest {
             fixture.database.sourceEvidenceStateDao().get()?.collectedDataEpoch shouldBe 1L
             verify(exactly = 2) { fixture.quiescer.resume() }
         } finally { fixture.close() }
+    }
+
+    @Test
+    fun `unsafe completed replay preserves both families the input and the safety copy`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val fixture = completedRestore(StandardTestDispatcher(testScheduler))
+        val released = context.getDatabasePath(LEGACY_DATABASE_NAME)
+        val preserved = File(context.filesDir, "data-backup/legacy-database")
+        check(!released.exists() && !preserved.exists())
+        released.parentFile!!.mkdirs()
+        preserved.parentFile!!.mkdirs()
+        try {
+            released.writeText("A")
+            preserved.writeText("B")
+            val checkpoint = fixture.journal.readBytes()
+            fixture.coordinator.reconcilePendingRestore() shouldBe false
+            fixture.journal.readBytes().contentEquals(checkpoint) shouldBe true
+            File(fixture.staged, "completed-input").isFile shouldBe true
+            File(fixture.root, "previous-data.zip").isFile shouldBe true
+            released.readText() shouldBe "A"
+            preserved.readText() shouldBe "B"
+            verify(exactly = 0) { fixture.quiescer.resume() }
+        } finally {
+            released.delete()
+            preserved.delete()
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `completed journal from an earlier version clears old export consent before reopening`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val fixture = completedRestore(StandardTestDispatcher(testScheduler))
+        val preferences = context.getSharedPreferences("legacy_database_v27", Context.MODE_PRIVATE)
+        try {
+            check(preferences.edit().putBoolean("exported", true).commit())
+            fixture.coordinator.reconcilePendingRestore() shouldBe true
+            fixture.journal.exists() shouldBe false
+            preferences.getBoolean("exported", false) shouldBe false
+        } finally {
+            check(preferences.edit().clear().commit())
+            fixture.close()
+        }
     }
 
     private suspend fun completedRestore(dispatcher: CoroutineDispatcher): CompletedRestoreFixture {

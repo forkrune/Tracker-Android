@@ -17,6 +17,7 @@ import com.adsamcik.tracker.shared.base.concurrency.DispatchersProvider
 import com.adsamcik.tracker.shared.base.database.AppDatabase
 import com.adsamcik.tracker.shared.base.database.legacy.ACTIVE_DATABASE_NAME
 import com.adsamcik.tracker.shared.base.database.legacy.LEGACY_DATABASE_NAME
+import com.adsamcik.tracker.shared.base.database.legacy.LegacyDatabaseRepository
 import com.adsamcik.tracker.shared.base.startup.TrackingStartupGate
 import com.adsamcik.tracker.shared.preferences.lifecycle.CollectedDataLifecycleStore
 import com.adsamcik.tracker.shared.preferences.tracking.SourcePolicyRepository
@@ -29,6 +30,7 @@ import java.io.File
 import java.io.IOException
 import java.util.Properties
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
@@ -57,6 +59,7 @@ class DefaultDataBackupRestore @Inject constructor(
     private val policyBootstrap: Provider<SourcePolicyAuthorityBootstrapCoordinator>,
 ) : DataBackupRestore {
     private val reader = DataBackupArchiveReader(context)
+    private val legacy by lazy { LegacyDatabaseRepository(context) }
     private val mutex = Mutex()
     @Volatile private var activeRestore: Job? = null
     @Volatile private var deletionCleanupActive = false
@@ -132,7 +135,11 @@ class DefaultDataBackupRestore @Inject constructor(
                 val targetEpoch = Math.addExact(maxOf(preview.originalDataEpoch,
                     LogicalDataBackupImporter.maximumOriginalEpoch(source)), 1L)
                 val operation = RestoreJournal(preview.token, preview.originalDataEpoch, targetEpoch, "prepared")
-                writeJournal(operation)
+                legacy.withRestoreBoundary {
+                    check(legacy.confirmedRestoreJournal == journal.baseFile)
+                    incomingLegacy(directory)
+                    writeJournal(operation)
+                }
                 // The durable confirmation is published before any mutation. Cancellation leaves
                 // an owned input and journal; startup completes the same import, not a new one.
                 apply(operation)
@@ -176,13 +183,7 @@ class DefaultDataBackupRestore @Inject constructor(
         deletionCleanupActive = true
         activeRestore?.takeUnless { it === currentCoroutineContext().job }?.cancelAndJoin()
         mutex.withLock {
-            reader.clearAllOwned()
-            val preserved = File(context.filesDir, "data-backup/legacy-database")
-            require(preserved.canonicalFile.toPath().startsWith(context.filesDir.canonicalFile.toPath()))
-            if (preserved.exists() && !preserved.delete()) {
-                throw IOException("Preserved imported data could not be removed")
-            }
-            com.adsamcik.tracker.shared.base.database.legacy.LegacyDatabaseRepository(context).refreshRestoredData()
+            legacy.clearPreservedForFullDeletion { reader.clearAllOwned() }
         }
     }
 
@@ -194,12 +195,14 @@ class DefaultDataBackupRestore @Inject constructor(
     }
 
     private suspend fun apply(initial: RestoreJournal) {
+        val directory = reader.directory(initial.token)
+        check(legacy.confirmedRestoreJournal == journal.baseFile)
+        legacy.withRestoreBoundary { incomingLegacy(directory) }
         if (initial.phase == "complete") {
             finishCompleted(initial)
             return
         }
         var operation = initial
-        val directory = reader.directory(operation.token)
         val source = File(directory, "databases/$ACTIVE_DATABASE_NAME")
         require(source.isFile)
         val localEpoch = lifecycle.snapshot().epoch
@@ -217,14 +220,20 @@ class DefaultDataBackupRestore @Inject constructor(
         barrier.awaitQuiescence()
         // A partly imported dataset remains behind the closed barrier and durable journal.
         // The next startup retries from the same validated input, retaining the safety copy.
+        legacy.withRestoreBoundary { incomingLegacy(directory) }
         if (operation.phase == "prepared") {
             preserveCurrentData()
             operation = operation.copy(phase = "preserved")
-            writeJournal(operation)
+            legacy.withRestoreBoundary { writeJournal(operation) }
+        }
+        legacy.withRestoreBoundary {
+            incomingLegacy(directory)
+            check(File(root, "previous-data.zip").isFile)
+            legacy.revokeExportForRestore()
         }
         importSavedRows(directory, source, operation)
         importOwnedAssets(directory)
-        writeJournal(operation.copy(phase = "complete"))
+        legacy.withRestoreBoundary { writeJournal(operation.copy(phase = "complete")) }
         finishCompleted(operation)
     }
 
@@ -257,43 +266,92 @@ class DefaultDataBackupRestore @Inject constructor(
         }
     }
 
+    /** The archive has one legacy owner. Never silently give one incoming family precedence. */
+    private fun incomingLegacy(directory: File): File? {
+        val preserved = File(directory, PRESERVED_PATH)
+        val released = File(directory, "databases/$LEGACY_DATABASE_NAME")
+        val candidates = listOf(preserved, released)
+        for (candidate in candidates) {
+            check(listOf("-wal", "-shm", "-journal").none { File(candidate.path + it).exists() })
+        }
+        val present = candidates.filter { it.exists() }
+        check(present.size <= 1)
+        return present.singleOrNull()?.also {
+            check(it.isFile && it.canonicalFile.toPath().startsWith(directory.canonicalFile.toPath()))
+        }
+    }
+
     private suspend fun importOwnedAssets(directory: File) {
-        for (path in DatabaseBackupScope.allowedPaths.filter { it.startsWith("files/") }) {
+        val operation = currentCoroutineContext()
+        legacy.withRestoreBoundary { incomingLegacy(directory) }
+        for (path in DatabaseBackupScope.allowedPaths.filter { it.startsWith("files/") && it != PRESERVED_PATH }) {
             val staged = File(directory, path)
             val destination = DatabaseBackupScope.destination(context, path)
             if (staged.isFile) {
-                replaceOwnedFile(staged, destination)
+                replaceOwnedFile(staged, destination, operation)
             }
             else if (destination.exists() && !destination.delete()) {
                 throw IOException("Previous imported file could not be removed")
             }
         }
-        // The preserved legacy source is durable user data, not a replacement Room database.
-        val legacy = File(directory, "databases/$LEGACY_DATABASE_NAME")
-        if (legacy.isFile) {
-            replaceOwnedFile(legacy, File(context.filesDir, "data-backup/legacy-database"))
+        legacy.replaceAfterConfirmedRestore { destination ->
+            operation.ensureActive()
+            val staged = incomingLegacy(directory)
+            if (staged != null) {
+                replaceOwnedFile(staged, destination, operation, syncBeforePublish = true)
+                // AtomicFile can log a failed rename without throwing. Keep both sources on uncertainty.
+                verifyPublishedLegacy(staged, destination, operation)
+            } else if (destination.exists() && !destination.delete()) {
+                throw IOException("Previous imported file could not be removed")
+            }
         }
-        val legacyRepository = com.adsamcik.tracker.shared.base.database.legacy.LegacyDatabaseRepository(context)
-        legacyRepository.removeReleasedSourceAfterConfirmedRestore()
-        legacyRepository.refreshRestoredData()
         com.adsamcik.tracker.shared.base.data.ImportedDataFilesRevision.changed()
     }
 
     private suspend fun finishCompleted(operation: RestoreJournal) {
-        reader.discard(operation.token)
-        val safety = File(root, "previous-data.zip")
-        if (safety.exists() && !safety.delete()) {
-            throw IOException("Restore safety copy could not be removed")
+        legacy.withRestoreBoundary {
+            // Old complete journals can still carry the previous export bit after restart.
+            legacy.revokeExportForRestore()
+            reader.discard(operation.token)
+            val safety = File(root, "previous-data.zip")
+            if (safety.exists() && !safety.delete()) {
+                throw IOException("Restore safety copy could not be removed")
+            }
         }
         barrier.reopen()
         quiescer.get().resume()
         // Keep the completed import retryable until the existing readers and writers are released.
         // Reopening may suspend/cancel and resuming scheduled work may fail; neither needs the input again.
-        journal.delete()
-        check(!journal.baseFile.exists()) { "Restore completion could not be saved" }
+        legacy.withRestoreBoundary {
+            journal.delete()
+            check(!journal.baseFile.exists()) { "Restore completion could not be saved" }
+        }
     }
 
-    private suspend fun replaceOwnedFile(source: File, destination: File) {
+    private fun verifyPublishedLegacy(source: File, destination: File, operation: CoroutineContext) {
+        check(destination.isFile && destination.length() == source.length())
+        source.inputStream().use { input ->
+            java.io.DataInputStream(destination.inputStream()).use { published ->
+                val expected = ByteArray(64 * 1024)
+                val actual = ByteArray(expected.size)
+                while (true) {
+                    operation.ensureActive()
+                    val count = input.read(expected)
+                    if (count < 0) break
+                    published.readFully(actual, 0, count)
+                    for (i in 0 until count) check(expected[i] == actual[i])
+                }
+                check(published.read() == -1)
+            }
+        }
+    }
+
+    private fun replaceOwnedFile(
+        source: File,
+        destination: File,
+        operation: CoroutineContext,
+        syncBeforePublish: Boolean = false,
+    ) {
         check(destination.parentFile!!.mkdirs() || destination.parentFile!!.isDirectory)
         val atomic = AtomicFile(destination)
         val output = atomic.startWrite()
@@ -301,7 +359,7 @@ class DefaultDataBackupRestore @Inject constructor(
             source.inputStream().use { input ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    operation.ensureActive()
                     val count = input.read(buffer)
                     if (count < 0) {
                         break
@@ -309,6 +367,8 @@ class DefaultDataBackupRestore @Inject constructor(
                     output.write(buffer, 0, count)
                 }
             }
+            operation.ensureActive()
+            if (syncBeforePublish) output.fd.sync()
             atomic.finishWrite(output)
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
             // AtomicFile must roll back any interrupted asset write before the same failure escapes.
@@ -348,6 +408,10 @@ class DefaultDataBackupRestore @Inject constructor(
             // AtomicFile must roll back any failed journal commit, including validation failures.
             atomic.failWrite(output); throw failure
         }
+    }
+
+    private companion object {
+        const val PRESERVED_PATH = "files/data-backup/legacy-database"
     }
 
     private data class RestoreJournal(val token: String, val originalEpoch: Long, val targetEpoch: Long,
