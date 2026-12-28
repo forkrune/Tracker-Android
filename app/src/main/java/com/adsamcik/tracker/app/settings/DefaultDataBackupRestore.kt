@@ -328,24 +328,6 @@ class DefaultDataBackupRestore @Inject constructor(
         }
     }
 
-    private fun verifyPublishedLegacy(source: File, destination: File, operation: CoroutineContext) {
-        check(destination.isFile && destination.length() == source.length())
-        source.inputStream().use { input ->
-            java.io.DataInputStream(destination.inputStream()).use { published ->
-                val expected = ByteArray(64 * 1024)
-                val actual = ByteArray(expected.size)
-                while (true) {
-                    operation.ensureActive()
-                    val count = input.read(expected)
-                    if (count < 0) break
-                    published.readFully(actual, 0, count)
-                    for (i in 0 until count) check(expected[i] == actual[i])
-                }
-                check(published.read() == -1)
-            }
-        }
-    }
-
     private fun replaceOwnedFile(
         source: File,
         destination: File,
@@ -368,7 +350,9 @@ class DefaultDataBackupRestore @Inject constructor(
                 }
             }
             operation.ensureActive()
-            if (syncBeforePublish) output.fd.sync()
+            if (syncBeforePublish) {
+                output.fd.sync()
+            }
             atomic.finishWrite(output)
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
             // AtomicFile must roll back any interrupted asset write before the same failure escapes.
@@ -417,3 +401,23 @@ class DefaultDataBackupRestore @Inject constructor(
     private data class RestoreJournal(val token: String, val originalEpoch: Long, val targetEpoch: Long,
         val phase: String)
 }
+
+private fun verifyPublishedLegacy(source: File, destination: File, operation: CoroutineContext) {
+        check(destination.isFile && destination.length() == source.length())
+        source.inputStream().use { input ->
+            java.io.DataInputStream(destination.inputStream()).use { published ->
+                val expected = ByteArray(64 * 1024)
+                val actual = ByteArray(expected.size)
+                while (true) {
+                    operation.ensureActive()
+                    val count = input.read(expected)
+                    if (count < 0) {
+                        break
+                    }
+                    published.readFully(actual, 0, count)
+                    for (i in 0 until count) check(expected[i] == actual[i])
+                }
+                check(published.read() == -1)
+            }
+        }
+    }

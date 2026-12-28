@@ -35,6 +35,11 @@ import kotlin.test.assertEquals
 class LegacyDatabaseRecoveryScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    private fun assertSubscriptions(source: MutableSharedFlow<LegacyDatabaseState>, expected: Int) {
+        // runOnIdle waits for recomposition and its lifecycle effects before reading the collector count.
+        compose.runOnIdle { assertEquals(expected, source.subscriptionCount.value) }
+    }
+
     @Test fun `ordinary destinations never subscribe and each recovery visit requires fresh facts`() {
         val starts = AtomicInteger()
         val source = MutableSharedFlow<LegacyDatabaseState>(extraBufferCapacity = 1)
@@ -62,7 +67,7 @@ class LegacyDatabaseRecoveryScreenTest {
         }
         compose.runOnIdle { assertEquals(0, starts.get()) }
         compose.runOnIdle { destination.value = StartupDestination.LegacyRecovery }
-        compose.waitUntil { source.subscriptionCount.value == 1 }
+        assertSubscriptions(source, 1)
         val first = LegacyDatabaseState(
             LegacyDatabaseInfo(File("legacy"), 26, 8192L), LegacyImportStatus.FAILED,
             null, "Damaged", true,
@@ -73,9 +78,9 @@ class LegacyDatabaseRecoveryScreenTest {
         }
         compose.runOnIdle { assertEquals(first, shown) }
         compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.CREATED }
-        compose.waitUntil { source.subscriptionCount.value == 0 }
+        assertSubscriptions(source, 0)
         compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
-        compose.waitUntil { source.subscriptionCount.value == 1 }
+        assertSubscriptions(source, 1)
         val next = first.copy(lastError = "Replaced", externallyExported = false)
         compose.runOnIdle {
             assertEquals(null, shown)
@@ -86,7 +91,7 @@ class LegacyDatabaseRecoveryScreenTest {
             assertEquals(2, starts.get())
             destination.value = StartupDestination.Main
         }
-        compose.waitUntil { source.subscriptionCount.value == 0 }
+        assertSubscriptions(source, 0)
         compose.runOnIdle { assertEquals(null, shown) }
     }
 
@@ -110,12 +115,12 @@ class LegacyDatabaseRecoveryScreenTest {
                 }
             }
         }
-        compose.waitUntil { source.subscriptionCount.value == 1 }
+        assertSubscriptions(source, 1)
         compose.onNodeWithText(context.getString(R.string.legacy_database_import_failed_title)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.legacy_database_import_failed_message)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.legacy_database_delete)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.legacy_database_retry)).assertIsDisplayed().performClick()
-        compose.waitUntil { source.subscriptionCount.value == 0 }
+        assertSubscriptions(source, 0)
         compose.runOnIdle { assertEquals(1, retries) }
     }
 

@@ -109,11 +109,11 @@ class LegacyDatabaseRepository(
 		val released = releasedFile
 		require(preserved.canonicalFile.toPath().startsWith(appContext.filesDir.canonicalFile.toPath()))
 		// A preserved asset is copied as a single file. An orphaned released sidecar has no snapshot owner.
-		if (sourceFileOverride != null || ambiguousFamily() ||
-			databaseFamily(preserved).drop(1).any(::existsOrUnknown) ||
+		val invalidPreserved = databaseFamily(preserved).drop(1).any(::existsOrUnknown) ||
 			existsOrUnknown(File(preserved.path + ".bak")) ||
-			(!released.isFile && databaseFamily(released).any(::existsOrUnknown)) ||
-			(existsOrUnknown(preserved) && !preserved.isFile)) {
+			(existsOrUnknown(preserved) && !preserved.isFile)
+		val orphanedReleased = !released.isFile && databaseFamily(released).any(::existsOrUnknown)
+		if (sourceFileOverride != null || ambiguousFamily() || invalidPreserved || orphanedReleased) {
 			throw LegacyDatabaseException("Legacy data cannot be safely replaced")
 		}
 		operation()
@@ -239,7 +239,7 @@ class LegacyDatabaseRepository(
 	 */
 	fun export(output: OutputStream): LegacyDatabaseInfo {
 		return PROCESS_LOCK.withLock {
-			if (!mayTransfer()) throw LegacyDatabaseException("Legacy export is unavailable during replacement")
+			requireTransfer("Legacy export is unavailable during replacement")
 			val info = prepareForRead()
 			try {
 				output.use { destination ->
@@ -248,16 +248,20 @@ class LegacyDatabaseRepository(
 			} catch (error: IOException) {
 				throw LegacyDatabaseException("The legacy database could not be exported", error)
 			}
-			if (!mayTransfer()) throw LegacyDatabaseException("Legacy data changed during export")
+			requireTransfer("Legacy data changed during export")
 			preferences.edit { putBoolean(KEY_EXPORTED, true) }
 			notifyChanged()
 			info
 		}
 	}
 
+	private fun requireTransfer(message: String) {
+		if (!mayTransfer()) throw LegacyDatabaseException(message)
+	}
+
 	/** Deletes only the legacy database family, and only after external export. */
 	fun delete(): Long = PROCESS_LOCK.withLock {
-		if (!mayTransfer()) throw LegacyDatabaseException("Legacy deletion is unavailable during replacement")
+		requireTransfer("Legacy deletion is unavailable during replacement")
 		val state = currentState()
 		if (!state.canDelete) {
 			throw LegacyDatabaseException(

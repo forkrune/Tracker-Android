@@ -492,28 +492,7 @@ internal fun LegacyDatabaseRecoveryScreen(
                     textAlign = TextAlign.Center,
                 )
                 // The default message promises that the original is on this device.
-                if (message != null || sizeBytes != null) {
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = message ?: androidx.compose.ui.res.stringResource(
-                            R.string.legacy_database_import_failed_message,
-                        ),
-                        textAlign = TextAlign.Center,
-                    )
-                }
-                if (sizeBytes != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = androidx.compose.ui.res.stringResource(
-                            R.string.legacy_database_size,
-                            android.text.format.Formatter.formatFileSize(
-                                androidx.compose.ui.platform.LocalContext.current,
-                                sizeBytes,
-                            ),
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
+                LegacyRecoveryFacts(message, sizeBytes)
                 Spacer(Modifier.height(24.dp))
                 Button(onClick = onRetry) {
                     Text(androidx.compose.ui.res.stringResource(R.string.legacy_database_retry))
@@ -535,6 +514,32 @@ internal fun LegacyDatabaseRecoveryScreen(
                 showDeleteConfirmation = false
                 onDelete()
             },
+        )
+    }
+}
+
+@Composable
+private fun LegacyRecoveryFacts(message: String?, sizeBytes: Long?) {
+    if (message != null || sizeBytes != null) {
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = message ?: androidx.compose.ui.res.stringResource(
+                R.string.legacy_database_import_failed_message,
+            ),
+            textAlign = TextAlign.Center,
+        )
+    }
+    if (sizeBytes != null) {
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = androidx.compose.ui.res.stringResource(
+                R.string.legacy_database_size,
+                android.text.format.Formatter.formatFileSize(
+                    androidx.compose.ui.platform.LocalContext.current,
+                    sizeBytes,
+                ),
+            ),
+            style = MaterialTheme.typography.bodySmall,
         )
     }
 }

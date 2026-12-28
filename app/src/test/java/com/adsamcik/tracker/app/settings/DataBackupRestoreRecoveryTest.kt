@@ -113,13 +113,7 @@ class DataBackupRestoreRecoveryTest {
         val replacement = File(context.cacheDir, "restore-legacy-fixture.db")
         val exportPreferences = context.getSharedPreferences("legacy_database_v27", Context.MODE_PRIVATE)
         check(exportPreferences.edit().clear().commit())
-        if (conflict != null) {
-            SQLiteDatabase.openOrCreateDatabase(replacement, null).use {
-                it.execSQL("CREATE TABLE saved_legacy_value (value TEXT)")
-                it.execSQL("INSERT INTO saved_legacy_value VALUES ('incoming dataset')")
-                it.version = 12
-            }
-        }
+        prepareLegacyReplacement(conflict, replacement)
         val source = AppDatabase.fileBuilder(context, ACTIVE_DATABASE_NAME).allowMainThreadQueries().build()
         try {
             source.sourceEvidenceStateDao().ensure(SourceEvidenceState(collectedDataEpoch = 7L))
@@ -243,29 +237,13 @@ class DataBackupRestoreRecoveryTest {
             target.locationSampleDao().byIds(listOf(2L)).single().timeMs shouldBe 200L
 
             basemapDirectory.delete(); basemapDirectory.mkdirs()
-            if (conflict != null) {
-                exportPreferences.getBoolean("exported", false) shouldBe false
-                LegacyDatabaseRepository(context).currentState().canDelete shouldBe false
-                val original = legacyFile.readBytes()
-                val journalBytes = confirmation.readBytes()
-                val safetyBytes = safetyCopy.readBytes()
-                if (conflict == Conflict.ON_REPLAY) {
-                    replacement.copyTo(preserved)
-                } else {
-                    PosixAtomicFileRenameShadow.refuseLegacyPublication = true
-                }
-                coordinator().reconcilePendingRestore() shouldBe false
-                barrier.isClosed shouldBe true
-                confirmation.readBytes().contentEquals(journalBytes) shouldBe true
-                safetyCopy.readBytes().contentEquals(safetyBytes) shouldBe true
-                legacyFile.readBytes().contentEquals(original) shouldBe true
-                File(exportedReader.directory(preview.token), "files/data-backup/legacy-database").isFile shouldBe true
-                if (conflict == Conflict.ON_REPLAY) {
-                    preserved.readBytes().contentEquals(replacement.readBytes()) shouldBe true
-                    File(basemapDirectory, "custom.pmtiles").exists() shouldBe false
-                    return@runTest
-                }
-                PosixAtomicFileRenameShadow.refuseLegacyPublication = false
+            val replayFiles = LegacyReplayFiles(
+                legacyFile, replacement, preserved, confirmation, safetyCopy,
+                File(exportedReader.directory(preview.token), "files/data-backup/legacy-database"),
+                File(basemapDirectory, "custom.pmtiles"),
+            )
+            if (verifyUnsafeReplay(conflict, ::coordinator, barrier, replayFiles)) {
+                return@runTest
             }
             coordinator().reconcilePendingRestore() shouldBe true
             barrier.isClosed shouldBe false
@@ -283,18 +261,7 @@ class DataBackupRestoreRecoveryTest {
             restoredChoices[TrackingSourceComponent.STEPS].enabled shouldBe true
             (restoredChoices.revision > localChoices.revision) shouldBe true
             legacyFile.exists() shouldBe false
-            if (conflict == Conflict.REFUSED_RENAME) {
-                val reopened = LegacyDatabaseRepository(context)
-                preserved.readBytes().contentEquals(replacement.readBytes()) shouldBe true
-                reopened.currentState().database?.file shouldBe preserved
-                reopened.currentState().canDelete shouldBe false
-                reopened.export(ByteArrayOutputStream())
-                reopened.currentState().canDelete shouldBe true
-            } else {
-                LegacyDatabaseRepository(context).hasSourceDatabase() shouldBe false
-                DatabaseBackupScope.discover(context).none { it.archivePath.contains("legacy-database") ||
-                    it.archivePath == "databases/$LEGACY_DATABASE_NAME" } shouldBe true
-            }
+            assertRestoredLegacy(conflict, preserved, replacement, context)
         } finally {
             PosixAtomicFileRenameShadow.refusePreservedRestoreJournal = false
             PosixAtomicFileRenameShadow.refuseLegacyPublication = false
@@ -312,10 +279,84 @@ class DataBackupRestoreRecoveryTest {
         }
     }
 
+    private fun prepareLegacyReplacement(conflict: Conflict?, replacement: File) {
+        if (conflict != null) {
+            SQLiteDatabase.openOrCreateDatabase(replacement, null).use {
+                it.execSQL("CREATE TABLE saved_legacy_value (value TEXT)")
+                it.execSQL("INSERT INTO saved_legacy_value VALUES ('incoming dataset')")
+                it.version = 12
+            }
+        }
+    }
+
+    private data class LegacyReplayFiles(
+        val released: File,
+        val replacement: File,
+        val preserved: File,
+        val journal: File,
+        val safety: File,
+        val staged: File,
+        val basemap: File,
+    )
+
+    private suspend fun verifyUnsafeReplay(
+        conflict: Conflict?,
+        coordinator: () -> DefaultDataBackupRestore,
+        barrier: TrackingStartupDeletionBarrier,
+        files: LegacyReplayFiles,
+    ): Boolean {
+        if (conflict == null) {
+            return false
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        with(files) {
+            context.getSharedPreferences("legacy_database_v27", Context.MODE_PRIVATE).getBoolean("exported", false) shouldBe false
+            LegacyDatabaseRepository(context).currentState().canDelete shouldBe false
+            val original = released.readBytes()
+            val journalBytes = journal.readBytes()
+            val safetyBytes = safety.readBytes()
+            if (conflict == Conflict.ON_REPLAY) {
+                replacement.copyTo(preserved)
+            } else {
+                PosixAtomicFileRenameShadow.refuseLegacyPublication = true
+            }
+            coordinator().reconcilePendingRestore() shouldBe false
+            barrier.isClosed shouldBe true
+            journal.readBytes().contentEquals(journalBytes) shouldBe true
+            safety.readBytes().contentEquals(safetyBytes) shouldBe true
+            released.readBytes().contentEquals(original) shouldBe true
+            staged.isFile shouldBe true
+            if (conflict == Conflict.ON_REPLAY) {
+                preserved.readBytes().contentEquals(replacement.readBytes()) shouldBe true
+                basemap.exists() shouldBe false
+                return true
+            }
+            PosixAtomicFileRenameShadow.refuseLegacyPublication = false
+        }
+        return false
+    }
+
+    private fun assertRestoredLegacy(conflict: Conflict?, preserved: File, replacement: File, context: Context) {
+        if (conflict == Conflict.REFUSED_RENAME) {
+            val reopened = LegacyDatabaseRepository(context)
+            preserved.readBytes().contentEquals(replacement.readBytes()) shouldBe true
+            reopened.currentState().database?.file shouldBe preserved
+            reopened.currentState().canDelete shouldBe false
+            reopened.export(ByteArrayOutputStream())
+            reopened.currentState().canDelete shouldBe true
+        } else {
+            LegacyDatabaseRepository(context).hasSourceDatabase() shouldBe false
+            DatabaseBackupScope.discover(context).none { it.archivePath.contains("legacy-database") ||
+                it.archivePath == "databases/$LEGACY_DATABASE_NAME" } shouldBe true
+        }
+    }
+
     private fun writeClosedBackupFixture(archive: File, database: File, basemap: File, legacy: File?) {
         val files = mutableMapOf("databases/$ACTIVE_DATABASE_NAME" to database.readBytes(),
             "files/basemap/custom.pmtiles" to basemap.readBytes())
-        if (legacy != null) files["files/data-backup/legacy-database"] = legacy.readBytes()
+        if (legacy != null) {
+            files["files/data-backup/legacy-database"] = legacy.readBytes()
+        }
         val entries = files.map { (path, bytes) ->
             val checksum = MessageDigest.getInstance("SHA-256").digest(bytes)
                 .joinToString("") { "%02x".format(it.toInt() and 0xff) }
