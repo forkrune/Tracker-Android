@@ -37,6 +37,40 @@ class GpsTrackCleanerTest {
 		}
 
 		@Test
+		fun `rejects a poor first tie and keeps the first qualifying fix at the gate`() {
+			val rejected = point(1000, hAcc = 81f)
+			val atGate = point(1000, hAcc = 80f)
+			val later = point(1000, hAcc = 5f)
+			val config = GpsCleaningConfig(accuracyGateM = 80f, minSegmentPoints = 1)
+
+			GpsTrackCleaner.clean(listOf(rejected, atGate, later), config) shouldBe
+				listOf(CleanedSegment(listOf(atGate)))
+		}
+
+		@Test
+		fun `keeps a qualifying fix that precedes poor and better ties`() {
+			val first = point(1000, hAcc = 25f)
+			val rejected = point(1000, hAcc = 100f)
+			val later = point(1000, hAcc = 5f)
+			val config = GpsCleaningConfig(minSegmentPoints = 1)
+
+			GpsTrackCleaner.clean(listOf(first, rejected, later), config) shouldBe
+				listOf(CleanedSegment(listOf(first)))
+		}
+
+		@Test
+		fun `null accuracy after a poor tie preserves the minimum length segment`() {
+			val first = point(1000)
+			val rejected = point(2000, hAcc = 100f)
+			val bridge = point(2000, hAcc = null)
+			val last = point(3000)
+			val config = GpsCleaningConfig(segmentGapMs = 1500L, minSegmentPoints = 3)
+
+			GpsTrackCleaner.clean(listOf(last, rejected, bridge, first), config) shouldBe
+				listOf(CleanedSegment(listOf(first, bridge, last)))
+		}
+
+		@Test
 		fun `keeps points with null accuracy`() {
 			val points = listOf(
 				point(1000, hAcc = null),

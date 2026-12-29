@@ -30,55 +30,80 @@ internal class MeasuredLocationHistoryReader @Inject constructor(
         if (HistorySource.LOCATION !in range.sources) {
             return emptyList()
         }
-        val origins = range.origins.intersect(setOf(HistoryOrigin.LOCAL, HistoryOrigin.IMPORTED, HistoryOrigin.LEGACY))
+        val origins = range.origins.intersect(LOCATION_ORIGINS)
         if (origins.isEmpty()) {
             return emptyList()
         }
-        val capture = if (HistoryPurpose.CAPTURE in range.purposes) {
-            1
-        } else {
-            0
-        }
-        val background = if (HistoryPurpose.BACKGROUND in range.purposes) {
-            1
-        } else {
-            0
-        }
-        val unknown = if (HistoryPurpose.UNKNOWN in range.purposes) {
-            1
-        } else {
-            0
-        }
+        val capture = range.includesPurpose(HistoryPurpose.CAPTURE)
+        val background = range.includesPurpose(HistoryPurpose.BACKGROUND)
+        val unknown = range.includesPurpose(HistoryPurpose.UNKNOWN)
         val purpose = """CASE WHEN $capture AND EXISTS (SELECT 1 FROM location_sample_purpose_authority p
             WHERE p.sample_id = location_sample.id AND p.purpose = 'SESSION_CAPTURE') THEN 'CAPTURE'
             WHEN $background AND EXISTS (SELECT 1 FROM location_sample_purpose_authority p
             WHERE p.sample_id = location_sample.id AND p.purpose = 'AMBIENT_PRODUCT') THEN 'BACKGROUND'
             ELSE 'UNKNOWN' END"""
         val names = origins.joinToString(",") { "'${it.name}'" }
+        val upper = if (after != null && after.startTimeMs < range.toExclusiveMs) {
+            // Keep the entire tie group for the strict global seek. The comparison guards overflow.
+            after.startTimeMs + 1L
+        } else {
+            range.toExclusiveMs
+        }
         val seek = if (after == null) {
             ""
         } else {
-            """AND (startTimeMs < ? OR (startTimeMs = ? AND
-            (sortTag > ? OR (sortTag = ? AND identity > ?))))"""
+            """AND (startTimeMs < ?3 OR (startTimeMs = ?3 AND
+            (sortTag > ?4 OR (sortTag = ?4 AND identity > ?5))))"""
         }
-        val bindings = mutableListOf<Any?>(range.fromInclusiveMs, range.toExclusiveMs)
+        val bindings = mutableListOf<Any?>(range.fromInclusiveMs, upper)
         if (after != null) {
-            bindings.addAll(listOf(after.startTimeMs, after.startTimeMs,
-            after.originTag, after.originTag, after.stableId))
+            bindings.addAll(listOf(after.startTimeMs, after.originTag, after.stableId))
         }
-        val query = SimpleSQLiteQuery("""SELECT kind, origin, purpose, identity, startTimeMs, endTimeMs,
-            rowId, writerId, writerVersion, factId, factRevision, itemIndex, NULL AS physicalEventId, NULL AS physicalIdentity FROM (
+        val offset = if (origins == LOCATION_ORIGINS && unknown == 1) {
+            DEFAULT_PROBE_OFFSET
+        } else {
+            FILTERED_PROBE_OFFSET
+        }
+        val sql = candidateSql(names, purpose, unknown, seek, offset)
+        val query = SimpleSQLiteQuery(sql, bindings.toTypedArray())
+        return database.trackingHistoryReadDao().measuredHistoryCandidates(query)
+    }
+
+    private fun HistoryRange.includesPurpose(purpose: HistoryPurpose): Int =
+        if (purpose in purposes) { 1 } else { 0 }
+
+    /**
+     * Physical time indexes supply only a split point. Both disjoint ranges still use effective
+     * measurements and all visibility checks. Equal timestamps stay together in the newer range.
+     * If filtering leaves fewer than a page plus lookahead, the older range fills the shortfall.
+     */
+    private fun candidateSql(names: String, purpose: String, unknown: Int, seek: String, offset: Int): String {
+        // Keep coordinate validation out of index selection. Its valid range spans the whole globe.
+        fun window(from: String, to: String) = """SELECT * FROM (
             SELECT 'location' AS kind, ${LocationReadScope.HISTORY_ORIGIN} AS origin,
             $purpose AS purpose, 'location:' || printf('%020d', location_sample.id) AS identity,
             location_sample.time_ms AS startTimeMs, NULL AS endTimeMs, location_sample.id AS rowId,
             NULL AS writerId, NULL AS writerVersion, NULL AS factId, NULL AS factRevision,
             NULL AS itemIndex, lower(${LocationReadScope.HISTORY_ORIGIN}) || ':location' AS sortTag
-            FROM effective_location_sample AS location_sample WHERE time_ms >= ? AND time_ms < ?
-            AND lat_e7 BETWEEN -900000000 AND 900000000 AND lon_e7 BETWEEN -1800000000 AND 1800000000
+            FROM effective_location_sample AS location_sample WHERE time_ms >= $from AND time_ms < $to
+            AND CASE WHEN lat_e7 BETWEEN -900000000 AND 900000000
+                AND lon_e7 BETWEEN -1800000000 AND 1800000000 THEN 1 ELSE 0 END
             AND ${LocationReadScope.HISTORY_RETAINED})
             WHERE origin IN ($names) AND (purpose != 'UNKNOWN' OR $unknown) $seek
-            ORDER BY startTimeMs DESC, sortTag, identity LIMIT 101""", bindings.toTypedArray())
-        return database.trackingHistoryReadDao().measuredHistoryCandidates(query)
+            ORDER BY startTimeMs DESC, sortTag, identity LIMIT $CANDIDATE_LIMIT"""
+        val recent = window("(SELECT cutoff FROM boundary)", "?2")
+        val older = window("?1", """(SELECT CASE WHEN (SELECT COUNT(*) FROM recent) < $CANDIDATE_LIMIT
+            THEN cutoff ELSE ?1 END FROM boundary)""")
+        return """WITH boundary(cutoff) AS (
+            SELECT COALESCE((SELECT time_ms FROM location_sample WHERE time_ms >= ?1 AND time_ms < ?2
+                UNION ALL SELECT time_ms FROM location_point_correction WHERE time_ms >= ?1 AND time_ms < ?2
+                ORDER BY time_ms DESC LIMIT 1 OFFSET $offset), ?1)),
+            recent AS ($recent), older AS ($older)
+            SELECT kind, origin, purpose, identity, startTimeMs, endTimeMs,
+                rowId, writerId, writerVersion, factId, factRevision, itemIndex,
+                NULL AS physicalEventId, NULL AS physicalIdentity
+            FROM (SELECT * FROM recent UNION ALL SELECT * FROM older)
+            ORDER BY startTimeMs DESC, sortTag, identity LIMIT $CANDIDATE_LIMIT"""
     }
 
     suspend fun qualify(candidates: List<MeasuredHistoryCandidate>, range: HistoryRange): MeasuredLocationHistoryRead {
@@ -208,3 +233,8 @@ internal data class MeasuredLocationHistoryRead(val rows: Map<HistoryPosition, U
     val problems: Set<HistoryProblem>)
 
 private const val MAX_MEASURED_CANDIDATES = 100
+private const val CANDIDATE_LIMIT = MAX_MEASURED_CANDIDATES + 1
+private val LOCATION_ORIGINS = setOf(HistoryOrigin.LOCAL, HistoryOrigin.IMPORTED, HistoryOrigin.LEGACY)
+// Fixed lookahead into covering indexes, independent of page depth. Filters can reject most keys.
+private const val DEFAULT_PROBE_OFFSET = 2 * CANDIDATE_LIMIT - 1
+private const val FILTERED_PROBE_OFFSET = 16 * CANDIDATE_LIMIT - 1
