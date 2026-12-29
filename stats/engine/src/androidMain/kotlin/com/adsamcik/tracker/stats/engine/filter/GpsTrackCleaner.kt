@@ -26,8 +26,8 @@ data class CleanedSegment(
  * Multi-stage GPS track cleaning pipeline.
  *
  * Pipeline:
- * 1. Sort by time, remove duplicates
- * 2. Accuracy gate: drop points with poor accuracy
+ * 1. Sort by time
+ * 2. Accuracy gate: keep the first qualifying point at each timestamp
  * 3. Spike removal: remove impossible speed/acceleration
  * 4. Median filter: smooth remaining jitter
  * 5. Segment by time gaps
@@ -62,11 +62,11 @@ object GpsTrackCleaner {
 			if (hasLastTime && point.timeMs == lastTimeMs) {
 				continue
 			}
-			hasLastTime = true
-			lastTimeMs = point.timeMs
 			val accuracy = point.horizontalAccuracyM
 			if (accuracy == null || accuracy <= config.accuracyGateM) {
 				accuracyFiltered.add(point)
+				hasLastTime = true
+				lastTimeMs = point.timeMs
 			}
 		}
 
