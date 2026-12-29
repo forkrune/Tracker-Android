@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.adsamcik.tracker.R
@@ -54,10 +55,14 @@ import com.adsamcik.tracker.shared.base.database.legacy.LegacyImportStatus
 import com.adsamcik.tracker.shared.utils.style.compose.AppTheme
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.MainCoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -170,40 +175,18 @@ class MainActivityCompose : ComponentActivity() {
         val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
         val deepNavigationRequest by viewModel.deepNavigationRequest.collectAsStateWithLifecycle()
         val startupDestination by viewModel.startupDestination.collectAsStateWithLifecycle()
-        val legacyStates = remember(legacyDatabaseRepository, dispatchers.io) {
-            legacyDatabaseRepository.states.flowOn(dispatchers.io)
-        }
-        val legacyState by legacyStates.collectAsStateWithLifecycle(
-            initialValue = LegacyDatabaseState(
-                database = null,
-                importStatus = LegacyImportStatus.NOT_STARTED,
-                report = null,
-                lastError = null,
-                externallyExported = false,
-            ),
-        )
+        val legacyState = legacyRecoveryState(startupDestination, legacyDatabaseRepository.states, dispatchers.io)
 
         val startupScreenVisible = when (startupDestination) {
             StartupDestination.Pending -> {
-                AppTheme(darkTheme = darkTheme) {
-                    Surface(color = MaterialTheme.colorScheme.background) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator()
-                        }
-                    }
-                }
+                AppTheme(darkTheme = darkTheme) { PendingStartupContent() }
                 true
             }
 
             StartupDestination.LegacyRecovery -> {
                 AppTheme(darkTheme = darkTheme) {
-                    LegacyDatabaseRecoveryScreen(
-                        message = legacyState.lastError,
-                        sizeBytes = legacyState.database?.sizeBytes ?: 0L,
-                        canDelete = legacyState.canDelete,
+                    LegacyRecoveryContent(
+                        state = legacyState,
                         onRetry = {
                             viewModel.setStartupDestination(StartupDestination.Pending)
 							retryStartup()
@@ -435,14 +418,68 @@ private fun StartupRecoveryScreen(
 }
 
 @Composable
+private fun PendingStartupContent() {
+    Surface(color = MaterialTheme.colorScheme.background) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+    }
+}
+
+/** Each visible recovery visit waits for its own IO snapshot. No state is replayed across stops. */
+@Composable
+internal fun legacyRecoveryState(
+    destination: StartupDestination,
+    states: Flow<LegacyDatabaseState>,
+    io: CoroutineDispatcher,
+): LegacyDatabaseState? {
+    if (destination != StartupDestination.LegacyRecovery) return null
+    val unreadable = androidx.compose.ui.res.stringResource(R.string.database_retryable_title)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var observed by remember(states, io, unreadable) { mutableStateOf<LegacyDatabaseState?>(null) }
+    LifecycleStartEffect(states, io, unreadable) {
+        val read = scope.launch {
+            states.flowOn(io).catch { failure ->
+                if (failure is CancellationException || failure !is Exception) throw failure
+                emit(LegacyDatabaseState(null, LegacyImportStatus.FAILED, null, unreadable, false))
+            }.collect { observed = it }
+        }
+        onStopOrDispose {
+            read.cancel()
+            observed = null
+        }
+    }
+    return observed
+}
+
+/** The destination already establishes the import failure. Retry never depends on a vault read. */
+@Composable
+internal fun LegacyRecoveryContent(
+    state: LegacyDatabaseState?,
+    onRetry: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    LegacyDatabaseRecoveryScreen(
+        message = state?.lastError,
+        sizeBytes = state?.database?.sizeBytes,
+        canDelete = state?.canDelete == true,
+        onRetry = onRetry,
+        onDelete = onDelete,
+    )
+}
+
+@Composable
 internal fun LegacyDatabaseRecoveryScreen(
     message: String?,
-    sizeBytes: Long,
+    sizeBytes: Long?,
     canDelete: Boolean,
     onRetry: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    var showDeleteConfirmation by remember { mutableStateOf(false) }
+    var showDeleteConfirmation by remember(message, sizeBytes, canDelete) { mutableStateOf(false) }
+    LifecycleStartEffect(message, sizeBytes, canDelete) {
+        onStopOrDispose { showDeleteConfirmation = false }
+    }
     Surface(color = MaterialTheme.colorScheme.background) {
         Box(
             modifier = Modifier.fillMaxSize().padding(32.dp),
@@ -454,29 +491,13 @@ internal fun LegacyDatabaseRecoveryScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = message ?: androidx.compose.ui.res.stringResource(
-                        R.string.legacy_database_import_failed_message,
-                    ),
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = androidx.compose.ui.res.stringResource(
-                        R.string.legacy_database_size,
-                        android.text.format.Formatter.formatFileSize(
-                            androidx.compose.ui.platform.LocalContext.current,
-                            sizeBytes,
-                        ),
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                // The default message promises that the original is on this device.
+                LegacyRecoveryFacts(message, sizeBytes)
                 Spacer(Modifier.height(24.dp))
                 Button(onClick = onRetry) {
                     Text(androidx.compose.ui.res.stringResource(R.string.legacy_database_retry))
                 }
-                if (canDelete) {
+                if (canDelete && sizeBytes != null) {
                     Spacer(Modifier.height(8.dp))
                     Button(onClick = { showDeleteConfirmation = true }) {
                         Text(androidx.compose.ui.res.stringResource(R.string.legacy_database_delete))
@@ -485,7 +506,7 @@ internal fun LegacyDatabaseRecoveryScreen(
             }
         }
     }
-    if (showDeleteConfirmation) {
+    if (showDeleteConfirmation && canDelete && sizeBytes != null) {
         LegacyDatabaseDeleteConfirmation(
             sizeBytes = sizeBytes,
             onDismiss = { showDeleteConfirmation = false },
@@ -493,6 +514,32 @@ internal fun LegacyDatabaseRecoveryScreen(
                 showDeleteConfirmation = false
                 onDelete()
             },
+        )
+    }
+}
+
+@Composable
+private fun LegacyRecoveryFacts(message: String?, sizeBytes: Long?) {
+    if (message != null || sizeBytes != null) {
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = message ?: androidx.compose.ui.res.stringResource(
+                R.string.legacy_database_import_failed_message,
+            ),
+            textAlign = TextAlign.Center,
+        )
+    }
+    if (sizeBytes != null) {
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = androidx.compose.ui.res.stringResource(
+                R.string.legacy_database_size,
+                android.text.format.Formatter.formatFileSize(
+                    androidx.compose.ui.platform.LocalContext.current,
+                    sizeBytes,
+                ),
+            ),
+            style = MaterialTheme.typography.bodySmall,
         )
     }
 }

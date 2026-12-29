@@ -79,6 +79,65 @@ class LegacyDatabaseRepositoryTest {
 	}
 
 	@Test
+	fun `pending restore fences a second repository and revokes before interrupted publication`() {
+		createLegacyDatabase()
+		repository.export(ByteArrayOutputStream())
+		val second = LegacyDatabaseRepository(context)
+		val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+		// Flush the old value, then inspect the persisted representation as well as the in-process cache.
+		check(preferences.edit().putBoolean("exported", true).commit())
+		val disk = File(context.dataDir, "shared_prefs/$PREFERENCES_NAME.xml")
+		disk.readText().contains("name=\"exported\"") shouldBe true
+		val journal = repository.confirmedRestoreJournal
+		val backup = File(journal.path + ".bak")
+		check(!journal.exists() && !backup.exists())
+		journal.parentFile!!.mkdirs()
+		val original = context.getDatabasePath(LEGACY_DATABASE_NAME).readBytes()
+		try {
+			backup.writeText("phase=preserved")
+			second.currentState().canDelete shouldBe false
+			shouldThrow<LegacyDatabaseException> { second.export(ByteArrayOutputStream()) }
+			shouldThrow<LegacyDatabaseException> { second.delete() }
+			check(backup.renameTo(journal))
+			shouldThrow<IOException> {
+				repository.replaceAfterConfirmedRestore {
+					disk.readText().contains("name=\"exported\"") shouldBe false
+					preferences.getBoolean("exported", false) shouldBe false
+					shouldThrow<LegacyDatabaseException> { second.export(ByteArrayOutputStream()) }
+					shouldThrow<LegacyDatabaseException> { second.delete() }
+					throw IOException("interrupted before publication")
+				}
+			}
+			journal.readText() shouldBe "phase=preserved"
+			context.getDatabasePath(LEGACY_DATABASE_NAME).readBytes().contentEquals(original) shouldBe true
+			check(journal.delete())
+			LegacyDatabaseRepository(context).currentState().canDelete shouldBe false
+		} finally {
+			journal.delete()
+			backup.delete()
+		}
+	}
+
+	@Test
+	fun `an orphaned sidecar from a second vault vetoes cleanup and deletion`() {
+		createLegacyDatabase()
+		repository.export(ByteArrayOutputStream())
+		val orphan = File(context.filesDir, "data-backup/legacy-database-wal")
+		check(!orphan.exists())
+		orphan.parentFile!!.mkdirs()
+		try {
+			orphan.writeBytes(byteArrayOf(1, 2, 3))
+			shouldThrow<LegacyDatabaseException> { repository.withRestoreBoundary { error("unsafe") } }
+			shouldThrow<LegacyDatabaseException> { repository.delete() }
+			shouldThrow<LegacyDatabaseException> { repository.export(ByteArrayOutputStream()) }
+			orphan.length() shouldBe 3L
+			context.getDatabasePath(LEGACY_DATABASE_NAME).isFile shouldBe true
+		} finally {
+			orphan.delete()
+		}
+	}
+
+	@Test
 	fun `strict inspection failure can be recorded durably`() {
 		context.getDatabasePath(LEGACY_DATABASE_NAME).apply {
 			parentFile?.mkdirs()

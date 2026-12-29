@@ -14,6 +14,7 @@ import org.robolectric.annotation.Implements
 class PosixAtomicFileRenameShadow {
     companion object {
         var refusePreservedRestoreJournal = false
+        var refuseLegacyPublication = false
 
         @JvmStatic
         @Implementation
@@ -22,6 +23,10 @@ class PosixAtomicFileRenameShadow {
                 Log.e("AtomicFile", "Failed to delete file which is a directory $target")
             }
             try {
+                if (refuseLegacyPublication && target.name == "legacy-database") {
+                    Log.e("AtomicFile", "Legacy replacement rename refused by fixture")
+                    return
+                }
                 if (refusePreservedRestoreJournal && target.name == "confirmed.properties" &&
                     source.useLines { lines -> lines.any { it == "phase=preserved" } }) {
                     Log.e("AtomicFile", "Restore checkpoint rename refused by fixture")
