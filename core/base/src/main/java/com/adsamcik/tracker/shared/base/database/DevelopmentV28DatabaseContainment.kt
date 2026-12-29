@@ -9,6 +9,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.adsamcik.tracker.shared.base.database.legacy.ACTIVE_DATABASE_NAME
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /**
  * Pre-open classification for the stable active database file.
@@ -107,7 +109,7 @@ class ActiveDatabasePreflight internal constructor(
 	 */
 	fun inspect(): ActiveDatabasePreflightResult = try {
 		when {
-			!databaseFile.exists() -> ActiveDatabasePreflightResult.Fresh
+			!databaseFile.exists() -> classifyMissingMain()
 			!databaseFile.isFile -> ActiveDatabasePreflightResult.Retryable(
 				ActiveDatabaseRetryableReason.OPERATIONALLY_UNAVAILABLE,
 			)
@@ -128,6 +130,22 @@ class ActiveDatabasePreflight internal constructor(
 				ActiveDatabaseBlockReason.UNREADABLE_DATABASE,
 			)
 			else -> throw failure
+		}
+	}
+
+	/** Opening a new main can consume or replace recovery files from an earlier database. */
+	private fun classifyMissingMain(): ActiveDatabasePreflightResult {
+		val sidecars = listOf("-wal", "-shm", "-journal").map { File(databaseFile.path + it).toPath() }
+		val noFollow = LinkOption.NOFOLLOW_LINKS
+		val unavailable = ActiveDatabasePreflightResult.Retryable(
+			ActiveDatabaseRetryableReason.OPERATIONALLY_UNAVAILABLE,
+		)
+		return when {
+			!Files.notExists(databaseFile.toPath(), noFollow) -> unavailable
+			sidecars.any { Files.exists(it, noFollow) } ->
+				ActiveDatabasePreflightResult.Blocked(ActiveDatabaseBlockReason.UNREADABLE_DATABASE)
+			sidecars.all { Files.notExists(it, noFollow) } -> ActiveDatabasePreflightResult.Fresh
+			else -> unavailable
 		}
 	}
 

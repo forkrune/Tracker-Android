@@ -45,6 +45,24 @@ class DevelopmentV28DatabaseContainmentTest {
 	}
 
 	@Test
+	fun `missing main with any recovery sidecar is preserved across retries`() {
+		databaseFile().parentFile!!.mkdirs()
+		for (orphan in databaseFileFamily().drop(1)) {
+			orphan.writeBytes(byteArrayOf(1, 2, 3))
+			val before = mapOf(orphan to sha256(orphan))
+			repeat(2) {
+				preflight() shouldBe ActiveDatabasePreflightResult.Blocked(
+					ActiveDatabaseBlockReason.UNREADABLE_DATABASE,
+				)
+				databaseFile().exists() shouldBe false
+				assertFileFamilyUnchanged(before)
+			}
+			check(orphan.delete())
+			preflight() shouldBe ActiveDatabasePreflightResult.Fresh
+		}
+	}
+
+	@Test
 	fun `both pre reconciliation assembly markers are contained`() {
 		listOf(
 			"tracker-v28-session-organization-20260927",

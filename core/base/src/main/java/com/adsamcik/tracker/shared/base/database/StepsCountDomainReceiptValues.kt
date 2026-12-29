@@ -6,6 +6,8 @@ import com.adsamcik.tracker.shared.base.database.data.StepsCountDomainCompletene
 import com.adsamcik.tracker.shared.base.database.data.StepsCountDomainOwnerRevisionEntity
 import com.adsamcik.tracker.shared.base.database.data.StepsCountDomainReceiptEntity
 import com.adsamcik.tracker.shared.base.database.data.StepsCountDomainReceiptIntegrity
+import com.adsamcik.tracker.shared.base.database.data.StepsWalCarrierAuthentication
+import com.adsamcik.tracker.shared.base.database.data.StepsWalCarrierAuthenticator
 import com.adsamcik.tracker.shared.model.steps.StepsCounterDomainToken
 
 @Suppress("LongParameterList")
@@ -184,8 +186,25 @@ internal fun StepsCountDomainCompletenessMarkerEntity.matches(
 		else -> false
 	}
 
-internal fun SourceEventWalEntity.matchesTerminalStepsCompleteness(row: SourceSessionCompletenessEntity): Boolean {
+internal fun SourceEventWalEntity.matchesTerminalStepsCompleteness(
+	row: SourceSessionCompletenessEntity,
+	walOwner: StepsCountDomainStoredOwner?,
+): Boolean {
 	val sameProviderOwner = logicalTrackingId == row.logicalTrackingId && serviceRunId == row.serviceRunId &&
 		sourceInstanceId == row.sourceInstanceId && registrationGeneration == row.registrationGeneration
-	return sameProviderOwner && sourceSequence == row.lastSourceSequence
+	if (!sameProviderOwner || sourceKind != row.sourceKind || admissionOrdinal <= 0L ||
+		admissionOrdinal != row.lastAdmissionOrdinal
+	) {
+		return false
+	}
+	// End records the callback barrier's durable provider sequence. The storage cursor can
+	// start at zero, survive re-registration and skip reservations independently of callbacks.
+	val authentication = if (walOwner?.owner?.operation == StepsCountDomainOwnerRevisionEntity.OPERATION_BIND) {
+		StepsWalCarrierAuthenticator.authenticate(this, walOwner)
+	} else {
+		// Pending projection and unproven domains still need an authentic capture endpoint.
+		StepsWalCarrierAuthenticator.authenticate(this)
+	}
+	return authentication is StepsWalCarrierAuthentication.Authenticated &&
+		authentication.carrier.payload.lastProviderSequence == row.lastSourceSequence
 }

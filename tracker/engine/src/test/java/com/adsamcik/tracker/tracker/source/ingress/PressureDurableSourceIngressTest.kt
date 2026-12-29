@@ -579,6 +579,23 @@ class PressureDurableSourceIngressTest {
 	}
 
 	@Test
+	fun `same length Pressure corruption cannot advance a replay checkpoint`() = runTest {
+		val payload = pressurePayload()
+		val first = pressureDeliveryCandidate(payload = payload)
+		ingress.admit(first, pressureCheckpoint(1L, payload, 120L))
+			.shouldBeInstanceOf<DeliveryAdmissionResult.Admitted>()
+		database.openHelper.writableDatabase.execSQL(
+			"UPDATE source_event_wal SET payload = zeroblob(length(payload)) WHERE delivery_identity = ?",
+			arrayOf(first.identity.value),
+		)
+
+		val retry = pressureDeliveryCandidate(receivedElapsedRealtimeNanos = 130L, payload = payload)
+		createIngress().admit(retry, pressureCheckpoint(1L, payload, 130L)) shouldBe
+			DeliveryAdmissionResult.PermanentFailure(AdmissionFailureCode.IDENTITY_COLLISION)
+		assertSingleAdmissionUnchanged(payload, causalOrderElapsedRealtimeNanos = 120L)
+	}
+
+	@Test
 	fun `Pressure callback and quality replay collisions cannot mutate sequence or checkpoint`() = runTest {
 		val payload = pressurePayload()
 		val sink = DurableSourceEventSinkFactory(ingress).unbound

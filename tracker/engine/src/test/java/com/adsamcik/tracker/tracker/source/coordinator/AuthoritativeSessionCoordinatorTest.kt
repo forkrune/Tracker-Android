@@ -3289,6 +3289,32 @@ class AuthoritativeSessionCoordinatorTest {
 	}
 
 	@Test
+	fun `no FIFO Steps End finalizes two callbacks with independent WAL ordinals and sequences`() = runRoomTest {
+		installStepsCandidateRollout(ExecutableSourceLaneCatalog.STEPS_SESSION_FACTS_V1)
+		val started = startCaptureRun(
+			startRequest().copy(logicalTrackingId = "two-steps", serviceRunId = "two-steps-run",
+				rolloutRevision = rolloutSnapshot.revision),
+		).shouldBeInstanceOf<SessionStartResult.Started>()
+		insertTerminalStepsWal(started.logicalTrackingId, started.serviceRunId,
+			sourceSequence = 0L, callbackSequence = 1L, baseline = true, observedWallTimeMs = 1_999L)
+		val endpoint = insertTerminalStepsWal(started.logicalTrackingId, started.serviceRunId,
+			sourceSequence = 1L, callbackSequence = 2L, firstCallbackSequence = 1L)
+		runtime.lastAdmissionOrdinal = endpoint
+		runtime.lastCallbackSequence = 2L
+		runtime.stopProviderFlushOutcome = ProviderFlushOutcome.NOT_SUPPORTED
+		runtime.onPhysicalShutdown = { ack, _ -> persistTerminalStepsEvidence(ack) }
+		replaceEventCoordinator(completedEventCoordinator(endpoint))
+
+		subject.stop(SessionStopRequest("two-steps-owner", "USER_STOP", 2_000L, 2_000_000L, "boot-1"))
+			.shouldBeInstanceOf<SessionStopResult.Stopped>()
+		val membership = sourceProductDrainRouter.requests.single().memberships.single()
+		membership.lastAdmissionOrdinal shouldBe endpoint
+		membership.lastSourceSequence shouldBe 2L
+		database.sourceSessionDao().session(started.logicalTrackingId)?.state shouldBe
+			SessionLifecycleState.FINALIZED.name
+	}
+
+	@Test
 	fun `candidate source settlement observes frozen STOPPING state before finalization`() = runRoomTest {
 		val binding = installStepsCandidateRollout(ExecutableSourceLaneCatalog.STEPS_SESSION_FACTS_V1)
 		val drainOrder = mutableListOf<String>()
@@ -3683,13 +3709,16 @@ class AuthoritativeSessionCoordinatorTest {
 				rolloutRevision = rolloutSnapshot.revision,
 			),
 		).shouldBeInstanceOf<SessionStartResult.Started>()
+		// Corrupt the interior sample so terminal authentication succeeds and drain planning runs.
+		val interior = insertTerminalStepsWal(started.logicalTrackingId, started.serviceRunId,
+			sourceSequence = 3L, baseline = true, observedWallTimeMs = 1_999L)
 		val admissionOrdinal = insertTerminalStepsWal(started)
 		runtime.lastAdmissionOrdinal = admissionOrdinal
 		replaceEventCoordinator(completedEventCoordinator(admissionOrdinal))
 		database.openHelper.writableDatabase.execSQL(
 			"UPDATE source_event_wal SET authorization_purpose_eligibility_mask = 'capture' " +
 				"WHERE admission_ordinal = ?",
-			arrayOf(admissionOrdinal),
+			arrayOf(interior),
 		)
 
 		val pending = subject.stop(
@@ -13057,6 +13086,9 @@ class AuthoritativeSessionCoordinatorTest {
 		observedWallTimeMs: Long = 2_000L,
 		counterDomainToken: StepsCounterDomainToken =
 			StepsCounterDomainToken.opaque("sha256:${"a".repeat(64)}"),
+		callbackSequence: Long = sourceSequence,
+		firstCallbackSequence: Long = callbackSequence,
+		baseline: Boolean = false,
 	): Long {
 		if (recordStepsFact) {
 			StepsCountDomainSchema.installIfAbsent(database.openHelper.writableDatabase) shouldBe
@@ -13066,13 +13098,13 @@ class AuthoritativeSessionCoordinatorTest {
 		val payload = StepCounterWindowPayload(
 			bootClockDomainId = "boot-1",
 			firstCumulativeCount = 10L,
-			lastCumulativeCount = 14L,
-			deltaCount = 4L,
+			lastCumulativeCount = if (baseline) 10L else 14L,
+			deltaCount = if (baseline) 0L else 4L,
 			windowStartElapsedRealtimeNanos = windowStartElapsedNanos,
-			windowEndElapsedRealtimeNanos = windowStartElapsedNanos + 1_000_000L,
-			firstProviderSequence = sourceSequence,
-			lastProviderSequence = sourceSequence,
-			boundaryKind = StepBoundaryKind.COVERED,
+			windowEndElapsedRealtimeNanos = if (baseline) windowStartElapsedNanos else windowStartElapsedNanos + 1_000_000L,
+			firstProviderSequence = firstCallbackSequence,
+			lastProviderSequence = callbackSequence,
+			boundaryKind = if (baseline) StepBoundaryKind.BASELINE else StepBoundaryKind.COVERED,
 			counterDomainToken = token,
 			counterEpochGeneration = 1L,
 		)
@@ -14263,6 +14295,7 @@ private class FakeStepsRuntime(private val database: AppDatabase) : ClaimedSourc
 	var acknowledgementServiceRunId: String? = null
 	var omitAcknowledgementMembership = false
 	var lastAdmissionOrdinal: Long? = null
+	var lastCallbackSequence = 4L
 	var hasNoAdmittedStepEvents = false
 	val shutdownClaims = mutableListOf<SourceRuntimeClaim>()
 	var shutdownAttemptCount = 0
@@ -14474,12 +14507,12 @@ private class FakeStepsRuntime(private val database: AppDatabase) : ClaimedSourc
 		callbackEntryBarrierSequence = if (hasNoAdmittedStepEvents || lastAdmissionOrdinal == null) {
 			0
 		} else {
-			4
+			lastCallbackSequence
 		},
 		lastDurablyAdmittedSequence = if (hasNoAdmittedStepEvents || lastAdmissionOrdinal == null) {
 			null
 		} else {
-			4
+			lastCallbackSequence
 		},
 		lastAdmissionOrdinal = lastAdmissionOrdinal,
 		failedAdmissionCount = 0,
