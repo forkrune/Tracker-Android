@@ -1640,11 +1640,39 @@ class PersistenceProcessor @Inject internal constructor(
 		}
 	}
 
-	/**
-	 * Drops stale rows before decoding/quarantining them. Retention and deletion are privacy
-	 * boundaries, not malformed-payload diagnostics: an expired row must not be copied into the
-	 * quarantine ledger just because it cannot be decoded.
-	 */
+	/** Keep restored observations inert. Their original epoch cannot authorize a live writer. */
+	private suspend fun preserveRestoredPending(
+		entry: DurableSignalBuffer.PeekedSignal,
+		guard: SourceEvidenceState,
+	) {
+		if (entry.capturedEpoch !in 0L until guard.collectedDataEpoch ||
+			guard.retainedFromMs?.let { entry.acquiredAtMs < it } == true ||
+			!guard.acceptsRetainedEpoch(entry.capturedEpoch)
+		) {
+			return
+		}
+
+		val record = QuarantinedSignalEntity(
+			sourcePendingId = entry.id,
+			signalId = entry.signalId,
+			sessionId = entry.sessionId,
+			envelopeVersion = entry.envelopeVersion,
+			payloadChecksum = entry.payloadChecksum,
+			signalJson = entry.signalJson,
+			createdAt = entry.createdAt,
+			acquiredAtMs = entry.acquiredAtMs,
+			deliveryAttemptCount = entry.deliveryAttemptCount,
+			failureReason = "RESTORED_PENDING_SIGNAL",
+			failureDetail = "epoch=${entry.capturedEpoch}" +
+				" steps=${entry.stepsWriterOwner}/${entry.stepsWriterOwnerGeneration}" +
+				" pressure=${entry.pressureWriterOwner}/${entry.pressureWriterOwnerGeneration}",
+			quarantinedAt = Time.nowMillis,
+		)
+		// A conflicting ID cannot prove that the same bytes were saved. Roll back the claim disposition.
+		check(requireNotNull(pendingSignalClaimDao).insertQuarantine(record) != -1L)
+	}
+
+	/** Preserve retained restore aliases and acknowledge only owned rows in the same Room transaction. */
 	private suspend fun discardStaleClaimedSignals(
 		entries: List<DurableSignalBuffer.PeekedSignal>,
 		claimToken: String,
@@ -1660,12 +1688,14 @@ class PersistenceProcessor @Inject internal constructor(
 					if (guard == null) {
 						return@inTransaction entries
 					}
-					val staleIds = entries.filterNot { entry ->
+					val stale = entries.filterNot { entry ->
 						guard.accepts(
 							capturedEpoch = entry.capturedEpoch,
 							acquiredAtMs = entry.acquiredAtMs,
 						)
-					}.map(DurableSignalBuffer.PeekedSignal::id)
+					}
+					stale.forEach { preserveRestoredPending(it, guard) }
+					val staleIds = stale.map(DurableSignalBuffer.PeekedSignal::id)
 					deleteAcknowledgedRows(staleIds, claimToken)
 					entries.filterNot { entry -> entry.id in staleIds }
 				} finally {

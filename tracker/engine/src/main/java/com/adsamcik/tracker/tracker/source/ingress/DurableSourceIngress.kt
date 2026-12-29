@@ -298,6 +298,7 @@ class RoomDurableSourceIngress @Inject constructor(
 						AdmissionFailureCode.BEFORE_RETENTION_BOUNDARY,
 					)
 				}
+				var walSequence = candidate.sourceSequence
 				if (checkpoint != null) {
 					val checkpointRegistration = database.sourceRegistrationStateDao().get(
 						checkpoint.source.stableCode,
@@ -311,6 +312,13 @@ class RoomDurableSourceIngress @Inject constructor(
 						return@transaction AdmissionResult.PermanentFailure(
 							AdmissionFailureCode.STALE_REGISTRATION_GENERATION,
 						)
+					}
+					// Only direct Steps opts in. The writer lock protects this pointer until insert.
+					if (checkpoint.allocateStepSequenceAtMs != null) {
+						if (checkpointRegistration.collectedDataEpoch != candidate.capturedCollectedDataEpoch) {
+							return@transaction AdmissionResult.PermanentFailure(AdmissionFailureCode.STALE_COLLECTED_DATA_EPOCH)
+						}
+						walSequence = checkpointRegistration.nextSequence
 					}
 				}
 				val physicalFingerprint = candidate.physicalConfigurationFingerprint
@@ -450,7 +458,7 @@ class RoomDurableSourceIngress @Inject constructor(
 				} ?: walDao.identityBySourceSequence(
 					candidate.source.stableCode,
 					candidate.sourceInstanceId.value,
-					candidate.sourceSequence,
+					walSequence,
 				)
 				if (existing != null) {
 					val duplicate = existing.resolveDuplicate(
@@ -460,6 +468,11 @@ class RoomDurableSourceIngress @Inject constructor(
 						captureAuthorization,
 					)
 					if (duplicate is AdmissionResult.Duplicate && checkpoint != null) {
+						if (!verifiedCheckpointReplay(duplicate.existingAdmissionOrdinal, encoded)) {
+							return@transaction AdmissionResult.PermanentFailure(
+								AdmissionFailureCode.IDENTITY_COLLISION, duplicate.eventId,
+							)
+						}
 						persistAtomicCheckpoint(
 							checkpoint,
 							duplicate.existingAdmissionOrdinal,
@@ -480,6 +493,9 @@ class RoomDurableSourceIngress @Inject constructor(
 					)
 				}
 
+				if (checkpoint?.allocateStepSequenceAtMs != null && walSequence !in 0L until Long.MAX_VALUE) {
+					return@transaction AdmissionResult.PermanentFailure(AdmissionFailureCode.IDENTITY_COLLISION)
+				}
 				val eventId = SourceEventId(UUID.randomUUID().toString())
 				val entity = candidate.toEntity(
 					eventId,
@@ -487,6 +503,7 @@ class RoomDurableSourceIngress @Inject constructor(
 					System.currentTimeMillis(),
 					authorization,
 					captureAuthorization,
+					allocatedSourceSequence = walSequence,
 				)
 				val rowId = walDao.insertIgnoringDuplicate(
 					entity,
@@ -497,7 +514,7 @@ class RoomDurableSourceIngress @Inject constructor(
 					} ?: walDao.identityBySourceSequence(
 						candidate.source.stableCode,
 						candidate.sourceInstanceId.value,
-						candidate.sourceSequence,
+						walSequence,
 					)
 				} else {
 					null
@@ -515,6 +532,11 @@ class RoomDurableSourceIngress @Inject constructor(
 						captureAuthorization,
 					)
 					if (duplicate is AdmissionResult.Duplicate && checkpoint != null) {
+						if (!verifiedCheckpointReplay(duplicate.existingAdmissionOrdinal, encoded)) {
+							return@transaction AdmissionResult.PermanentFailure(
+								AdmissionFailureCode.IDENTITY_COLLISION, duplicate.eventId,
+							)
+						}
 						persistAtomicCheckpoint(
 							checkpoint,
 							duplicate.existingAdmissionOrdinal,
@@ -523,8 +545,13 @@ class RoomDurableSourceIngress @Inject constructor(
 					}
 					return@transaction duplicate
 				}
-				checkpoint?.let {
-					persistAtomicCheckpoint(it, rowId, candidate.receivedElapsedRealtimeNanos)
+				checkpoint?.let { sensor ->
+					sensor.allocateStepSequenceAtMs?.let { receivedAtMs ->
+						check(database.sourceRegistrationStateDao().incrementSequence(
+							sensor.source.stableCode, sensor.ownerScope, receivedAtMs,
+						) == 1) { "Steps registration missing during admission" }
+					}
+					persistAtomicCheckpoint(sensor, rowId, candidate.receivedElapsedRealtimeNanos)
 				}
 				check(stateDao.incrementRevision(System.currentTimeMillis()) == 1) {
 					"Unable to advance source-evidence revision after WAL admission"
@@ -550,6 +577,12 @@ class RoomDurableSourceIngress @Inject constructor(
 			?: return false
 		val lane = dao.activeProductLane(sourceKind) ?: return false
 		return lane.isCanonicalCaptureAuthorizedBy(database, rollout, executableLaneCatalog)
+	}
+
+	/** Recheck stored bytes in the admission transaction before a duplicate can advance a sensor. */
+	private suspend fun verifiedCheckpointReplay(ordinal: Long, encoded: EncodedSourcePayload): Boolean {
+		val stored = database.sourceEventWalDao().boundedPayloadByAdmissionOrdinal(ordinal, encoded.bytes.size)
+		return stored != null && stored.payload.contentEquals(encoded.bytes) && stored.hasQualifiedIntegrity()
 	}
 
 	private suspend fun persistAtomicCheckpoint(
@@ -853,9 +886,15 @@ class RoomDurableSourceIngress @Inject constructor(
 							)?.let { failure ->
 								return@transaction DeliveryAdmissionResult.PermanentFailure(failure)
 							}
+							val ordinal = replay.units.single().admissionOrdinal
+							if (!verifiedCheckpointReplay(ordinal, encodedUnits.single().payload)) {
+								return@transaction DeliveryAdmissionResult.PermanentFailure(
+									AdmissionFailureCode.IDENTITY_COLLISION,
+								)
+							}
 							persistAtomicCheckpoint(
 								checkpoint = checkpoint,
-								admissionOrdinal = replay.units.single().admissionOrdinal,
+								admissionOrdinal = ordinal,
 								causalOrderElapsedRealtimeNanos =
 									delivery.units.single().evidence.receivedElapsedRealtimeNanos,
 							)
@@ -2570,15 +2609,21 @@ private fun SensorAdmissionCheckpoint.matches(candidate: SourceEvidenceCandidate
 		is PressureWindowPayload -> value.lastProviderSequence
 		else -> return false
 	}
-	return source == candidate.source &&
+	return matchesSequenceAllocation(candidate) &&
+		source == candidate.source &&
 		sourceInstanceId == candidate.sourceInstanceId.value &&
 		clockDomainId == candidate.clockDomainId &&
 		registrationGeneration == candidate.registrationGeneration &&
 		providerSequenceThrough == payloadProviderSequence
 }
 
+// A retry must identify its committed event even after the registration pointer advanced.
+private fun SensorAdmissionCheckpoint.matchesSequenceAllocation(candidate: SourceEvidenceCandidate<*>): Boolean =
+	allocateStepSequenceAtMs == null || (!candidate.providerDedupKey.isNullOrBlank() && candidate.sourceSequence == 0L)
+
 private fun SensorAdmissionCheckpoint.matches(delivery: SourceDeliveryCandidate): Boolean =
-	delivery.units.singleOrNull()?.evidence?.let { evidence -> matches(evidence) } == true
+	allocateStepSequenceAtMs == null &&
+		delivery.units.singleOrNull()?.evidence?.let { evidence -> matches(evidence) } == true
 
 private suspend fun SourceDeliveryCandidate.checkpointRegistrationFailure(
 	brokerDao: SourceBrokerDao,

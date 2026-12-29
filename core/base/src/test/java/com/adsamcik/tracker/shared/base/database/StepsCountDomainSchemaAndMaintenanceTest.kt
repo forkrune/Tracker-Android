@@ -27,6 +27,9 @@ import com.adsamcik.tracker.shared.base.database.data.StepsCountDomainOwnerRevis
 import com.adsamcik.tracker.shared.base.database.data.StepsCountDomainReceiptEntity
 import com.adsamcik.tracker.shared.base.database.data.StepsCountDomainReceiptIntegrity
 import com.adsamcik.tracker.shared.base.database.data.StepsCountDomainSchemaMarkerEntity
+import com.adsamcik.tracker.shared.base.database.data.StepsWalBoundaryKind
+import com.adsamcik.tracker.shared.base.database.data.StepsWalPayload
+import com.adsamcik.tracker.shared.base.database.data.StepsWalPayloadCodec
 import com.adsamcik.tracker.shared.model.steps.StepsCounterDomainToken
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
@@ -1477,6 +1480,39 @@ class StepsCountDomainSchemaAndMaintenanceTest {
 	}
 
 	@Test
+	fun `Steps End rejects storage sequence alias and foreign or corrupt terminal carriers`() = runTest {
+		installSchema()
+		val wal = insertWal("end", 37L, payloadVersion = 7, registrationGeneration = 1L,
+			terminalProviderSequence = 2L)
+		val row = SourceSessionCompletenessEntity(
+			logicalTrackingId = "tracking", serviceRunId = "run", sourceKind = wal.sourceKind,
+			sourceInstanceId = wal.sourceInstanceId, registrationGeneration = 1L,
+			lastAdmissionOrdinal = wal.admissionOrdinal, lastSourceSequence = 2L,
+			appDrainComplete = true, providerCoverage = "CALLBACKS_ENTERED_BEFORE_BARRIER",
+			stopStatus = "COMPLETE", unresolvedSequenceStart = null, unresolvedSequenceEnd = null,
+			updatedAtMs = 100L,
+		)
+		wal.matchesTerminalStepsCompleteness(row, null) shouldBe true
+		listOf(
+			row.copy(lastAdmissionOrdinal = wal.admissionOrdinal + 1L),
+			row.copy(lastSourceSequence = wal.sourceSequence),
+			row.copy(lastSourceSequence = null),
+			row.copy(sourceInstanceId = "other"),
+			row.copy(registrationGeneration = 2L),
+			row.copy(sourceKind = -1),
+			row.copy(logicalTrackingId = "other"),
+			row.copy(serviceRunId = "other"),
+		).forEach { wal.matchesTerminalStepsCompleteness(it, null) shouldBe false }
+		wal.copy(payload = wal.payload + 1.toByte()).matchesTerminalStepsCompleteness(row, null) shouldBe false
+		val store = StepsCountDomainStore(database)
+		// A structurally valid receipt for a different counter token cannot certify this payload.
+		store.recordSessionWal(wal, token('b')) shouldBe StepsCountDomainWriteResult.INSERTED
+		database.sourceSessionDao().saveCompleteness(row)
+		store.recordSessionCompleteness(row, StepsCountDomainRetirementEvidence("NOT_REQUESTED", "REMOVED")) shouldBe
+			StepsCountDomainWriteResult.IDENTITY_CONFLICT
+	}
+
+	@Test
 	// Both generations must authenticate against their different ordered prefixes.
 	@Suppress("LongMethod")
 	fun `multi-generation completeness markers authenticate their ordered registration prefixes`() =
@@ -1489,6 +1525,7 @@ class StepsCountDomainSchemaAndMaintenanceTest {
 			)
 			val firstWal = insertWal(
 				eventId = "prefix-generation-one",
+				terminalProviderSequence = 5L,
 				sourceSequence = 4L,
 				payloadVersion = 7,
 				sourceInstanceId = "steps-generation-one",
@@ -1503,7 +1540,7 @@ class StepsCountDomainSchemaAndMaintenanceTest {
 				sourceInstanceId = firstWal.sourceInstanceId,
 				registrationGeneration = firstWal.registrationGeneration,
 				lastAdmissionOrdinal = firstWal.admissionOrdinal,
-				lastSourceSequence = firstWal.sourceSequence,
+				lastSourceSequence = 5L,
 				appDrainComplete = true,
 				providerCoverage = "CALLBACKS_ENTERED_BEFORE_BARRIER",
 				stopStatus = "COMPLETE",
@@ -1517,6 +1554,7 @@ class StepsCountDomainSchemaAndMaintenanceTest {
 
 			val secondWal = insertWal(
 				eventId = "prefix-generation-two",
+				terminalProviderSequence = 1L,
 				sourceSequence = 3L,
 				payloadVersion = 7,
 				sourceInstanceId = "steps-generation-two",
@@ -1528,7 +1566,7 @@ class StepsCountDomainSchemaAndMaintenanceTest {
 				sourceInstanceId = secondWal.sourceInstanceId,
 				registrationGeneration = secondWal.registrationGeneration,
 				lastAdmissionOrdinal = secondWal.admissionOrdinal,
-				lastSourceSequence = secondWal.sourceSequence,
+				lastSourceSequence = 1L,
 				updatedAtMs = 200L,
 			)
 			database.sourceSessionDao().saveCompleteness(second)
@@ -3726,7 +3764,23 @@ class StepsCountDomainSchemaAndMaintenanceTest {
 		},
 		sessionManifestRevision: Long? = 1L.takeIf { logicalTrackingId != null },
 		sourcePolicyRevision: Long? = 1L.takeIf { logicalTrackingId != null },
+		terminalProviderSequence: Long? = null,
 	): SourceEventWalEntity {
+		val terminalPayload = terminalProviderSequence?.let { callback ->
+			StepsWalPayload(
+				bootClockDomainId = "boot",
+				firstCumulativeCount = 10L,
+				lastCumulativeCount = 10L,
+				deltaCount = 0L,
+				windowStartElapsedRealtimeNanos = sourceSequence,
+				windowEndElapsedRealtimeNanos = sourceSequence,
+				firstProviderSequence = callback,
+				lastProviderSequence = callback,
+				boundaryKind = StepsWalBoundaryKind.BASELINE,
+				counterEpochGeneration = 1L,
+				counterDomainToken = token('a'),
+			)
+		}
 		val unsigned = SourceEventWalEntity(
 			eventId = eventId,
 			providerDedupKey = "dedup-$eventId",
@@ -3743,6 +3797,7 @@ class StepsCountDomainSchemaAndMaintenanceTest {
 			configRevision = configRevision,
 			planAttribution = planAttribution,
 			clockDomainId = "boot",
+			observedIntervalStartNanos = terminalPayload?.windowStartElapsedRealtimeNanos,
 			observedElapsedNanos = sourceSequence,
 			receivedElapsedNanos = sourceSequence,
 			wallTimeMs = sourceSequence,
@@ -3756,7 +3811,8 @@ class StepsCountDomainSchemaAndMaintenanceTest {
 			qualityFlags = 0L,
 			qualityConfidence = null,
 			payloadVersion = payloadVersion,
-			payload = byteArrayOf(sourceSequence.toByte()),
+			payload = terminalPayload?.let { StepsWalPayloadCodec.encode(it, payloadVersion) }
+				?: byteArrayOf(sourceSequence.toByte()),
 			payloadChecksum = "",
 			createdAtMs = sourceSequence,
 		)

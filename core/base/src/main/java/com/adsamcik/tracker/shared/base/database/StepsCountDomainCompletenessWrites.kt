@@ -85,7 +85,7 @@ private suspend fun StepsCountDomainStore.recordSessionCompletenessAuthenticated
 		?: return appendUnprovenSessionCompleteness(
 			row, scopeIdentity, ownerIdentity, ownerRevision, ownerEffectChecksum, marker,
 		)
-	if (!wal.matchesTerminalStepsCompleteness(row)) {
+	if (wal.eventId.isBlank()) {
 		return StepsCountDomainWriteResult.IDENTITY_CONFLICT
 	}
 	val walOwner = loadExactOwner(
@@ -98,12 +98,18 @@ private suspend fun StepsCountDomainStore.recordSessionCompletenessAuthenticated
 			1L,
 		),
 		scopeIdentity,
-	) ?: return if (canonicalProjectionCommittedThrough(admissionOrdinal)) {
-		appendUnprovenSessionCompleteness(
-			row, scopeIdentity, ownerIdentity, ownerRevision, ownerEffectChecksum, marker,
-		)
-	} else {
-		StepsCountDomainWriteResult.AUTHORITY_PENDING
+	)
+	if (!wal.matchesTerminalStepsCompleteness(row, walOwner)) {
+		return StepsCountDomainWriteResult.IDENTITY_CONFLICT
+	}
+	if (walOwner == null) {
+		return if (canonicalProjectionCommittedThrough(admissionOrdinal)) {
+			appendUnprovenSessionCompleteness(
+				row, scopeIdentity, ownerIdentity, ownerRevision, ownerEffectChecksum, marker,
+			)
+		} else {
+			StepsCountDomainWriteResult.AUTHORITY_PENDING
+		}
 	}
 	if (walOwner.owner.operation == StepsCountDomainOwnerRevisionEntity.OPERATION_UNPROVEN) {
 		return appendUnprovenSessionCompleteness(

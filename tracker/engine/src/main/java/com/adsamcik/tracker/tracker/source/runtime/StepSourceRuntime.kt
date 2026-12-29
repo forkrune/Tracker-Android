@@ -1607,10 +1607,6 @@ class StepSourceRuntime @Inject constructor(
 		val prepared = when (val preparation = retryStepPhaseUntilResolved(
 			attempt = {
 				runCatchingNonCancellation {
-					val sourceSequence = registrations.allocateSequence(
-						activeRegistration,
-						event.receivedWallTimeMs,
-					)
 					val candidate = SourceEvidenceCandidate(
 						providerDedupKey = stepProviderDedupKey(
 							activeRegistration.state.clockDomainId,
@@ -1626,7 +1622,8 @@ class StepSourceRuntime @Inject constructor(
 						authorizationRevision = activeRegistration.authorization.authorizationRevision,
 						registrationPurposeEligibilityMask = activeRegistration.purposeEligibilityMask,
 						registrationEligibilityFingerprint = activeRegistration.eligibilityFingerprint,
-						sourceSequence = sourceSequence,
+						// Ingress allocates on insert. Provider order stays in the payload.
+						sourceSequence = 0L,
 						configRevision = activeRegistration.state.appliedRevision,
 						planAttribution = PlanAttribution.CAPTURED_REGISTRATION,
 						clockDomainId = activeRegistration.state.clockDomainId,
@@ -1656,6 +1653,7 @@ class StepSourceRuntime @Inject constructor(
 								event.receivedElapsedNanos,
 							),
 							updatedAtMs = stepCheckpointOrderMillis(event.receivedElapsedNanos),
+							allocateStepSequenceAtMs = event.receivedWallTimeMs.coerceAtLeast(0L),
 						),
 					)
 				}.getOrNull()
@@ -2247,6 +2245,8 @@ internal suspend fun SourceEventSink.admitStepHeadAtomicallyUntilResolved(
 ): StepAdmissionResolution {
 	var retryIndex = 0
 	while (true) {
+		// Sequence allocation no longer suspends before the first admission attempt.
+		currentCoroutineContext().ensureActive()
 		val deadlineBeforeAttempt = deadlineElapsedRealtimeNanos()
 		if (deadlineBeforeAttempt != null && elapsedRealtimeNanos() >= deadlineBeforeAttempt) {
 			return StepAdmissionResolution.DeadlineExceeded

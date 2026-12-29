@@ -518,6 +518,7 @@ class StepsCountDomainProducerContractTest {
 			configRevision = 1L,
 			planAttribution = 0,
 			clockDomainId = "boot",
+			observedIntervalStartNanos = payload.windowStartElapsedRealtimeNanos,
 			observedElapsedNanos = 2_000_000_000L,
 			receivedElapsedNanos = 2_000_000_000L,
 			wallTimeMs = 2_000L,

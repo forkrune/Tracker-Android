@@ -17,6 +17,8 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 
@@ -200,6 +202,24 @@ class StepSourceRuntimeDurabilityTest {
 			SourceAdmissionHandoff.Duplicate(92L),
 		))
 		assertEquals(preview.nextBaseline, accumulator.snapshot())
+	}
+
+	@Test
+	fun `cancelled actor cannot enter the atomic writer after non suspending preparation`() = runTest {
+		var attempts = 0
+		val sink = atomicSink { _, _ ->
+			attempts++
+			SourceAdmissionHandoff.Durable(1L)
+		}
+		val candidate = mockk<SourceEvidenceCandidate<*>>()
+		val checkpoint = mockk<SensorAdmissionCheckpoint>()
+		val actor = launch {
+			cancel()
+			sink.admitStepHeadAtomicallyUntilResolved(candidate, checkpoint, { null }, { 0L })
+		}
+		actor.join()
+		assertTrue(actor.isCancelled)
+		assertEquals(0, attempts)
 	}
 
 	@Test

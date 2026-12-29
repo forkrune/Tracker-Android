@@ -113,12 +113,15 @@ class SensorAdmissionCheckpoint internal constructor(
 	internal val componentStateVersion: Int,
 	componentPayload: ByteArray,
 	internal val updatedAtMs: Long,
+	/** Direct Steps only. The WAL writer allocates on insert using this callback wall time. */
+	internal val allocateStepSequenceAtMs: Long? = null,
 ) {
 	internal val gapClassifications: Set<RuntimeGapClassification> = gapClassifications.toSet()
 	internal val componentPayload: ByteArray = componentPayload.copyOf()
 
 	init {
 		require(source == SourceKind.STEPS || source == SourceKind.PRESSURE)
+		require(allocateStepSequenceAtMs == null || (source == SourceKind.STEPS && allocateStepSequenceAtMs >= 0L))
 		require(SourceProviderPurposeScope.isCanonicalOwnerScope(source.stableCode, ownerScope))
 		require(sourceInstanceId.isNotBlank())
 		require(clockDomainId.isNotBlank())
@@ -172,6 +175,7 @@ internal fun SourceRegistration.sensorAdmissionCheckpoint(
 	providerSequenceThrough: Long,
 	checkpoint: SensorRuntimeCheckpoint,
 	updatedAtMs: Long,
+	allocateStepSequenceAtMs: Long? = null,
 ): SensorAdmissionCheckpoint = SensorAdmissionCheckpoint(
 	source = SourceKind.entries.single { it.stableCode == state.sourceKind },
 	ownerScope = ownerScope,
@@ -187,6 +191,7 @@ internal fun SourceRegistration.sensorAdmissionCheckpoint(
 	componentStateVersion = checkpoint.componentStateVersion,
 	componentPayload = checkpoint.componentPayload,
 	updatedAtMs = updatedAtMs,
+	allocateStepSequenceAtMs = allocateStepSequenceAtMs,
 )
 
 internal fun decodeSensorRuntimeCheckpoint(

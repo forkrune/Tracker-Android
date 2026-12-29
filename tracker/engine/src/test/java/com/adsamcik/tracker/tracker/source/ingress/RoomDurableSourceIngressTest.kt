@@ -10,8 +10,11 @@ import com.adsamcik.tracker.activity.api.registration.ActivityRegistrationPlanAt
 import com.adsamcik.tracker.shared.base.database.AppDatabase
 import com.adsamcik.tracker.shared.base.database.StepsCountDomainOwnerLookupKey
 import com.adsamcik.tracker.shared.base.database.StepsCountDomainOwnerRead
+import com.adsamcik.tracker.shared.base.database.StepsCountDomainRetirementEvidence
 import com.adsamcik.tracker.shared.base.database.StepsCountDomainSchema
 import com.adsamcik.tracker.shared.base.database.StepsCountDomainStore
+import com.adsamcik.tracker.shared.base.database.StepsCountDomainWriteResult
+import com.adsamcik.tracker.shared.base.database.StepsTerminalProductAuthentication
 import com.adsamcik.tracker.shared.base.database.data.ActivityAutomationEpochEntity
 import com.adsamcik.tracker.shared.base.database.data.ActivityCapturedRegistrationPlanEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceDesiredPlanEntity
@@ -31,6 +34,7 @@ import com.adsamcik.tracker.shared.base.database.data.SessionManifestSourceEntit
 import com.adsamcik.tracker.shared.base.database.data.SessionManifestVersionEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceDeletionFenceEntity
 import com.adsamcik.tracker.shared.base.database.data.SourceServiceRunEntity
+import com.adsamcik.tracker.shared.base.database.data.SourceSessionCompletenessEntity
 import com.adsamcik.tracker.shared.base.database.data.StepsCountDomainOwnerRevisionEntity
 import com.adsamcik.tracker.shared.base.database.data.StepsCountDomainReceiptIntegrity
 import com.adsamcik.tracker.shared.model.steps.StepsCounterDomainToken
@@ -588,6 +592,23 @@ class RoomDurableSourceIngressTest {
 	}
 
 	@Test
+	fun `damaged Steps replay cannot heal a missing checkpoint`() = runTest {
+		installStepRegistrationGeneration()
+		val evidence = stepCandidate(100L, 100L, sourceSequence = 1L, providerDedupKey = "step-provider-1")
+		val row = subject.admit(evidence).shouldBeInstanceOf<AdmissionResult.Admitted>()
+		database.openHelper.writableDatabase.execSQL(
+			"UPDATE source_event_wal SET payload = zeroblob(length(payload) + 1) WHERE event_id = ?",
+			arrayOf(row.eventId.value),
+		)
+
+		val result = subject.admit(evidence, stepCheckpoint(providerSequenceThrough = 2L))
+			.shouldBeInstanceOf<AdmissionResult.PermanentFailure>()
+		result.code shouldBe AdmissionFailureCode.IDENTITY_COLLISION
+		database.sourceRuntimeStateDao().get(SourceKind.STEPS.stableCode, STEP_OWNER_SCOPE) shouldBe null
+		database.sourceEventWalDao().countAll() shouldBe 1L
+	}
+
+	@Test
 	fun `exact duplicate retry heals a missing sensor checkpoint with the existing ordinal`() = runTest {
 		installStepRegistrationGeneration()
 		val evidence = stepCandidate(
@@ -739,6 +760,116 @@ class RoomDurableSourceIngressTest {
 		database.stepFactRevisionDao().writerAdmission(StepsSessionFactProjectionLane.WRITER_ID,
 			StepsSessionFactProjectionLane.WRITER_VERSION, admitted.admissionOrdinal) shouldBe null
 		database.sourceEventWalDao().countAll() shouldBe 2L
+	}
+
+	@Test
+	fun `direct Steps keeps callback order separate from WAL sequence and projects each delta once`() = runTest {
+		val authorization = installFinalStepsAssemblyFixture()
+		val token = StepsCounterDomainToken.opaque("sha256:${"e".repeat(64)}")
+		val admissions = (0L..1L).map { index ->
+			val template = assembledStepCandidate(authorization, token, index)
+			val evidence = template.copy(sourceSequence = 0L, payload = template.payload.copy(
+				firstProviderSequence = 1L, lastProviderSequence = index + 1L,
+			))
+			val checkpoint = stepCheckpoint(index + 1L, allocateStepSequenceAtMs = 100L + index)
+			val admission = subject.admit(evidence, checkpoint).shouldBeInstanceOf<AdmissionResult.Admitted>()
+			subject.admit(evidence, checkpoint).shouldBeInstanceOf<AdmissionResult.Duplicate>()
+				.existingAdmissionOrdinal shouldBe admission.admissionOrdinal
+			database.sourceEventWalDao().getByAdmissionOrdinal(admission.admissionOrdinal)?.sourceSequence shouldBe index
+			admission.admissionOrdinal
+		}
+		val writer = StepsSessionFactProjectionLane(database, subject)
+		writer.drainCanonicalThrough(admissions.last()) shouldBe StepsSessionFactDrainResult.Complete(
+			admissions.last(), factsInserted = 2, eventsValidated = 2)
+		writer.drainCanonicalThrough(admissions.last()) shouldBe StepsSessionFactDrainResult.Complete(
+			admissions.last(), factsInserted = 0, eventsValidated = 0)
+		admissions.map { ordinal ->
+			requireNotNull(database.stepFactRevisionDao().writerAdmission(StepsSessionFactProjectionLane.WRITER_ID,
+				StepsSessionFactProjectionLane.WRITER_VERSION, ordinal)).effectiveStepCount
+		} shouldBe listOf(0L, 3L)
+		database.sourceRegistrationStateDao().get(SourceKind.STEPS.stableCode, STEP_OWNER_SCOPE)?.nextSequence shouldBe 2L
+
+		val row = SourceSessionCompletenessEntity(
+			logicalTrackingId = TEST_SESSION_ID, serviceRunId = TEST_RUN_ID, sourceKind = SourceKind.STEPS.stableCode,
+			sourceInstanceId = "step-instance", registrationGeneration = 1L,
+			lastAdmissionOrdinal = admissions.last(), lastSourceSequence = 2L,
+			appDrainComplete = true, providerCoverage = "CALLBACKS_ENTERED_BEFORE_BARRIER",
+			stopStatus = "COMPLETE", unresolvedSequenceStart = null, unresolvedSequenceEnd = null,
+			updatedAtMs = 102L,
+		)
+		val retirement = StepsCountDomainRetirementEvidence("NOT_REQUESTED", "REMOVED")
+		val store = StepsCountDomainStore(database)
+		database.sourceSessionDao().saveCompleteness(row)
+		store.recordSessionCompleteness(row, retirement) shouldBe StepsCountDomainWriteResult.INSERTED
+		StepsCountDomainStore(database).recordSessionCompleteness(row, retirement) shouldBe
+			StepsCountDomainWriteResult.EXACT_REPLAY
+		store.authenticateTerminalProductDisposition(TEST_SESSION_ID, TEST_RUN_ID, listOf(row)) shouldBe
+			StepsTerminalProductAuthentication.Materializable
+	}
+
+	@Test
+	fun `direct Steps allocates inside the checkpoint transaction and replays after lost acknowledgement`() = runTest {
+		installStepRegistrationGeneration()
+		val dao = database.sourceRegistrationStateDao()
+		val kind = SourceKind.STEPS.stableCode
+		val registration = requireNotNull(dao.get(kind, STEP_OWNER_SCOPE))
+		dao.replace(registration.copy(nextSequence = 37L))
+		val evidence = stepCandidate(100L, 100L, providerDedupKey = "direct-step-1")
+		val checkpoint = stepCheckpoint(2L, allocateStepSequenceAtMs = 321L)
+		database.openHelper.writableDatabase.execSQL(
+			"CREATE TRIGGER fail_direct_step BEFORE INSERT ON source_runtime_state " +
+				"BEGIN SELECT RAISE(ABORT, 'direct step fault'); END",
+		)
+		shouldThrow<SQLiteConstraintException> { subject.admit(evidence, checkpoint) }
+		dao.get(kind, STEP_OWNER_SCOPE)?.nextSequence shouldBe 37L
+		database.sourceEventWalDao().countAll() shouldBe 0L
+		database.sourceRuntimeStateDao().get(kind, STEP_OWNER_SCOPE) shouldBe null
+		database.sourceEvidenceStateDao().get()?.revision shouldBe 0L
+		database.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_direct_step")
+
+		val first = subject.admit(evidence, checkpoint).shouldBeInstanceOf<AdmissionResult.Admitted>()
+		database.sourceEventWalDao().getByAdmissionOrdinal(first.admissionOrdinal)?.sourceSequence shouldBe 37L
+		dao.get(kind, STEP_OWNER_SCOPE)?.updatedAtMs shouldBe 321L
+		val next = stepCandidate(100L, 101L, providerDedupKey = "direct-step-2", lastProviderSequence = 3L)
+		val second = subject.admit(next, stepCheckpoint(3L, allocateStepSequenceAtMs = 322L))
+			.shouldBeInstanceOf<AdmissionResult.Admitted>()
+		database.sourceEventWalDao().getByAdmissionOrdinal(second.admissionOrdinal)?.sourceSequence shouldBe 38L
+		val reopened = RoomDurableSourceIngress(database, lifecycle, DefaultSourcePayloadCodec(),
+			TEST_EXECUTABLE_LANE_CATALOG, Provider { startupGate })
+		reopened.admit(evidence, checkpoint).shouldBeInstanceOf<AdmissionResult.Duplicate>()
+			.existingAdmissionOrdinal shouldBe first.admissionOrdinal
+		dao.get(kind, STEP_OWNER_SCOPE)?.nextSequence shouldBe 39L
+		dao.get(kind, STEP_OWNER_SCOPE)?.updatedAtMs shouldBe 322L
+		database.sourceEventWalDao().countAll() shouldBe 2L
+		database.sourceRuntimeStateDao().get(kind, STEP_OWNER_SCOPE)?.lastAdmissionOrdinal shouldBe second.admissionOrdinal
+		database.sourceEvidenceStateDao().get()?.revision shouldBe 2L
+	}
+
+	@Test
+	fun `direct Steps rejects ambiguous identity stale owner and exhausted sequence without writes`() = runTest {
+		installStepRegistrationGeneration()
+		val kind = SourceKind.STEPS.stableCode
+		val dao = database.sourceRegistrationStateDao()
+		val original = requireNotNull(dao.get(kind, STEP_OWNER_SCOPE))
+		val checkpoint = stepCheckpoint(2L, allocateStepSequenceAtMs = 321L)
+		val evidence = stepCandidate(100L, 100L, providerDedupKey = "direct-step")
+		val stale = AdmissionResult.PermanentFailure(AdmissionFailureCode.STALE_REGISTRATION_GENERATION)
+		subject.admit(evidence.copy(providerDedupKey = null), checkpoint) shouldBe stale
+		subject.admit(evidence.copy(sourceSequence = 1L), checkpoint) shouldBe stale
+		dao.replace(original.copy(registrationGeneration = 2L))
+		subject.admit(evidence, checkpoint) shouldBe stale
+		dao.get(kind, STEP_OWNER_SCOPE)?.nextSequence shouldBe 0L
+		dao.replace(original.copy(collectedDataEpoch = original.collectedDataEpoch + 1L))
+		subject.admit(evidence, checkpoint) shouldBe
+			AdmissionResult.PermanentFailure(AdmissionFailureCode.STALE_COLLECTED_DATA_EPOCH)
+		dao.get(kind, STEP_OWNER_SCOPE)?.nextSequence shouldBe 0L
+		dao.replace(original.copy(nextSequence = Long.MAX_VALUE))
+		subject.admit(evidence, checkpoint) shouldBe
+			AdmissionResult.PermanentFailure(AdmissionFailureCode.IDENTITY_COLLISION)
+		dao.get(kind, STEP_OWNER_SCOPE)?.nextSequence shouldBe Long.MAX_VALUE
+		database.sourceEventWalDao().countAll() shouldBe 0L
+		database.sourceRuntimeStateDao().get(kind, STEP_OWNER_SCOPE) shouldBe null
+		database.sourceEvidenceStateDao().get()?.revision shouldBe 0L
 	}
 
 	@Test
@@ -2905,6 +3036,7 @@ class RoomDurableSourceIngressTest {
 		providerSequenceThrough: Long,
 		componentByte: Byte = 2,
 		updatedAtMs: Long = 100L,
+		allocateStepSequenceAtMs: Long? = null,
 	) = SensorAdmissionCheckpoint(
 		source = SourceKind.STEPS,
 		ownerScope = STEP_OWNER_SCOPE,
@@ -2920,6 +3052,7 @@ class RoomDurableSourceIngressTest {
 		componentStateVersion = 1,
 		componentPayload = byteArrayOf(componentByte),
 		updatedAtMs = updatedAtMs,
+		allocateStepSequenceAtMs = allocateStepSequenceAtMs,
 	)
 
 	private fun sessionCandidate(

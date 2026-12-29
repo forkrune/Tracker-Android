@@ -1276,6 +1276,48 @@ class PersistenceProcessorTest {
 		}
 
 		@Test
+		fun `restored pending evidence is preserved without reviving its writer`() = runTest {
+			val state = mockk<SourceEvidenceStateDao>()
+			coEvery { state.get() } returns SourceEvidenceState(
+				collectedDataEpoch = 8L, restoredDataEpochs = "2,4", retainedFromMs = 5_000L,
+			)
+			val saved = DurableSignalBuffer.PeekedSignal(1L, signalWithPressure(5_000L)).copy(capturedEpoch = 4L)
+			val expired = DurableSignalBuffer.PeekedSignal(2L, signalWithPressure(4_999L)).copy(capturedEpoch = 2L)
+			val unrelated = DurableSignalBuffer.PeekedSignal(3L, signalWithPressure(6_001L)).copy(capturedEpoch = 7L)
+			coEvery { durableBuffer.claimBatch(any()) } returnsMany listOf(
+				claimedBatch(listOf(saved, expired, unrelated)), null,
+			)
+			coEvery { pendingSignalClaimDao.insertQuarantine(any()) } returns 1L
+
+			lifecycleAwareProcessor(state).onStart(ProcessorContext(startTimestamp = EpochMs(0L)))
+
+			val record = slot<com.adsamcik.tracker.shared.base.database.data.QuarantinedSignalEntity>()
+			coVerify(exactly = 1) { pendingSignalClaimDao.insertQuarantine(capture(record)) }
+			record.captured.sourcePendingId shouldBe saved.id
+			record.captured.signalJson shouldBe saved.signalJson
+			record.captured.payloadChecksum shouldBe saved.payloadChecksum
+			record.captured.failureReason shouldBe "RESTORED_PENDING_SIGNAL"
+			record.captured.failureDetail?.startsWith("epoch=4 ") shouldBe true
+			coVerify(exactly = 1) { pendingSignalClaimDao.deleteClaimedByIds(listOf(1L, 2L, 3L), "test-claim") }
+			coVerify(exactly = 0) { pressureDao.insert(any<Collection<PressureSample>>()) }
+		}
+
+		@Test
+		fun `conflicting quarantine cannot acknowledge a restored pending row`() = runTest {
+			val state = mockk<SourceEvidenceStateDao>()
+			coEvery { state.get() } returns SourceEvidenceState(collectedDataEpoch = 8L, restoredDataEpochs = "4")
+			val saved = DurableSignalBuffer.PeekedSignal(1L, signalWithPressure()).copy(capturedEpoch = 4L)
+			coEvery { durableBuffer.claimBatch(any()) } returnsMany listOf(claimedBatch(listOf(saved)), null)
+			coEvery { pendingSignalClaimDao.insertQuarantine(any()) } returns -1L
+
+			lifecycleAwareProcessor(state).onStart(ProcessorContext(startTimestamp = EpochMs(0L)))
+
+			coVerify(exactly = 1) { durableBuffer.releaseClaim("test-claim") }
+			coVerify(exactly = 0) { pendingSignalClaimDao.deleteClaimedByIds(any(), any()) }
+			coVerify(exactly = 0) { pressureDao.insert(any<Collection<PressureSample>>()) }
+		}
+
+		@Test
 		fun `recovery discards stale WAL before publishing current entries`() = runTest {
 			val lifecycleStateDao = mockk<SourceEvidenceStateDao>(relaxed = true)
 			coEvery { lifecycleStateDao.get() } returns SourceEvidenceState(
