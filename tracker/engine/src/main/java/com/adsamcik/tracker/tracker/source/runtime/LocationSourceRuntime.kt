@@ -160,9 +160,11 @@ class LocationSourceRuntime @Inject internal constructor(
 			stopUiOnlyLocked()
 			return false
 		}
-		if (uiOnlyAccepting && uiOnlyBackend === backend &&
-			uiOnlyPlan?.physicalConfigurationFingerprint() ==
-				effective.physicalConfigurationFingerprint()) return true
+		val sameRequest = uiOnlyBackend === backend &&
+			uiOnlyPlan?.physicalConfigurationFingerprint() == effective.physicalConfigurationFingerprint()
+		if (sameRequest && synchronized(callbackLock) { uiOnlyAccepting }) {
+			return true
+		}
 		if (!stopUiOnlyLocked() || !reconcilePendingRetirementLocked()) return false
 		return startUiOnlyLocked(backend, effective)
 	}
@@ -233,14 +235,25 @@ class LocationSourceRuntime @Inject internal constructor(
 	}
 
 	private fun onUiOnlyBatch(token: LocationCallbackToken, locations: List<Location>) {
-		if (!hasCurrentLocationPermission()) {
-			uiEvents.tryEmit(UiLocationEvent.Unavailable)
-			applicationScope.launch { stopUiOnly() }
-			return
-		}
+		val allowed = hasCurrentLocationPermission()
 		synchronized(callbackLock) {
 			if (!uiOnlyAccepting || uiOnlyToken !== token) return
-			locations.forEach { location -> uiEvents.tryEmit(UiLocationEvent.Fix(Location(location))) }
+			if (allowed) {
+				locations.forEach { location -> uiEvents.tryEmit(UiLocationEvent.Fix(Location(location))) }
+			} else {
+				uiOnlyAccepting = false
+				uiEvents.tryEmit(UiLocationEvent.Unavailable)
+			}
+		}
+		if (!allowed) {
+			applicationScope.launch {
+				lifecycleMutex.withLock {
+					// The denied registration may have been replaced while cleanup was queued.
+					if (synchronized(callbackLock) { uiOnlyToken === token }) {
+						stopUiOnlyLocked()
+					}
+				}
+			}
 		}
 	}
 

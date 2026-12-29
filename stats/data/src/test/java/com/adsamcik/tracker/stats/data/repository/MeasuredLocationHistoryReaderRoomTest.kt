@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import com.adsamcik.tracker.shared.base.database.AppDatabase
 import com.adsamcik.tracker.shared.base.database.data.LocationFileIdentityEntity
+import com.adsamcik.tracker.shared.base.database.data.LocationPointCorrection
 import com.adsamcik.tracker.shared.base.database.data.LocationSample
 import com.adsamcik.tracker.shared.base.database.data.SampleQuality
 import com.adsamcik.tracker.stats.api.repository.HistoryBrowseMode
@@ -130,6 +131,37 @@ class MeasuredLocationHistoryReaderRoomTest {
 		try { database.withTransaction { reader.qualify(reader.candidates(range, null), range) } }
 		catch (failure: CancellationException) { observed = failure }
 		requireNotNull(observed).message shouldBe cancelled.message
+	}
+
+	@Test fun `a filtered page falls through rejected recent times and keeps a moved correction`() = runTest {
+		val older = point(200L)
+		database.locationFileIdentityDao().insertIfAbsent(LocationFileIdentityEntity("old", older, true, "unknown"))
+		val moved = point(100L)
+		val original = database.locationSampleDao().byIds(listOf(moved)).single()
+		val epoch = requireNotNull(database.sourceEvidenceStateDao().get()).collectedDataEpoch
+		database.locationPointCorrectionDao().replace(
+			LocationPointCorrection.from(moved, epoch, 1L, original.copy(timeMs = 5_000L)))
+		database.withTransaction { repeat(2_000) { point(1_000L + it) } }
+		val imported = range(200L, 5_001L).copy(origins = setOf(HistoryOrigin.IMPORTED))
+		val first = reader.candidates(imported, null)
+		first.map { it.rowId } shouldBe listOf(moved, older)
+		first.map { it.startTimeMs } shouldBe listOf(5_000L, 200L)
+		reader.candidates(imported, measuredHistoryPosition(first.first())).map { it.rowId } shouldBe listOf(older)
+		reader.candidates(imported.copy(toExclusiveMs = 5_000L), null).map { it.rowId } shouldBe listOf(older)
+	}
+
+	@Test fun `a physical probe never cuts a timestamp tie or wraps the maximum cursor`() = runTest {
+		val earlier = point(1_000L)
+		val ties = database.withTransaction { List(250) { point(2_000L) } }
+		val all = range(0L, Long.MAX_VALUE)
+		val first = reader.candidates(all, HistoryPosition(Long.MAX_VALUE, "legacy:location", "cursor"))
+		first.map { it.rowId } shouldBe ties.take(101)
+		val second = reader.candidates(all, measuredHistoryPosition(first[99]))
+		second.map { it.rowId } shouldBe ties.drop(100).take(101)
+		val last = reader.candidates(all, measuredHistoryPosition(second[99]))
+		last.map { it.rowId } shouldBe ties.drop(200) + earlier
+		reader.candidates(all, HistoryPosition(2_000L, "local:wifi", "cursor")).map { it.rowId } shouldBe listOf(earlier)
+		reader.candidates(range(2_001L, 3_000L), null) shouldBe emptyList()
 	}
 
 	private fun range(from: Long, to: Long) = HistoryRange(from, to, "UTC",

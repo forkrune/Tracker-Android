@@ -719,6 +719,86 @@ class LocationSourceRuntimeTest {
 	}
 
 	@Test
+	fun `denied retired UI callback leaves the replacement fix and provider intact`() = runTest {
+		var allowed = true
+		val fixture = locationRuntimeFixture(backgroundScope, readDeviceState = {
+			locationState(coarsePermission = allowed, finePermission = allowed)
+		})
+		val runtime = fixture.runtime
+		val fixes = listOf(location(50.0, SystemClock.elapsedRealtimeNanos()))
+		assertTrue(runtime.applyUiOnly(fixture.plan))
+		val retired = fixture.providerCallback()
+		assertTrue(runtime.stopUiOnly())
+		assertTrue(runtime.applyUiOnly(fixture.plan))
+		fixture.providerCallback()(fixes)
+		assertIs<UiLocationEvent.Fix>(runtime.uiLocationEvents.replayCache.single())
+
+		allowed = false
+		retired(fixes)
+		assertIs<UiLocationEvent.Fix>(runtime.uiLocationEvents.replayCache.single())
+		allowed = true
+		runCurrent()
+
+		assertTrue(runtime.uiProviderAvailable())
+		coVerify(exactly = 1) { fixture.fusedBackend.stop() }
+		assertTrue(runtime.stopUiOnly())
+	}
+
+	@Test
+	fun `queued cleanup cannot stop an identical reacquisition after permission returns`() = runTest {
+		var allowed = true
+		val fixture = locationRuntimeFixture(backgroundScope, readDeviceState = {
+			locationState(coarsePermission = allowed, finePermission = allowed)
+		})
+		val runtime = fixture.runtime
+		val fixes = listOf(location(50.0, SystemClock.elapsedRealtimeNanos()))
+		assertTrue(runtime.applyUiOnly(fixture.plan))
+		allowed = false
+		fixture.providerCallback()(fixes)
+		assertFalse(runtime.uiProviderAvailable())
+
+		allowed = true
+		assertTrue(runtime.applyUiOnly(fixture.plan))
+		coVerify(exactly = 2) { fixture.fusedBackend.start(any(), any()) }
+		fixture.providerCallback()(fixes)
+		assertIs<UiLocationEvent.Fix>(runtime.uiLocationEvents.replayCache.single())
+		runCurrent()
+
+		assertTrue(runtime.uiProviderAvailable())
+		coVerify(exactly = 1) { fixture.fusedBackend.stop() }
+		assertTrue(runtime.stopUiOnly())
+	}
+
+	@Test
+	fun `duplicate UI denial publishes once and late fixes stay fenced`() = runTest {
+		var allowed = true
+		val fixture = locationRuntimeFixture(backgroundScope, readDeviceState = {
+			locationState(coarsePermission = allowed, finePermission = allowed)
+		})
+		val runtime = fixture.runtime
+		val received = mutableListOf<UiLocationEvent>()
+		val collector = backgroundScope.launch { runtime.uiLocationEvents.collect { received += it } }
+		runCurrent()
+		assertTrue(runtime.applyUiOnly(fixture.plan))
+		val callback = fixture.providerCallback()
+		val fixes = listOf(location(50.0, SystemClock.elapsedRealtimeNanos()))
+
+		allowed = false
+		repeat(2) { callback(fixes) }
+		allowed = true
+		callback(fixes)
+		runCurrent()
+		callback(fixes)
+		runCurrent()
+
+		assertEquals(listOf(UiLocationEvent.Unavailable), received)
+		assertFalse(runtime.uiProviderAvailable())
+		coVerify(exactly = 1) { fixture.fusedBackend.stop() }
+		assertTrue(fixture.sink.deliveries.isEmpty())
+		collector.cancel()
+	}
+
+	@Test
 	fun `UI-only removal failure fences a replacement provider`() = runTest {
 		val fixture = locationRuntimeFixture(backgroundScope)
 		assertTrue(fixture.runtime.applyUiOnly(fixture.plan))
