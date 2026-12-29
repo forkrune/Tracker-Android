@@ -13098,13 +13098,29 @@ class AuthoritativeSessionCoordinatorTest {
 		val payload = StepCounterWindowPayload(
 			bootClockDomainId = "boot-1",
 			firstCumulativeCount = 10L,
-			lastCumulativeCount = if (baseline) 10L else 14L,
-			deltaCount = if (baseline) 0L else 4L,
+			lastCumulativeCount = if (baseline) {
+				10L
+			} else {
+				14L
+			},
+			deltaCount = if (baseline) {
+				0L
+			} else {
+				4L
+			},
 			windowStartElapsedRealtimeNanos = windowStartElapsedNanos,
-			windowEndElapsedRealtimeNanos = if (baseline) windowStartElapsedNanos else windowStartElapsedNanos + 1_000_000L,
+			windowEndElapsedRealtimeNanos = if (baseline) {
+				windowStartElapsedNanos
+			} else {
+				windowStartElapsedNanos + 1_000_000L
+			},
 			firstProviderSequence = firstCallbackSequence,
 			lastProviderSequence = callbackSequence,
-			boundaryKind = if (baseline) StepBoundaryKind.BASELINE else StepBoundaryKind.COVERED,
+			boundaryKind = if (baseline) {
+				StepBoundaryKind.BASELINE
+			} else {
+				StepBoundaryKind.COVERED
+			},
 			counterDomainToken = token,
 			counterEpochGeneration = 1L,
 		)

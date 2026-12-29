@@ -2609,17 +2609,17 @@ private fun SensorAdmissionCheckpoint.matches(candidate: SourceEvidenceCandidate
 		is PressureWindowPayload -> value.lastProviderSequence
 		else -> return false
 	}
-	// A retry must identify its committed event even after the registration pointer advanced.
-	if (allocateStepSequenceAtMs != null && (candidate.providerDedupKey.isNullOrBlank() ||
-			candidate.sourceSequence != 0L)) {
-		return false
-	}
-	return source == candidate.source &&
+	return matchesSequenceAllocation(candidate) &&
+		source == candidate.source &&
 		sourceInstanceId == candidate.sourceInstanceId.value &&
 		clockDomainId == candidate.clockDomainId &&
 		registrationGeneration == candidate.registrationGeneration &&
 		providerSequenceThrough == payloadProviderSequence
 }
+
+// A retry must identify its committed event even after the registration pointer advanced.
+private fun SensorAdmissionCheckpoint.matchesSequenceAllocation(candidate: SourceEvidenceCandidate<*>): Boolean =
+	allocateStepSequenceAtMs == null || (!candidate.providerDedupKey.isNullOrBlank() && candidate.sourceSequence == 0L)
 
 private fun SensorAdmissionCheckpoint.matches(delivery: SourceDeliveryCandidate): Boolean =
 	allocateStepSequenceAtMs == null &&
