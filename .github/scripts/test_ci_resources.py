@@ -180,6 +180,46 @@ class SdkProvisioningTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.directory)
 
+    def platform(self, directory="37.0", property_api=None, xml_api=None, package_api=None):
+        platform = self.directory / "platforms" / f"android-{directory}"
+        if platform.exists():
+            shutil.rmtree(platform)
+        self.environment.unlink(missing_ok=True)
+        self.path.unlink(missing_ok=True)
+        platform.mkdir(parents=True)
+        revision = "1" if directory == "37.1" else "2"
+        extension = {"36": "17", "37.1": "23"}.get(directory, "22")
+        (platform / "android.jar").write_text("fixture")
+        (platform / "source.properties").write_text(
+            f"Pkg.Revision={revision}\nAndroidVersion.ApiLevel={property_api or directory}\n"
+            f"AndroidVersion.ExtensionLevel={extension}\n"
+        )
+        (platform / "package.xml").write_text(
+            '<sdk-repository xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+            f'<localPackage path="platforms;android-{package_api or directory}">'
+            '<type-details xsi:type="sdk:platformDetailsType">'
+            f"<api-level>{xml_api or directory}</api-level><codename/>"
+            f"<extension-level>{extension}</extension-level><base-extension>true</base-extension>"
+            f"</type-details><revision><major>{revision}</major></revision>"
+            "</localPackage></sdk-repository>"
+        )
+        return platform
+
+    def tools(self):
+        for path in [
+            "platform-tools/adb", "cmdline-tools/20.0/bin/sdkmanager",
+            "licenses/android-sdk-license", "ndk/28.2.13676358/source.properties",
+        ]:
+            fixture = self.directory / path
+            fixture.parent.mkdir(parents=True, exist_ok=True)
+            fixture.write_text("fixture")
+
+    def sdk(self, api="37"):
+        with patch.dict(os.environ, {
+            "GITHUB_ENV": str(self.environment), "GITHUB_PATH": str(self.path),
+        }), patch("sys.stdout", new_callable=io.StringIO):
+            resources.android_sdk(api, ndk="28.2.13676358", root=self.directory)
+
     def test_missing_sdk_fails_without_installing_or_exporting(self):
         with self.assertRaisesRegex(RuntimeError, "provision the read-only SDK"):
             resources.android_sdk("36", "35.0.0", root=self.directory)
@@ -187,8 +227,8 @@ class SdkProvisioningTest(unittest.TestCase):
         self.assertEqual(list(self.directory.iterdir()), [])
 
     def test_preinstalled_sdk_exports_paths_without_modifying_packages(self):
+        self.platform("37")
         for path in [
-            "platforms/android-37/android.jar",
             "platform-tools/adb",
             "cmdline-tools/20.0/bin/sdkmanager",
             "licenses/android-sdk-license",
@@ -205,6 +245,108 @@ class SdkProvisioningTest(unittest.TestCase):
         self.assertIn(f"ANDROID_HOME={self.directory}", self.environment.read_text())
         self.assertIn("cmdline-tools/20.0/bin", self.path.read_text())
         self.assertEqual((self.directory / "platforms/android-37/android.jar").read_text(), "fixture")
+
+    def test_canonical_stable_minor_zero_is_accepted_without_sdk_writes(self):
+        self.tools()
+        self.platform()
+        files = {path: path.read_bytes() for path in self.directory.rglob("*") if path.is_file()}
+        modes = {path: path.stat().st_mode for path in files}
+        try:
+            for path in files:
+                path.chmod(0o444)
+            self.sdk()
+            self.assertIn(f"ANDROID_HOME={self.directory}", self.environment.read_text())
+            self.assertEqual(files, {path: path.read_bytes() for path in files})
+            self.assertFalse((self.directory / "platforms/android-37").exists())
+            self.assertEqual(
+                set(files),
+                {path for path in self.directory.rglob("*")
+                 if path.is_file() and path not in (self.environment, self.path)},
+            )
+        finally:
+            for path, mode in modes.items():
+                path.chmod(mode)
+
+    def test_legacy_bare_platform_requires_matching_stable_metadata(self):
+        self.tools()
+        for api in ("36", "37"):
+            platform = self.platform(api)
+            self.sdk(api)
+            (platform / "source.properties").write_text(
+                "Pkg.Revision=2\nAndroidVersion.ApiLevel=38\nAndroidVersion.ExtensionLevel=22\n"
+            )
+            self.environment.unlink()
+            self.path.unlink()
+            with self.assertRaises(RuntimeError):
+                self.sdk(api)
+            self.assertFalse(self.environment.exists())
+
+    def test_canonical_platform_rejects_wrong_api_minor_or_package_identity(self):
+        self.tools()
+        for properties, xml, package in (
+            ("38.0", "37.0", "37.0"),
+            ("37.0", "38.0", "37.0"),
+            ("37.1", "37.1", "37.0"),
+            ("37.0", "37.1", "37.0"),
+            ("37.0", "37.0", "37.1"),
+        ):
+            with self.subTest(properties=properties, xml=xml, package=package):
+                platform = self.platform(property_api=properties, xml_api=xml, package_api=package)
+                with self.assertRaises(RuntimeError):
+                    self.sdk()
+                self.assertFalse(self.environment.exists())
+                shutil.rmtree(platform)
+        self.platform("37.1")
+        with self.assertRaises(RuntimeError):
+            self.sdk()
+        self.assertFalse(self.environment.exists())
+
+    def test_missing_inconsistent_or_preview_metadata_is_rejected(self):
+        self.tools()
+        for tamper in (
+            "missing-jar", "missing-properties", "missing-xml", "malformed-xml", "duplicate-properties",
+            "duplicate-api", "revision", "preview", "codename", "extension", "base-extension",
+            "package-type",
+        ):
+            with self.subTest(tamper=tamper):
+                platform = self.platform("37")
+                properties = platform / "source.properties"
+                package = platform / "package.xml"
+                text = package.read_text()
+                if tamper == "missing-jar":
+                    (platform / "android.jar").unlink()
+                elif tamper == "missing-properties":
+                    properties.unlink()
+                elif tamper == "missing-xml":
+                    package.unlink()
+                elif tamper == "malformed-xml":
+                    package.write_text("<not-xml")
+                elif tamper == "duplicate-properties":
+                    properties.write_text(properties.read_text() + "AndroidVersion.ApiLevel=37\n")
+                else:
+                    changes = {
+                        "duplicate-api": ("<api-level>37</api-level>", "<api-level>37</api-level>" * 2),
+                        "revision": ("<major>2</major>", "<major>3</major>"),
+                        "preview": ("</revision>", "<preview>1</preview></revision>"),
+                        "codename": ("<codename/>", "<codename>Preview</codename>"),
+                        "extension": ("<extension-level>22", "<extension-level>23"),
+                        "base-extension": ("<base-extension>true", "<base-extension>false"),
+                        "package-type": ("sdk:platformDetailsType", "sdk:otherDetailsType"),
+                    }
+                    before, after = changes[tamper]
+                    package.write_text(text.replace(before, after))
+                with self.assertRaises(RuntimeError):
+                    self.sdk()
+                self.assertFalse(self.environment.exists())
+                shutil.rmtree(platform)
+
+    def test_invalid_legacy_platform_cannot_hide_behind_valid_canonical_platform(self):
+        self.tools()
+        self.platform("37", property_api="37.1")
+        self.platform()
+        with self.assertRaises(RuntimeError):
+            self.sdk()
+        self.assertFalse(self.environment.exists())
 
 
 class MemoryPrivacyTest(unittest.TestCase):
