@@ -4,11 +4,13 @@
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
 import time
 import uuid
+import xml.etree.ElementTree as ET
 
 
 LOCK = "/run/lock/github-actions-build/build.lock"
@@ -97,9 +99,92 @@ def memory(proc=Path("/proc"), cgroup_root=Path("/sys/fs/cgroup")):
         print(f"{label}: {'; '.join(lines)}", flush=True)
 
 
+def sdk_platform(api, root):
+    if not re.fullmatch(r"[1-9][0-9]*", api):
+        raise RuntimeError("SDK check requires an integer API with default minor 0")
+    candidates = [root / "platforms" / f"android-{api}",
+                  root / "platforms" / f"android-{api}.0"]
+    platform = next((path for path in candidates if path.exists()), None)
+    if platform is None or not (platform / "android.jar").is_file():
+        raise RuntimeError(f"Host must provision the read-only SDK first: stable API {api}/minor 0")
+    error = RuntimeError(f"SDK platform metadata must match stable API {api}/minor 0")
+
+    def one(parent, name, required=True):
+        children = [child for child in parent if child.tag.rsplit("}", 1)[-1] == name]
+        if len(children) != 1:
+            if not children and not required:
+                return None
+            raise error
+        return children[0]
+
+    def text(element):
+        return "" if element is None else (element.text or "").strip()
+
+    def version(value):
+        match = re.fullmatch(r"([1-9][0-9]*)(?:\.([0-9]+))?", value)
+        if not match:
+            raise error
+        return int(match[1]), int(match[2] or "0")
+
+    try:
+        properties = {}
+        for line in (platform / "source.properties").read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith(("#", "!")):
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            if key in properties:
+                raise error
+            properties[key] = value.strip()
+        xml = (platform / "package.xml").read_text()
+        if "<!DOCTYPE" in xml or "<!ENTITY" in xml:
+            raise error
+        package_root = ET.fromstring(xml)
+        packages = [node for node in package_root.iter()
+                    if node.tag.rsplit("}", 1)[-1] == "localPackage"]
+        if len(packages) != 1:
+            raise error
+        package = packages[0]
+        if (package.get("path") != f"platforms;{platform.name}" or
+                package.get("obsolete", "false") != "false"):
+            raise error
+        details = one(package, "type-details")
+        kind = details.get("{http://www.w3.org/2001/XMLSchema-instance}type", "").split(":")[-1]
+        if (kind != "platformDetailsType" or
+                version(properties["AndroidVersion.ApiLevel"]) != (int(api), 0) or
+                version(text(one(details, "api-level"))) != (int(api), 0) or
+                text(one(details, "codename", False))):
+            raise error
+        extension = properties["AndroidVersion.ExtensionLevel"]
+        if (not extension.isdecimal() or
+                text(one(details, "extension-level")) != extension or
+                text(one(details, "base-extension", False)) not in ("", "true")):
+            raise error
+        channel = one(package, "channelRef", False)
+        if channel is not None and channel.get("ref") != "channel-0":
+            raise error
+        revision = one(package, "revision")
+        if text(one(revision, "preview", False)) not in ("", "0"):
+            raise error
+        declared = properties["Pkg.Revision"]
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", declared):
+            raise error
+        property_revision = [int(part) for part in declared.split(".")]
+        property_revision += [0] * (3 - len(property_revision))
+        xml_revision = [text(one(revision, name, name == "major")) or "0"
+                        for name in ("major", "minor", "micro")]
+        if (not all(part.isdecimal() for part in xml_revision) or
+                property_revision != [int(part) for part in xml_revision]):
+            raise error
+    except (OSError, ValueError, KeyError, ET.ParseError):
+        raise error from None
+    return platform
+
+
 def android_sdk(api, build_tools="", ndk="", root=Path("/opt/android-sdk")):
+    sdk_platform(api, root)
     required = [
-        root / "platforms" / f"android-{api}" / "android.jar",
         root / "platform-tools" / "adb",
         root / "cmdline-tools" / "20.0" / "bin" / "sdkmanager",
         root / "licenses" / "android-sdk-license",

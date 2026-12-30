@@ -23,6 +23,16 @@ SARIF uploads and artifact policies are unchanged.
   Gradle cannot auto-install into this SDK. Self-hosted jobs validate SDK
   presence rather than invoking setup-android, which writes `repositories.cfg`
   even when tools already exist. Hosted jobs retain their existing setup.
+  An integer API check means minor **0**: it accepts the legacy `android-37`
+  directory or the canonical `android-37.0`, never `android-37.1`/`37.2`.
+  Before exporting the SDK, the helper requires `android.jar` and matching
+  `source.properties` / `package.xml` API, canonical package identity, extension
+  and revision metadata. Empty/absent XML codename denotes stable; preview or
+  inconsistent metadata fails closed. Dotted `AndroidVersion.ApiLevel` and XML
+  `api-level` values are parsed as major/minor, not truncated. No alias, copy,
+  SDK installation or metadata mutation is performed. This preflight is not
+  an executed AGP platform-resolution or compile check; the actual canary is
+  still required.
 - `main`: JDK **17**, wrapper **8.14.2**, compile SDK **36**. `dev/v10`: JDK
   **21**, Java toolchain **17**, wrapper **9.6.1**, compile SDK **37**. Existing
   action pins, wrapper SHA validation and dependency verification stay intact.
@@ -102,3 +112,8 @@ Version evidence reviewed 2026-12-28:
   command-line tools mapping and SDK write behavior.
 - [Codacy v4.4.7](https://github.com/codacy/codacy-analysis-cli-action/blob/562ee3e92b8e92df8b67e0a5ff8aa8e261919c08/action.yml):
   CLI 7.9.25; `run-docker-tools` defaults to true.
+- [SDK repository metadata](https://dl.google.com/android/repository/repository2-3.xml):
+  stable canonical `platforms;android-37.0`, dotted API `37.0`, empty codename.
+  [AGP 9.3 compatibility](https://developer.android.com/build/releases/agp-9-3-0-release-notes)
+  documents API 37 and default build-tools 36.0.0, not proof of an executed
+  platform mapping on this runner.
