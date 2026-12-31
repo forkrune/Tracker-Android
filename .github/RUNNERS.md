@@ -48,7 +48,7 @@ The host remains **16 GiB / shared 12 GiB / idle 45 minutes / Standard SSD**;
 existing unrelated service allocations are unchanged.
 Tracker's proposed **10 GiB** service limit is **not proven fit**:
 the existing engine-test heap is **6 GiB**, deliberately retained, in addition
-to the **5 GiB** Gradle heap and native/runtime overhead. Each Gradle invocation
+to the **2 GiB CI-trial** Gradle heap and native/runtime overhead. Each Gradle invocation
 and final diagnostic prints host available memory plus the actual service and
 ancestor cgroup limits, current/peak memory and OOM events. Cgroups use numbered
 levels in logs, never service names or host-specific paths. Peaks cover the
@@ -57,11 +57,19 @@ engine tests, release validation and both CodeQL languages with measured
 headroom before broad activation. No push, dispatch or merge is implied by
 these prepared changes.
 
+The previous 5 GiB Gradle CI setting reached about 8.28 GiB process RSS and
+triggered the 10 GiB service's kernel OOM handling. This authorizes one measured
+2 GiB CI-only heap trial, not a fit claim or a cap increase. Application Gradle
+files and the 6 GiB engine-test heap stay unchanged. Require fresh continuous
+Root-owned memory coverage and all mandatory gates before accepting the trial.
+
 ## Serialization and bounds
 
 `.github/scripts/ci_resources.py gradle ...` preserves every task/argument and
 appends `--no-daemon --no-parallel --max-workers=1
--Dorg.gradle.jvmargs=-Xmx5g -Pkotlin.compiler.execution.strategy=in-process`.
+-Dorg.gradle.jvmargs=-Xmx2g -Pkotlin.compiler.execution.strategy=in-process`.
+The trailing CI override applies to every custom Gradle command, including the
+lease-held CodeQL manual build; CodeQL's own 5120 MB/one-thread limits are unchanged.
 Self-hosted Gradle commands and the CodeQL lease use one shared
 `LOCK_WAIT_SECONDS` admission default of **10800 s (3 hours)** so a healthy
 70–90 minute fleet build does not exhaust a 20-minute wait. Hosted Gradle commands

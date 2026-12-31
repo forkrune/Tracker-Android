@@ -701,11 +701,12 @@ class GradleRoutingTest(unittest.TestCase):
         with patch.dict(os.environ, {"RUNNER_ENVIRONMENT": "github-hosted"}), \
                 patch.object(resources, "memory"), patch.object(resources.subprocess, "run") as run:
             run.return_value.returncode = 9
-            self.assertEqual(resources.gradle(["ciCheck", "--continue"]), 9)
+            self.assertEqual(resources.gradle(["ciCheck", "--continue", "-Dorg.gradle.jvmargs=-Xmx5g"]), 9)
         command = run.call_args.args[0]
         self.assertEqual(command[:4], ["bash", "./gradlew", "ciCheck", "--continue"])
         self.assertIn("--no-parallel", command)
-        self.assertIn("-Dorg.gradle.jvmargs=-Xmx5g", command)
+        heaps = [value for value in command if value.startswith("-Dorg.gradle.jvmargs=")]
+        self.assertEqual(heaps[-1], "-Dorg.gradle.jvmargs=-Xmx2g")
         self.assertIn("--max-workers=1", command)
         self.assertIn("-Pkotlin.compiler.execution.strategy=in-process", command)
 
@@ -717,6 +718,10 @@ class GradleRoutingTest(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][:5], [
             "flock", "--exclusive", "--timeout", "10800", resources.LOCK,
         ])
+        self.assertEqual(
+            [value for value in run.call_args.args[0] if value.startswith("-Dorg.gradle.jvmargs=")][-1],
+            "-Dorg.gradle.jvmargs=-Xmx2g",
+        )
 
     def test_codeql_build_uses_existing_live_lease_without_nested_lock(self):
         owner = {"pid": 42, "start": "123"}
@@ -726,8 +731,12 @@ class GradleRoutingTest(unittest.TestCase):
                 patch.object(resources, "alive", return_value=True), \
                 patch.object(resources, "worker", return_value=owner), \
                 patch.object(resources, "memory"), patch.object(resources.subprocess, "run") as run:
-            resources.gradle([":app:assembleDebug"])
+            resources.gradle([":app:assembleDebug", "-Dorg.gradle.jvmargs=-Xmx5g"])
         self.assertEqual(run.call_args.args[0][:2], ["bash", "./gradlew"])
+        self.assertEqual(
+            [value for value in run.call_args.args[0] if value.startswith("-Dorg.gradle.jvmargs=")][-1],
+            "-Dorg.gradle.jvmargs=-Xmx2g",
+        )
 
     def test_stale_codeql_lease_fails_instead_of_building_unlocked(self):
         with patch.dict(os.environ, {"RUNNER_ENVIRONMENT": "self-hosted"}), \
