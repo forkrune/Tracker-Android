@@ -92,6 +92,20 @@ class CalendarHeatmapComposeTest {
 			.assertIsDisplayed()
 	}
 
+	@Test
+	fun `summary and canvas exclude days outside the requested weeks`() {
+		val today = LocalDate.now()
+		val data = mapOf(today to 1f, today.minusWeeks(20) to 1f)
+		composeTestRule.setContent {
+			MaterialTheme(colorScheme = lightColorScheme()) {
+				CalendarHeatmap(data = data, weeks = 18)
+			}
+		}
+		val summary = "1 active day in the last 18 weeks"
+		composeTestRule.onNodeWithText(summary).assertIsDisplayed()
+		composeTestRule.onNodeWithContentDescription(summary).assertIsDisplayed()
+	}
+
 	// --- computeHeatmapGrid unit tests ---
 
 	@Test

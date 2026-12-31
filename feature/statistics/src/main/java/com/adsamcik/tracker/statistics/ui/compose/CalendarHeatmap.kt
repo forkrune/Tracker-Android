@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.sp
 import com.adsamcik.tracker.shared.utils.style.compose.AppTheme
 import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.YearMonth
+import java.time.Month
 import java.time.format.TextStyle as JavaTextStyle
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
@@ -83,7 +83,7 @@ fun CalendarHeatmap(
     val emptyStateBackground = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
     val emptyStateColor = MaterialTheme.colorScheme.onSurface
 
-    val today = remember { LocalDate.now() }
+    val today = LocalDate.now()
     val locale = remember { Locale.getDefault() }
 
     // Compute grid bounds: end on current week's Sunday, start `weeks` weeks before
@@ -91,7 +91,9 @@ fun CalendarHeatmap(
         computeHeatmapGrid(today, weeks)
     }
 
-    val activeDays = remember(data) { data.count { it.value > 0f } }
+    // The presenter supplies more history than this card requests. Summarize the
+    // requested weeks even when a narrow layout can draw only the newest columns.
+    val activeDays = remember(data, grid) { grid.activeDayCount(data) }
     val isEmpty = activeDays == 0
     val accessibilityDescription = if (activeDays > 0) {
         "$activeDays active day${if (activeDays != 1) "s" else ""} in the last $weeks weeks"
@@ -224,17 +226,11 @@ fun CalendarHeatmap(
                 var lastMonth = -1
                 var lastLabelEndX = Float.NEGATIVE_INFINITY
                 visibleWeeks.forEachIndexed { weekIdx, week ->
-                    val dominantMonth = week
-                        .groupingBy { it.monthValue }
-                        .eachCount()
-                        .maxByOrNull { it.value }
-                        ?.key ?: return@forEachIndexed
+                    val dominantMonth = dominantMonthOfWeek(week)
                     if (dominantMonth == lastMonth) return@forEachIndexed
                     lastMonth = dominantMonth
 
-                    val monthName = YearMonth.of(week.first().year, dominantMonth)
-                        .month
-                        .getDisplayName(JavaTextStyle.SHORT, locale)
+                    val monthName = Month.of(dominantMonth).getDisplayName(JavaTextStyle.SHORT, locale)
                     val result = textMeasurer.measure(monthName, style = monthLabelTextStyle)
                     val x = dayLabelStripPx + weekIdx * cellStride
 
@@ -452,6 +448,15 @@ internal data class HeatmapGrid(
     val startDate: LocalDate,
     val endDate: LocalDate,
 )
+
+internal fun HeatmapGrid.activeDayCount(data: Map<LocalDate, Float>): Int =
+    weeks.sumOf { week -> week.count { date -> (data[date] ?: 0f) > 0f } }
+
+/**
+ * A nonempty week of consecutive dates spans at most two months. Its lower middle
+ * date gives the majority month and favours the earlier one on a partial-week tie.
+ */
+internal fun dominantMonthOfWeek(week: List<LocalDate>): Int = week[week.lastIndex / 2].monthValue
 
 /**
  * Computes the grid of dates for the heatmap.
