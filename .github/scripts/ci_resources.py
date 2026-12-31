@@ -20,7 +20,7 @@ LIMITS = [
     "--no-daemon",
     "--no-parallel",
     "--max-workers=1",
-    "-Dorg.gradle.jvmargs=-Xmx5g",
+    "-Dorg.gradle.jvmargs=-Xmx2g",
     "-Pkotlin.compiler.execution.strategy=in-process",
 ]
 
