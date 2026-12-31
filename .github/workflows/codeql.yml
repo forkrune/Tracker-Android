@@ -96,8 +96,8 @@ jobs:
         shell: bash
         run: |
           python3 .github/scripts/ci_resources.py gradle --version
-          # Compile app and modules for CodeQL extraction without running tests/lint
-          python3 .github/scripts/ci_resources.py gradle :app:assembleDebug -x test -x lint --no-daemon --stacktrace --console=plain
+          # Clean outputs and bypass caches so CodeQL observes compilation.
+          python3 .github/scripts/ci_resources.py gradle clean :app:assembleDebug -x test -x lint --no-build-cache --no-configuration-cache --no-daemon --stacktrace --console=plain
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@7211b7c8077ea37d8641b6271f6a365a22a5fbfa # v4.36.0
