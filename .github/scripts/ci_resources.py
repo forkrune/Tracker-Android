@@ -151,10 +151,14 @@ def sdk_platform(api, root):
             raise error
         details = one(package, "type-details")
         kind = details.get("{http://www.w3.org/2001/XMLSchema-instance}type", "").split(":")[-1]
+        stable_codenames = ("", "REL")
+        source_codenames = [properties.get(key, "") for key in
+                           ("AndroidVersion.CodeName", "AndroidVersion.Codename")]
         if (kind != "platformDetailsType" or
                 version(properties["AndroidVersion.ApiLevel"]) != (int(api), 0) or
                 version(text(one(details, "api-level"))) != (int(api), 0) or
-                text(one(details, "codename", False))):
+                text(one(details, "codename", False)) not in stable_codenames or
+                any(codename not in stable_codenames for codename in source_codenames)):
             raise error
         extension = properties["AndroidVersion.ExtensionLevel"]
         if (not extension.isdecimal() or

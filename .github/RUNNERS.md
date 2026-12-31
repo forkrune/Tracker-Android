@@ -27,8 +27,10 @@ SARIF uploads and artifact policies are unchanged.
   directory or the canonical `android-37.0`, never `android-37.1`/`37.2`.
   Before exporting the SDK, the helper requires `android.jar` and matching
   `source.properties` / `package.xml` API, canonical package identity, extension
-  and revision metadata. Empty/absent XML codename denotes stable; preview or
-  inconsistent metadata fails closed. Dotted `AndroidVersion.ApiLevel` and XML
+  and revision metadata. Absent, empty or `REL` codenames denote stable in both
+  the optional source-properties fields and XML; any preview/unknown value in
+  either source fails closed, even when the other claims stable. Dotted
+  `AndroidVersion.ApiLevel` and XML
   `api-level` values are parsed as major/minor, not truncated. No alias, copy,
   SDK installation or metadata mutation is performed. This preflight is not
   an executed AGP platform-resolution or compile check; the actual canary is
