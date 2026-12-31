@@ -348,6 +348,31 @@ class SdkProvisioningTest(unittest.TestCase):
             self.sdk()
         self.assertFalse(self.environment.exists())
 
+    def test_source_and_xml_codenames_must_both_describe_stable_platform(self):
+        self.tools()
+        for key in ("AndroidVersion.CodeName", "AndroidVersion.Codename"):
+            for value in ("Preview", "Unknown", "rel"):
+                with self.subTest(source_key=key, source_value=value, xml_value=""):
+                    platform = self.platform()
+                    source = platform / "source.properties"
+                    source.write_text(source.read_text() + f"{key}={value}\n")
+                    with self.assertRaises(RuntimeError):
+                        self.sdk()
+                    self.assertFalse(self.environment.exists())
+                    self.assertFalse(self.path.exists())
+        for source_value in (None, "", "REL"):
+            for xml_value in (None, "", "REL"):
+                with self.subTest(source_value=source_value, xml_value=xml_value):
+                    platform = self.platform()
+                    source = platform / "source.properties"
+                    if source_value is not None:
+                        source.write_text(source.read_text() + f"AndroidVersion.CodeName={source_value}\n")
+                    package = platform / "package.xml"
+                    codename = "" if xml_value is None else f"<codename>{xml_value}</codename>"
+                    package.write_text(package.read_text().replace("<codename/>", codename))
+                    self.sdk()
+                    self.assertIn(f"ANDROID_HOME={self.directory}", self.environment.read_text())
+
 
 class MemoryPrivacyTest(unittest.TestCase):
     def test_metrics_keep_values_without_host_identifiers_even_on_read_error(self):
