@@ -113,6 +113,11 @@ release, cancellation signals, worker exit, PID reuse, missing host lock,
 bounded Gradle commands and nested-lock avoidance, using project-local lock
 fixtures only. They are also a normal CI step, not a replacement for existing
 tests, architecture/workflow fitness tests, lint or release validation.
+Discovery negatives use controlled proc data, not an assumption about the
+ambient runner. Owned native `Runner.Worker` fixtures verify nearest-ancestor
+binding and exit cleanup; short lock tests separate child startup/identity
+from the unchanged five-second completion budget. Tests never signal the real
+runner worker.
 
 Rollback is a scoped revert of this CI commit. Do not alter app code, release
 approval (`tag@exactSHA` on `dev/v10`), test heaps, old PR branches or host

@@ -31,8 +31,9 @@ class LockLifecycleTest(unittest.TestCase):
         self.owner = self.spawn(["sleep", "120"])
         self.owner_identity = resources.identity(self.owner.pid)
 
-    def spawn(self, command):
-        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def spawn(self, command, **options):
+        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   **options)
         self.processes.append(process)
         return process
 
@@ -43,12 +44,31 @@ class LockLifecycleTest(unittest.TestCase):
             process.wait(timeout=5)
         shutil.rmtree(self.directory)
 
-    def holder(self, owner=None, state=None, timeout="45"):
+    def holder(self, owner=None, state=None, timeout="45", startup_record=None):
         owner = owner or self.owner_identity
-        return self.spawn([
+        command = [
             sys.executable, str(SCRIPT), "_hold", str(state or self.state), str(self.lock),
             str(owner["pid"]), owner["start"], uuid.uuid4().hex, timeout,
-        ])
+        ]
+        if startup_record is not None:
+            recorder = r'''
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("resources", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+startup = pathlib.Path(sys.argv[2])
+write = module.write_state
+def record(path, state):
+    if not state.get("ready"):
+        write(startup, state)
+    write(path, state)
+module.write_state = record
+sys.argv = [sys.argv[1], *sys.argv[3:]]
+sys.exit(module.main())
+'''
+            command = [sys.executable, "-B", "-c", recorder, str(SCRIPT), str(startup_record),
+                       *command[2:]]
+        return self.spawn(command)
 
     def wait_ready(self, state=None):
         state = state or self.state
@@ -157,7 +177,18 @@ class LockLifecycleTest(unittest.TestCase):
         first = self.holder()
         self.wait_ready()
         second_state = self.directory / "second.json"
-        second = self.holder(state=second_state, timeout="0.1")
+        startup_record = self.directory / "second.started.json"
+        second = self.holder(state=second_state, timeout="0.1", startup_record=startup_record)
+        expected_holder = resources.identity(second.pid)
+        startup_deadline = time.monotonic() + 30
+        while not startup_record.exists() and time.monotonic() < startup_deadline:
+            self.assertIsNone(second.poll(), "Holder exited before its startup identity was observed")
+            time.sleep(0.02)
+        binding = resources.read_state(startup_record)
+        self.assertIsNotNone(binding, "Holder did not publish its startup identity")
+        self.assertEqual(binding["worker"], self.owner_identity)
+        self.assertEqual(binding["holder"], expected_holder)
+        # The short work deadline excludes interpreter startup and remains five seconds.
         self.assertNotEqual(second.wait(timeout=5), 0)
         self.assertIsNone(first.poll())
         self.assert_lock_free(False)
@@ -183,8 +214,109 @@ class LockLifecycleTest(unittest.TestCase):
         self.assertFalse(self.lock.exists())
 
     def test_worker_discovery_refuses_non_runner_ancestry(self):
-        with self.assertRaisesRegex(RuntimeError, "Runner.Worker ancestor"):
+        proc = self.directory / "proc"
+        pid = 424242
+        (proc / str(pid)).mkdir(parents=True)
+        (proc / str(pid) / "stat").write_text(f"{pid} (python3) S 1\n")
+        (proc / str(pid) / "exe").write_text("/fixture/bin/python3")
+
+        def controlled_path(value):
+            value = str(value)
+            return Path(proc / value[6:]) if value.startswith("/proc/") else Path(value)
+
+        with patch.object(resources, "Path", side_effect=controlled_path), \
+                patch.object(resources.os, "getppid", return_value=pid), \
+                patch.object(resources.os, "readlink",
+                             side_effect=lambda value: controlled_path(value).read_text()), \
+                self.assertRaisesRegex(RuntimeError, "Runner.Worker ancestor"):
             resources.worker()
+
+    def native_worker(self, program, *arguments):
+        executable = self.directory / "Runner.Worker"
+        shutil.copyfile(Path(sys.executable).resolve(), executable)
+        executable.chmod(0o755)
+        environment = {**os.environ, "PYTHONHOME": sys.base_prefix,
+                       "PYTHONDONTWRITEBYTECODE": "1"}
+        return self.spawn([str(executable), "-B", "-c", program, *map(str, arguments)],
+                          env=environment)
+
+    def test_portable_cases_under_native_worker_ancestor_and_delayed_child_start(self):
+        result = self.directory / "worker-cases.json"
+        child = r'''
+import importlib.util, json, subprocess, sys, time, unittest
+from unittest.mock import patch
+spec = importlib.util.spec_from_file_location("worker_tests", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+binding = module.resources.worker()
+print("OWNED_WORKER=" + json.dumps(binding), flush=True)
+real_popen = subprocess.Popen
+def delayed_popen(command, *args, **kwargs):
+    if "_hold" in command and command[-1] == "0.1":
+        command = [sys.executable, "-B", "-c",
+                   "import os,sys,time;time.sleep(5.2);os.execv(sys.argv[1],sys.argv[1:])",
+                   *command]
+    return real_popen(command, *args, **kwargs)
+suite = unittest.TestLoader().loadTestsFromNames([
+    "LockLifecycleTest.test_worker_discovery_refuses_non_runner_ancestry",
+    "LockLifecycleTest.test_lock_wait_timeout_fails_closed",
+], module)
+with patch.object(subprocess, "Popen", side_effect=delayed_popen):
+    outcome = unittest.TextTestRunner(verbosity=2).run(suite)
+sys.exit(0 if outcome.wasSuccessful() else 1)
+'''
+        parent = r'''
+import json, pathlib, subprocess, sys
+completed = subprocess.run([sys.argv[1], "-B", "-c", sys.argv[2], sys.argv[3]],
+                           capture_output=True, text=True, timeout=40)
+pathlib.Path(sys.argv[4]).write_text(json.dumps({
+    "returncode": completed.returncode, "stdout": completed.stdout, "stderr": completed.stderr,
+}))
+sys.exit(completed.returncode)
+'''
+        worker = self.native_worker(parent, sys.executable, child, Path(__file__).resolve(), result)
+        outcome = worker.wait(timeout=45)
+        evidence = json.loads(result.read_text())
+        binding_line = next(line for line in evidence["stdout"].splitlines()
+                            if line.startswith("OWNED_WORKER="))
+        self.assertEqual(json.loads(binding_line.split("=", 1)[1])["pid"], worker.pid)
+        self.assertEqual(outcome, 0, evidence["stderr"])
+
+    def test_native_worker_lease_binds_owned_ancestor_and_releases_on_exit(self):
+        try:
+            ambient_worker = resources.worker()
+        except RuntimeError:
+            ambient_worker = None
+        child = r'''
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("resources", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+module.acquire(pathlib.Path(sys.argv[2]), sys.argv[3], timeout=5)
+'''
+        parent = r'''
+import subprocess, sys, time
+subprocess.run([sys.argv[1], "-B", "-c", sys.argv[2], *sys.argv[3:]], check=True, timeout=15)
+while True:
+    time.sleep(1)
+'''
+        worker = self.native_worker(parent, sys.executable, child, SCRIPT, self.state, self.lock)
+        try:
+            state = self.wait_ready()
+            self.assertEqual(state["worker"], resources.identity(worker.pid))
+            self.assertEqual(state["worker"]["pid"], worker.pid)
+            if ambient_worker is not None:
+                self.assertNotEqual(state["worker"], ambient_worker)
+            self.assert_lock_free(False)
+            worker.terminate()
+            worker.wait(timeout=5)
+            deadline = time.monotonic() + 5
+            while self.state.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertFalse(self.state.exists())
+            self.assert_lock_free()
+        finally:
+            resources.release(self.state)
 
 
 class SdkProvisioningTest(unittest.TestCase):
