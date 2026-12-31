@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 
 
 LOCK = "/run/lock/github-actions-build/build.lock"
+LOCK_WAIT_SECONDS = 10800
 STATE = Path(".github/.ci-build-lock.json")
 LIMITS = [
     "--no-daemon",
@@ -269,7 +270,7 @@ def release(path=STATE):
     path.unlink(missing_ok=True)
 
 
-def acquire(path=STATE, lock=LOCK, timeout=1200):
+def acquire(path=STATE, lock=LOCK, timeout=LOCK_WAIT_SECONDS):
     owner = worker()
     nonce = uuid.uuid4().hex
     # Fail closed on leftover state instead of accidentally sharing another job's lease.
@@ -307,7 +308,7 @@ def gradle(arguments):
             if not (state.get("ready") and alive(state.get("holder")) and state["worker"] == worker()):
                 raise RuntimeError("CodeQL job lock is not live; refusing an unlocked build")
         else:
-            command = ["flock", "--exclusive", "--timeout", "1200", LOCK, *command]
+            command = ["flock", "--exclusive", "--timeout", str(LOCK_WAIT_SECONDS), LOCK, *command]
     memory()
     try:
         return subprocess.run(command, check=False).returncode
