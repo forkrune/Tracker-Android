@@ -118,6 +118,13 @@ ambient runner. Owned native `Runner.Worker` fixtures verify nearest-ancestor
 binding and exit cleanup; short lock tests separate child startup/identity
 from the unchanged five-second completion budget. Tests never signal the real
 runner worker.
+The no-worker proc fixture includes a live start time and asserts its identity
+before rejection; an accept-any-live-parent mutation must fail. Native fixtures
+record only their own created PID/start-time identities, propagate ownership to
+controlled child programs, and drain descendants on interruption before removing
+fixture directories. One 90-second outer case bound covers both 30-second
+startup allowances, five-second completion and cleanup; no shorter nested
+timeout truncates those allowances.
 
 Rollback is a scoped revert of this CI commit. Do not alter app code, release
 approval (`tag@exactSHA` on `dev/v10`), test heaps, old PR branches or host

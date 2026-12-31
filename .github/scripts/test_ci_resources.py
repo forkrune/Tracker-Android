@@ -19,15 +19,41 @@ resources = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(resources)
 
 
+def record_fixture_process(process, registries):
+    identity = resources.identity(process.pid)
+    if identity is not None:
+        for registry in registries:
+            with Path(registry).open("a") as stream:
+                stream.write(json.dumps(identity) + "\n")
+
+
+def owned_program(program, registries):
+    prefix = f'''
+import importlib.util as _fixture_import, subprocess as _fixture_subprocess
+_fixture_spec = _fixture_import.spec_from_file_location("owned_fixture", {str(Path(__file__).resolve())!r})
+_fixture_module = _fixture_import.module_from_spec(_fixture_spec)
+_fixture_spec.loader.exec_module(_fixture_module)
+_fixture_real_popen = _fixture_subprocess.Popen
+def _fixture_popen(*args, **kwargs):
+    process = _fixture_real_popen(*args, **kwargs)
+    _fixture_module.record_fixture_process(process, {list(map(str, registries))!r})
+    return process
+_fixture_subprocess.Popen = _fixture_popen
+'''
+    return prefix + program
+
+
 @unittest.skipUnless(sys.platform == "linux", "Linux /proc and native flock contract")
 class LockLifecycleTest(unittest.TestCase):
     def setUp(self):
         self.directory = Path.cwd() / (".ci-lock-test-" + uuid.uuid4().hex)
-        self.directory.mkdir()
+        self.directory.mkdir(mode=0o700)
         self.lock = self.directory / "build.lock"
         self.lock.touch()
         self.state = self.directory / "state.json"
         self.processes = []
+        self.process_identities = {}
+        self.owned_registries = set()
         self.owner = self.spawn(["sleep", "120"])
         self.owner_identity = resources.identity(self.owner.pid)
 
@@ -35,13 +61,56 @@ class LockLifecycleTest(unittest.TestCase):
         process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    **options)
         self.processes.append(process)
+        identity = resources.identity(process.pid)
+        if identity is not None:
+            self.process_identities[process.pid] = identity
         return process
 
-    def tearDown(self):
+    def cleanup_processes(self):
+        owned = dict(self.process_identities)
+        for registry in self.owned_registries:
+            if registry.exists():
+                for line in registry.read_text().splitlines():
+                    identity = json.loads(line)
+                    current = owned.get(identity["pid"])
+                    if current is None or int(identity["start"]) >= int(current["start"]):
+                        owned[identity["pid"]] = identity
+        pending = list(owned.values())
+        while pending:
+            identity = pending.pop()
+            if not resources.alive(identity):
+                continue
+            pid = identity["pid"]
+            try:
+                children = Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
+                for child in children:
+                    proof = resources.identity(int(child))
+                    stat = Path(f"/proc/{child}/stat").read_text().rsplit(")", 1)[1].split()
+                    if (proof is not None and int(stat[1]) == pid and
+                            resources.alive(identity) and proof["pid"] not in owned):
+                        owned[proof["pid"]] = proof
+                        pending.append(proof)
+            except (FileNotFoundError, ProcessLookupError):
+                pass
+        for signum, grace in ((signal.SIGTERM, 0.2), (signal.SIGKILL, 5)):
+            for identity in reversed(list(owned.values())):
+                if resources.alive(identity):
+                    try:
+                        os.kill(identity["pid"], signum)
+                    except ProcessLookupError:
+                        pass
+            deadline = time.monotonic() + grace
+            while any(resources.alive(value) for value in owned.values()) and time.monotonic() < deadline:
+                time.sleep(0.02)
+        self.assertFalse([value for value in owned.values() if resources.alive(value)],
+                         "Owned descendants must exit before fixture directory removal")
         for process in reversed(self.processes):
             if process.poll() is None:
                 process.terminate()
             process.wait(timeout=5)
+
+    def tearDown(self):
+        self.cleanup_processes()
         shutil.rmtree(self.directory)
 
     def holder(self, owner=None, state=None, timeout="45", startup_record=None):
@@ -217,7 +286,8 @@ sys.exit(module.main())
         proc = self.directory / "proc"
         pid = 424242
         (proc / str(pid)).mkdir(parents=True)
-        (proc / str(pid) / "stat").write_text(f"{pid} (python3) S 1\n")
+        fields = ["S", "1", *["0"] * 17, "123456", *["0"] * 30]
+        (proc / str(pid) / "stat").write_text(f"{pid} (python3) {' '.join(fields)}\n")
         (proc / str(pid) / "exe").write_text("/fixture/bin/python3")
 
         def controlled_path(value):
@@ -227,18 +297,88 @@ sys.exit(module.main())
         with patch.object(resources, "Path", side_effect=controlled_path), \
                 patch.object(resources.os, "getppid", return_value=pid), \
                 patch.object(resources.os, "readlink",
-                             side_effect=lambda value: controlled_path(value).read_text()), \
-                self.assertRaisesRegex(RuntimeError, "Runner.Worker ancestor"):
-            resources.worker()
+                             side_effect=lambda value: controlled_path(value).read_text()):
+            self.assertEqual(resources.identity(pid), {"pid": pid, "start": "123456"})
+            with self.assertRaisesRegex(RuntimeError, "Runner.Worker ancestor"):
+                resources.worker()
 
-    def native_worker(self, program, *arguments):
+    def test_no_worker_fixture_detects_accept_any_live_parent_mutation(self):
+        case = type(self)("test_worker_discovery_refuses_non_runner_ancestry")
+        case.setUp()
+
+        def accept_live_parent():
+            parent = resources.identity(resources.os.getppid())
+            if parent is not None:
+                return parent
+            raise RuntimeError("No live Runner.Worker ancestor")
+
+        try:
+            with patch.object(resources, "worker", side_effect=accept_live_parent), \
+                    self.assertRaisesRegex(AssertionError, "RuntimeError not raised"):
+                case.test_worker_discovery_refuses_non_runner_ancestry()
+        finally:
+            case.tearDown()
+
+    def test_interrupted_native_worker_drains_owned_descendants_before_cleanup(self):
+        identities = self.directory / "interrupted-children.json"
+        child = r'''
+import importlib.util, os, pathlib, subprocess, sys, time
+spec = importlib.util.spec_from_file_location("resources", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+sleeper = subprocess.Popen(["sleep", "120"])
+module.write_state(pathlib.Path(sys.argv[2]), {
+    "child": module.identity(os.getpid()), "sleep": module.identity(sleeper.pid),
+})
+while True:
+    time.sleep(1)
+'''
+        parent = r'''
+import subprocess, sys, time
+subprocess.Popen([sys.argv[1], "-B", "-c", sys.argv[2], *sys.argv[3:]])
+while True:
+    time.sleep(1)
+'''
+        worker = self.native_worker(parent, sys.executable, child, SCRIPT, identities)
+        deadline = time.monotonic() + 30
+        while not identities.exists() and time.monotonic() < deadline:
+            self.assertIsNone(worker.poll())
+            time.sleep(0.02)
+        owned = json.loads(identities.read_text())
+        try:
+            for identity in owned.values():
+                self.assertTrue(resources.alive(identity))
+            worker.terminate()
+            worker.wait(timeout=5)
+            self.cleanup_processes()
+            self.assertTrue(self.directory.exists())
+            for identity in owned.values():
+                self.assertFalse(resources.alive(identity), identity)
+        finally:
+            for identity in owned.values():
+                if resources.alive(identity):
+                    os.kill(identity["pid"], signal.SIGTERM)
+
+    def native_worker(self, program, interpreter, child, *arguments):
         executable = self.directory / "Runner.Worker"
         shutil.copyfile(Path(sys.executable).resolve(), executable)
         executable.chmod(0o755)
+        registry = self.directory / "native-owned.jsonl"
+        registry.touch(mode=0o600)
+        self.owned_registries.add(registry)
+        inherited = [Path(value) for value in json.loads(
+            os.environ.get("TRACKER_CI_FIXTURE_REGISTRIES", "[]"))]
+        self.assertTrue(all(value.name == "native-owned.jsonl" and
+                            value.resolve().is_relative_to(Path.cwd()) for value in inherited))
+        registries = [*inherited, registry]
         environment = {**os.environ, "PYTHONHOME": sys.base_prefix,
-                       "PYTHONDONTWRITEBYTECODE": "1"}
-        return self.spawn([str(executable), "-B", "-c", program, *map(str, arguments)],
-                          env=environment)
+                       "PYTHONDONTWRITEBYTECODE": "1",
+                       "TRACKER_CI_FIXTURE_REGISTRIES": json.dumps(list(map(str, registries)))}
+        process = self.spawn([str(executable), "-B", "-c", owned_program(program, registries),
+                              str(interpreter), owned_program(child, registries),
+                              *map(str, arguments)], env=environment)
+        record_fixture_process(process, [registry])
+        return process
 
     def test_portable_cases_under_native_worker_ancestor_and_delayed_child_start(self):
         result = self.directory / "worker-cases.json"
@@ -268,14 +408,15 @@ sys.exit(0 if outcome.wasSuccessful() else 1)
         parent = r'''
 import json, pathlib, subprocess, sys
 completed = subprocess.run([sys.argv[1], "-B", "-c", sys.argv[2], sys.argv[3]],
-                           capture_output=True, text=True, timeout=40)
+                           capture_output=True, text=True)
 pathlib.Path(sys.argv[4]).write_text(json.dumps({
     "returncode": completed.returncode, "stdout": completed.stdout, "stderr": completed.stderr,
 }))
 sys.exit(completed.returncode)
 '''
         worker = self.native_worker(parent, sys.executable, child, Path(__file__).resolve(), result)
-        outcome = worker.wait(timeout=45)
+        # Two 30-second startup allowances, five-second work completion and cleanup margin.
+        outcome = worker.wait(timeout=90)
         evidence = json.loads(result.read_text())
         binding_line = next(line for line in evidence["stdout"].splitlines()
                             if line.startswith("OWNED_WORKER="))
@@ -296,7 +437,7 @@ module.acquire(pathlib.Path(sys.argv[2]), sys.argv[3], timeout=5)
 '''
         parent = r'''
 import subprocess, sys, time
-subprocess.run([sys.argv[1], "-B", "-c", sys.argv[2], *sys.argv[3:]], check=True, timeout=15)
+subprocess.run([sys.argv[1], "-B", "-c", sys.argv[2], *sys.argv[3:]], check=True)
 while True:
     time.sleep(1)
 '''
