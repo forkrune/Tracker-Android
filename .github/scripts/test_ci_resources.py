@@ -423,17 +423,16 @@ sys.exit(completed.returncode)
         self.assertEqual(json.loads(binding_line.split("=", 1)[1])["pid"], worker.pid)
         self.assertEqual(outcome, 0, evidence["stderr"])
 
-    def test_native_worker_lease_binds_owned_ancestor_and_releases_on_exit(self):
-        try:
-            ambient_worker = resources.worker()
-        except RuntimeError:
-            ambient_worker = None
+    def acquiring_worker(self, before_acquire=""):
+        acquired = self.directory / "acquired.json"
         child = r'''
 import importlib.util, pathlib, sys
 spec = importlib.util.spec_from_file_location("resources", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+''' + before_acquire + r'''
 module.acquire(pathlib.Path(sys.argv[2]), sys.argv[3], timeout=5)
+module.write_state(pathlib.Path(sys.argv[4]), {"acquired": True})
 '''
         parent = r'''
 import subprocess, sys, time
@@ -441,11 +440,81 @@ subprocess.run([sys.argv[1], "-B", "-c", sys.argv[2], *sys.argv[3:]], check=True
 while True:
     time.sleep(1)
 '''
-        worker = self.native_worker(parent, sys.executable, child, SCRIPT, self.state, self.lock)
+        worker = self.native_worker(parent, sys.executable, child, SCRIPT, self.state, self.lock,
+                                    acquired)
+        return worker, acquired
+
+    def wait_acquired(self, worker, acquired):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            completion = resources.read_state(acquired)
+            if completion is not None:
+                self.assertEqual(completion, {"acquired": True})
+                return resources.read_state(self.state)
+            self.assertIsNone(worker.poll(), "Worker exited before acquisition completed")
+            time.sleep(0.02)
+        self.fail("Worker did not complete acquisition")
+
+    def test_native_worker_waits_for_acquisition_before_reading_reservation(self):
+        reserved = self.state.with_suffix(".reserved")
+        publish = self.state.with_suffix(".publish")
+        barrier = r'''
+import time
+dump = module.json.dump
+def paused_dump(value, stream, *args, **kwargs):
+    reservation = pathlib.Path(sys.argv[2])
+    reservation.with_suffix(".reserved").touch()
+    deadline = time.monotonic() + 30
+    while not reservation.with_suffix(".publish").exists():
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Initial reservation publication barrier timed out")
+        time.sleep(0.02)
+    return dump(value, stream, *args, **kwargs)
+module.json.dump = paused_dump
+'''
+        worker, acquired = self.acquiring_worker(barrier)
+        read_state = resources.read_state
+        reads = []
+
+        def observe_read(path):
+            reads.append(path)
+            if path == acquired:
+                publish.touch()
+            elif path == self.state:
+                self.assertTrue(acquired.exists(), "Lease read before acquisition completed")
+            return read_state(path)
+
         try:
-            state = self.wait_ready()
+            deadline = time.monotonic() + 30
+            while not reserved.exists() and time.monotonic() < deadline:
+                self.assertIsNone(worker.poll(), "Worker exited before reserving lease state")
+                time.sleep(0.02)
+            self.assertTrue(reserved.exists(), "Initial reservation barrier was not reached")
+            self.assertEqual(self.state.read_bytes(), b"")
+            self.assertFalse(acquired.exists())
+            with patch.object(resources, "read_state", side_effect=observe_read):
+                state = self.wait_acquired(worker, acquired)
+            self.assertEqual(reads[0], acquired)
+            self.assertTrue(state["ready"])
+            self.assertEqual(state["worker"], resources.identity(worker.pid))
+            self.assertTrue(resources.alive(state["holder"]))
+            self.assert_lock_free(False)
+        finally:
+            publish.touch()
+            self.cleanup_processes()
+
+    def test_native_worker_lease_binds_owned_ancestor_and_releases_on_exit(self):
+        try:
+            ambient_worker = resources.worker()
+        except RuntimeError:
+            ambient_worker = None
+        worker, acquired = self.acquiring_worker()
+        try:
+            state = self.wait_acquired(worker, acquired)
+            self.assertTrue(state["ready"])
             self.assertEqual(state["worker"], resources.identity(worker.pid))
             self.assertEqual(state["worker"]["pid"], worker.pid)
+            self.assertTrue(resources.alive(state["holder"]))
             if ambient_worker is not None:
                 self.assertNotEqual(state["worker"], ambient_worker)
             self.assert_lock_free(False)
