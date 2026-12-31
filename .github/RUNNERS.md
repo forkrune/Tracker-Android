@@ -62,9 +62,11 @@ these prepared changes.
 `.github/scripts/ci_resources.py gradle ...` preserves every task/argument and
 appends `--no-daemon --no-parallel --max-workers=1
 -Dorg.gradle.jvmargs=-Xmx5g -Pkotlin.compiler.execution.strategy=in-process`.
-Self-hosted Gradle commands use the shared exclusive flock with a **1200 s**
-wait. Hosted Gradle commands use the same resource bounds without a host lock.
-Existing engine-test heap configuration is untouched.
+Self-hosted Gradle commands and the CodeQL lease use one shared
+`LOCK_WAIT_SECONDS` admission default of **10800 s (3 hours)** so a healthy
+70–90 minute fleet build does not exhaust a 20-minute wait. Hosted Gradle commands
+use the same resource bounds without a host lock. Existing engine-test heap
+configuration is untouched.
 
 CodeQL's `uses:` actions cannot be wrapped in a shell command. A checkout-local
 holder therefore acquires the same native flock **before init** and retains it
@@ -78,11 +80,21 @@ analysis. Missing lock/permissions, a stale lease or acquisition timeout fail
 closed. Local lease metadata is removed on release; checkout cleanup removes
 stale metadata after abrupt machine loss.
 
-The 1200 s acquisition bound is inside the existing default job timeout, not a
-replacement for that timeout. Cancellation must stop the workload before
+The 10800 s acquisition bound is inside the existing default job timeout, not a
+replacement for that timeout or an extension of the work budget. Multiple
+admissions still share that finite job budget. Explicit short lease timeouts
+remain available for cancellation/contention tests; no test waits three hours.
+Cancellation must stop the workload before
 worker teardown; test both normal cancellation and worker-exit cleanup on
 the actual runner during canary. Do not mask failures or increase memory based
 only on the local helper tests.
+
+During canary, record memory-limit events alongside anonymous/file memory from
+`memory.stat`, PSI from `memory.pressure`, and OOM/kill events. A max-event
+increment can reflect healthy file-cache reclaim and is not alone a failure:
+interpret it with memory composition, PSI/stalls, OOMs and job results. Actual
+OOMs, sustained stalls, failed gates or workload interference hold rollout.
+Never automatically raise caps, reduce heaps or skip tasks to clear a hold.
 
 ## Explicit hosted exception
 

@@ -136,6 +136,23 @@ class LockLifecycleTest(unittest.TestCase):
             resources.release(self.state)
         self.assert_lock_free()
 
+    def acquire_command(self, **options):
+        nonce = uuid.UUID(int=0)
+        state = {"ready": True, "nonce": nonce.hex, "holder": self.owner_identity}
+        with patch.object(resources, "worker", return_value=self.owner_identity), \
+                patch.object(resources.uuid, "uuid4", return_value=nonce), \
+                patch.object(resources, "read_state", return_value=state), \
+                patch.object(resources, "memory"), \
+                patch.object(resources.subprocess, "Popen") as spawn:
+            resources.acquire(self.state, self.lock, **options)
+        return spawn.call_args.args[0]
+
+    def test_default_codeql_acquisition_uses_fleet_wait_allowance(self):
+        self.assertEqual(self.acquire_command()[-1], "10800")
+
+    def test_explicit_short_codeql_wait_is_not_replaced_by_fleet_default(self):
+        self.assertEqual(self.acquire_command(timeout=0.1)[-1], "0.1")
+
     def test_lock_wait_timeout_fails_closed(self):
         first = self.holder()
         self.wait_ready()
@@ -425,7 +442,7 @@ class GradleRoutingTest(unittest.TestCase):
                 patch.object(resources, "memory"), patch.object(resources.subprocess, "run") as run:
             resources.gradle(["releaseValidation"])
         self.assertEqual(run.call_args.args[0][:5], [
-            "flock", "--exclusive", "--timeout", "1200", resources.LOCK,
+            "flock", "--exclusive", "--timeout", "10800", resources.LOCK,
         ])
 
     def test_codeql_build_uses_existing_live_lease_without_nested_lock(self):
