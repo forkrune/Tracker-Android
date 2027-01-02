@@ -11,18 +11,20 @@ concurrency:
 jobs:
   wrapper-validation:
     name: Validate Gradle Wrapper
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","azure","android","tracker-android"]') }}
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@v3
+      - name: Test CI resource controls
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
 
   test:
     name: Unit tests
     needs: wrapper-validation
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","azure","android","tracker-android"]') }}
     permissions:
       contents: read
     steps:
@@ -36,13 +38,19 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Use read-only Android SDK
+        if: runner.environment == 'self-hosted'
+        run: python3 .github/scripts/ci_resources.py sdk 36 35.0.0
       - name: Prepare for build
         run: |
           chmod +x gradlew
           echo "MAPS_API_KEY=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" > local.properties
           cp -f google-services.json.example app/google-services.json
       - name: Run unit tests (all modules)
-        run: ./gradlew testDebugUnitTest test --stacktrace
+        run: python3 .github/scripts/ci_resources.py gradle testDebugUnitTest test --stacktrace
+      - name: Record final memory evidence
+        if: always()
+        run: python3 .github/scripts/ci_resources.py memory
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -56,7 +64,7 @@ jobs:
   build:
     name: Assemble release (nominify)
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","azure","android","tracker-android"]') }}
     permissions:
       contents: read
     steps:
@@ -70,13 +78,19 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Use read-only Android SDK
+        if: runner.environment == 'self-hosted'
+        run: python3 .github/scripts/ci_resources.py sdk 36 35.0.0
       - name: Prepare for build
         run: |
           chmod +x gradlew
           echo "MAPS_API_KEY=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" > local.properties
           cp -f google-services.json.example app/google-services.json
       - name: Build with Gradle
-        run: ./gradlew assembleRelease_nominify --stacktrace
+        run: python3 .github/scripts/ci_resources.py gradle assembleRelease_nominify --stacktrace
+      - name: Record final memory evidence
+        if: always()
+        run: python3 .github/scripts/ci_resources.py memory
       - name: Upload build reports
         if: always()
         uses: actions/upload-artifact@v4
